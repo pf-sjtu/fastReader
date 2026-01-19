@@ -1,0 +1,1 @@
+修改完成：章节总结400/content_filter按全局重试，失败则占位跳过；批量统计跳过章节并标记不完整状态；输出与云端元数据新增selectedChapterCount/skippedChapters/isPartial字段；队列UI提示不完整。
