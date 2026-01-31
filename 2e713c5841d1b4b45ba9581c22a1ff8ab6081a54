@@ -1,0 +1,22 @@
+WebDAV 中文路径编码修复
+
+问题现象：
+- 前端处理完成后自动上传 WebDAV 失败
+- 错误：Failed to read the 'headers' property from 'RequestInit': String contains non ISO-8859-1 code point
+- 手动上传成功，自动上传失败
+
+根因：
+putFileContents 方法中检查目录存在性和创建目录时，
+X-WebDAV-Path header 直接设置了未编码的中文路径，
+而 fetch API 的 header 值必须是 ISO-8859-1 编码。
+
+修改详情：
+1. 新增 setDavHeader(path: string) 私有方法，自动编码路径
+2. 替换 putFileContents 中三处 setHeaders 调用：
+   - 检查目录存在性（第475行）
+   - 创建目录（第479行）
+   - 上传文件（第485行）
+
+测试建议：
+- 测试自动上传功能，确保多层中文目录路径正常
+- 确认手动上传功能仍然正常
