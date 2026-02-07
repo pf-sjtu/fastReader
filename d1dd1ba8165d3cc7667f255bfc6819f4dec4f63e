@@ -1,0 +1,19 @@
+## 技术细节
+
+### 问题根因分析
+浏览器 HTTP 缓存以 URL 为 key，不考虑自定义 headers。WebDAV 代理使用 `/api/dav/` 作为统一入口，实际路径通过 `X-WebDAV-Path` header 传递，导致缓存冲突。
+
+### 修复策略
+采用"防御式深度"策略：
+1. 服务端（Cloudflare Functions）响应头禁用缓存
+2. 客户端初始化时全局禁用缓存
+3. 请求级别再次确认禁用缓存
+
+### 代码变更
+- functions/api/dav/[[path]].js: +2 行（缓存控制头）
+- src/services/webdavService.ts: +16/-9 行（修复 headers 覆盖 bug，添加请求级缓存控制）
+- src/services/epubProcessor.ts: -15 行（移除无效动态导入）
+
+### 验证
+- npm run build 通过
+- 无 TypeScript 类型错误
