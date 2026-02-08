@@ -1,0 +1,65 @@
+## Phase 1 详细改动说明
+
+### 文件变更统计
+- 新增文件: 25个
+- 修改文件: 5个
+- 删除文件: 0个
+- 净增行数: +3400行
+
+### 架构变更详情
+
+#### 1. App.tsx 重构 (src/App.tsx)
+重构前: 1669行
+重构后: 453行
+
+拆分出的组件:
+- FileUploadCard (178行) - 处理文件上传、章节提取、云端缓存
+- ChapterSelectionSection (163行) - 章节选择、处理配置
+- PreviewPanel (137行) - 章节预览、字体控制
+- ResultsSection (303行) - 结果展示、下载功能
+
+拆分出的Hook:
+- useBookProcessing (扩展至800+行) - 整合所有处理逻辑
+
+#### 2. Store 重构 (src/stores/)
+重构前: configStore.ts (912行)
+重构后: 兼容壳 + 5个子store
+
+子store结构:
+```
+stores/
+├── ai-config/          (440行) - AI配置管理
+│   ├── index.ts
+│   ├── store.ts
+│   └── types.ts
+├── processing/         (130行) - 处理选项
+│   ├── index.ts
+│   ├── store.ts
+│   └── types.ts
+├── webdav/            (120行) - WebDAV配置
+│   ├── index.ts
+│   ├── store.ts
+│   └── types.ts
+├── prompts/           (140行) - 提示词配置
+│   ├── index.ts
+│   ├── store.ts
+│   └── types.ts
+├── core/              (79行) - Token追踪
+│   └── index.ts
+├── configStore.ts     (560行) - 兼容壳
+└── index.ts           (统一导出)
+```
+
+#### 3. 兼容性保证
+- 原有import路径保持不变
+- localStorage键名不变 (ebook-mindmap-config)
+- 所有selector行为一致
+- 配置导入/导出格式兼容
+
+### 测试覆盖
+新增测试: tests/store-split.test.ts
+
+### 后续工作 (Phase 2)
+1. 服务层策略模式重构 (aiService)
+2. 工具函数提取
+3. 类型定义统一
