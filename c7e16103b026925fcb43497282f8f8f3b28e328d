@@ -1,0 +1,26 @@
+## 详细改动说明
+
+### 问题背景
+EPUB TOC 模式下，epubTocDepth=n 的语义是"提取 1..n 级累计目录"，
+导致选择第 n 级时，列表仍包含第 n-1 级。用户期望"选 n 只取 n"。
+
+### 实现方案
+1. 核心逻辑 (src/services/epubProcessor.ts):
+   - 计算目标层级: targetDepth = Math.max(0, epubTocDepth - 1)
+   - 精确过滤: chapterInfos.filter(info => info.depth === targetDepth)
+   - 兜底策略: 过滤后为空则保留全部章节
+   - 禁用子项聚合: epub-toc 模式下不传 subitems 给 extractContentFromHref
+
+2. i18n 文案 (zh.json/en.json):
+   - 从"数值越大提取的章节越详细"改为"仅提取所选层级，不包含父级或子级"
+
+3. 测试覆盖:
+   - depth=1 只返回 depth=0 章节
+   - depth=2 只返回 depth=1 章节
+   - depth=3 只返回 depth=2 章节
+   - 兜底行为测试
+   - 子项内容不混入测试
+
+### 兼容性
+- Breaking Change: 语义从累计改为精确
+- 对用户而言，界面选项的行为更直观
