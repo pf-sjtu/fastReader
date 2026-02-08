@@ -1,0 +1,23 @@
+Task: 代码库架构重构与优化 Phase 1-3
+
+Summary:
+- 完成内存安全修复 (PDF重复读取、AI非空断言、EPUB null引用)
+- 完成架构重构 (App拆分、AI Service策略模式、Store拆分)
+- 完成性能优化 (并行提取、并发控制、请求去重)
+- 统一类型定义 (src/types/)
+- 归档7个旧changes
+
+Files Modified:
+- src/App.tsx (1669→453行)
+- src/services/ai/aiService.ts (1305→85行)
+- src/stores/configStore.ts (兼容壳)
+- src/services/pdfProcessor.ts (并行提取)
+- src/services/epubProcessor.ts (并行提取)
+- 新增src/types/* (统一类型定义)
+
+Verification:
+- 构建验证通过
+- 核心功能流程正常
+- 向后兼容验证通过
+
+Change-Id: refactor-codebase-architecture
