@@ -1,0 +1,54 @@
+## 详细改动说明
+
+### 1. 统一上传内容格式
+
+#### 问题
+- 自动上传生成多个文件（summary.md + 章节文件）
+- 手动上传生成单个完整文件
+- 两种格式不一致，不利于云端缓存读取
+
+#### 解决方案
+修改 autoSyncService.syncSummary:
+- 生成单个完整的 Markdown 文件
+- 使用 metadataFormatter.formatUnified 统一格式
+- 文件命名与手动上传一致: {sanitizedName}-完整摘要.md
+- 上传到 syncPath 根目录（不再创建子目录）
+
+### 2. 头文件添加目录识别信息
+
+#### 新增字段
+- `chapterDetectionMode`: 目录识别方式
+  - normal: 普通模式
+  - smart: 智能检测模式
+  - epub-toc: EPUB TOC 模式
+- `epubTocDepth`: TOC 层级深度 (1-5, epub-toc 模式下有效)
+
+#### 修改文件
+1. cloudCacheService.ts:
+   - ProcessingMetadata 接口添加 epubTocDepth?: number
+   - parseMetadata 函数解析 epubTocDepth
+
+2. metadataFormatter.ts:
+   - ProcessResultInfo 接口添加 epubTocDepth
+   - generateMetadata 函数处理 epubTocDepth
+   - formatAsHTMLComment 输出 epubTocDepth
+   - parseMetadataFromContent 解析 epubTocDepth
+
+3. UploadToWebDAVButton.tsx:
+   - generateMetadata 传入 epubTocDepth
+
+4. autoSyncService.ts:
+   - formatUnifiedSummary 传入 processingOptions
+   - 元数据包含 chapterDetectionMode 和 epubTocDepth
+
+### 3. 元数据格式示例
+<!--
+source: WebDAV
+fileName: book.epub
+processedAt: 2024-01-01T00:00:00.000Z
+model: gemini-1.5-pro
+chapterDetectionMode: epub-toc
+epubTocDepth: 2
+selectedChapters: 1,2,3
+...
+-->
