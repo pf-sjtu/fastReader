@@ -1,0 +1,6 @@
+第七批 lint 收敛详情：
+- 修复 AI 服务模块类型安全问题 (namespace/any/require)
+- 修复 EPUB 处理模块 lint (prefer-const/no-useless-escape)
+- 修复配置导出模块 any 问题
+- 共涉及 11 个文件，30+ lint 错误清零
+- 测试验证通过 123/123
