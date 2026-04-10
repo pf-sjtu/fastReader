@@ -1,0 +1,27 @@
+修复: EPUB spine 匹配时使用带 anchor 的 href 导致匹配失败
+
+问题详细分析:
+在 epub-toc 模式下，extractChaptersFromToc 以 preserveAnchors=true 调用，
+保留目录项中的 anchor（如 #calibre_pb_0）。
+
+但在 getSingleChapterContent 中，spine 匹配逻辑：
+  const match = spineItem.href === href || spineItem.href.endsWith(href)
+
+当 href = "Text/part0005.xhtml#calibre_pb_0"
+而 spineItem.href = "Text/part0005.xhtml" 时，
+两种匹配方式都返回 false，导致 section 获取失败。
+
+影响:
+- 大部分章节内容无法提取
+- 内容长度检查失败，章节被过滤
+- 用户只得到少量章节（如11个而不是81个）
+
+修复:
+在匹配前先用 href.split('#')[0] 移除 anchor。
+
+修改位置:
+- getSingleChapterContent (line 287-290)
+- getSingleChapterHTML (line 534-537)
+
+测试:
+- 所有现有测试通过 (13 tests)
