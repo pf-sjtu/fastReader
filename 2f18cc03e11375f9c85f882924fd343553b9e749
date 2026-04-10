@@ -1,0 +1,22 @@
+修复: EPUB目录读取编号不连续问题
+
+问题描述:
+extractChaptersFromToc 函数在递归处理多级目录时，使用 chapterInfos.length + 1
+生成章节编号，导致每个递归层级都从头开始计数，造成编号重复不连续。
+
+示例（3层目录结构）:
+旧实现: 第01章, 第01章, 第01章, 第03章, 第05章, 第01章, 第07章
+新实现: 第01章, 第02章, 第03章, 第04章, 第05章, 第06章, 第07章
+
+修改文件:
+- src/services/epubProcessor.ts
+
+具体修改:
+1. 添加 startIndex 参数到 extractChaptersFromToc 函数签名
+2. 使用 currentIndex 变量跟踪当前章节索引
+3. 递归调用时传递 currentIndex 作为子目录的起始索引
+4. 递归返回后更新 currentIndex += subChapters.length
+
+测试:
+- tests/services/epubProcessor.test.ts 全部通过 (13 tests)
+- 手动验证测试确认编号连续性和顺序正确性
