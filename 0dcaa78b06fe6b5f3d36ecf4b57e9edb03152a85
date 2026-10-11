@@ -1,0 +1,1 @@
+完成：审计 P0/P1/P2 全量整改，第 0/1/2 波共 18 个提交；typecheck/lint 0 问题，vitest 723、pytest 281，行覆盖 84.6%，首屏 JS 2.43MB→1.22MB
