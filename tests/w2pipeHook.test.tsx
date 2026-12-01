@@ -113,6 +113,7 @@ const S1_KEYS = [
   // 本轮新增：按文件名从云缓存恢复结果 / 后台补 epub（先进结果、原文随后可用）
   'loadCloudCacheByFileName', 'loadFromHistoryWithSource', 'attachSourceInBackground',
   'captureGeneration', 'isGenerationCurrent',
+  'pdfImport', 'cancelPdfImport',
   'setCustomPrompt', 'setSelectedChapters', 'setIsWebDAVBrowserOpen', 'setBookSummary',
   'setBookMindMap', 'setCurrentViewingChapterSummary', 'fullBookData',
 ]
@@ -124,7 +125,7 @@ const flush = () => act(async () => {
 describe('useBookProcessing 组合入口', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('S1：返回字段与拆分前一致', () => {
+  it('保留既有入口，并提供 PDF 提取状态和取消动作', () => {
     const m = mount(<Harness />)
     expect(Object.keys(api()).sort()).toEqual([...S1_KEYS].sort())
     m.unmount()

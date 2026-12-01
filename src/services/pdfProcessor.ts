@@ -2,7 +2,7 @@ import * as pdfjsLib from 'pdfjs-dist'
 // pdfjs-dist 5.x 只提供 .mjs worker；?url 让 Vite 把 worker 作为资源产出到 dist/assets
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { matchesSkipChapterTitle } from './constants'
-import type { PDFDocumentProxy } from 'pdfjs-dist'
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import { ConcurrencyLimiter } from '../utils/async'
 import { logger } from '../lib/logger'
 
@@ -12,6 +12,39 @@ if (typeof window !== 'undefined') {
 
 /** 无目录且未检测到章节时，按固定页数分组：每组最多 N 页 */
 export const PDF_PAGES_PER_GROUP = 10
+
+export interface PdfReadProgress {
+  phase: 'opening' | 'outline' | 'reading' | 'grouping'
+  totalPages: number
+  attemptedPages: number
+  textPages: number
+  emptyPages: number
+  failedPages: number
+}
+
+export interface PdfReadReport {
+  totalPages: number
+  textPages: number[]
+  emptyPages: number[]
+  failedPages: number[]
+  skippedPages: number[]
+}
+
+export interface PdfReadOptions {
+  signal?: AbortSignal
+  onProgress?: (progress: PdfReadProgress) => void
+  onReport?: (report: PdfReadReport) => void
+}
+
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(signal.reason)
+    if (signal.aborted) cancel()
+    else signal.addEventListener('abort', cancel, { once: true })
+    void promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel))
+  })
+}
 
 // 格式化章节编号，支持补零
 const formatChapterNumber = (index: number, total: number = 99): string => {
@@ -45,6 +78,7 @@ export interface BookData {
   title: string
   author: string
   totalPages: number
+  pdfReadReport?: PdfReadReport
   // 保存PDF文档实例用于后续页面渲染
   pdfDocument?: PDFDocumentProxy
 }
@@ -81,7 +115,23 @@ export class PdfProcessor {
     }
   }
 
-  async parsePdf(file: File): Promise<BookData> {
+  private async openPdf(file: File, signal?: AbortSignal): Promise<PDFDocumentProxy> {
+    signal?.throwIfAborted()
+    const data = await abortable(file.arrayBuffer(), signal)
+    signal?.throwIfAborted()
+    const task: PDFDocumentLoadingTask = pdfjsLib.getDocument({ data })
+    const cancelLoading = () => {
+      void Promise.resolve(task.destroy()).catch((error) => logger.warn('释放 PDF 加载任务失败:', error))
+    }
+    signal?.addEventListener('abort', cancelLoading, { once: true })
+    try {
+      return await abortable(task.promise, signal)
+    } finally {
+      signal?.removeEventListener('abort', cancelLoading)
+    }
+  }
+
+  async parsePdf(file: File, signal?: AbortSignal): Promise<BookData> {
     let pdf: PDFDocumentProxy | null = null
     let keepPdfForCaller = false
 
@@ -92,17 +142,8 @@ export class PdfProcessor {
         timestamp: Date.now()
       })
 
-      // 将File转换为ArrayBuffer
-      const arrayBuffer = await file.arrayBuffer()
-
-      logger.debug('[DEBUG] PdfProcessor.parsePdf arrayBuffer 读取完成:', {
-        fileName: file.name,
-        arrayBufferSize: arrayBuffer.byteLength,
-        timestamp: Date.now()
-      })
-
-      // 使用PDF.js解析PDF文件
-      pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise
+      pdf = await this.openPdf(file, signal)
+      signal?.throwIfAborted()
 
       logger.debug('[DEBUG] PdfProcessor.parsePdf pdfjsLib.getDocument 完成:', {
         fileName: file.name,
@@ -111,7 +152,8 @@ export class PdfProcessor {
       })
 
       // 获取PDF元数据
-      const metadata = await pdf.getMetadata()
+      const metadata = await abortable(pdf.getMetadata(), signal)
+      signal?.throwIfAborted()
       logger.debug('[DEBUG] PdfProcessor.parsePdf metadata:', metadata)
       const metadataInfo = metadata.info as PdfMetadataInfo | undefined
       const title = metadataInfo?.Title || file.name.replace('.pdf', '') || '未知标题'
@@ -133,6 +175,7 @@ export class PdfProcessor {
         pdfDocument: pdf
       }
     } catch (error) {
+      signal?.throwIfAborted()
       throw new Error(`解析PDF文件失败: ${error instanceof Error ? error.message : '未知错误'}`)
     } finally {
       if (!keepPdfForCaller) {
@@ -141,13 +184,13 @@ export class PdfProcessor {
     }
   }
 
-  async extractBookData(file: File, useSmartDetection: boolean = false, skipNonEssentialChapters: boolean = true, maxSubChapterDepth: number = 0, chapterNamingMode: 'auto' | 'numbered' = 'auto', chapterDetectionMode: 'normal' | 'smart' | 'epub-toc' = 'normal', epubTocDepth: number = 1): Promise<BookData & { chapters: ChapterData[] }> {
+  async extractBookData(file: File, useSmartDetection: boolean = false, skipNonEssentialChapters: boolean = true, maxSubChapterDepth: number = 0, chapterNamingMode: 'auto' | 'numbered' = 'auto', chapterDetectionMode: 'normal' | 'smart' | 'epub-toc' = 'normal', epubTocDepth: number = 1, options?: PdfReadOptions): Promise<BookData & { chapters: ChapterData[] }> {
     logger.debug('[DEBUG] PdfProcessor.extractBookData 开始:', {
       fileName: file.name,
       timestamp: Date.now()
     })
 
-    const bookData = await this.parsePdf(file)
+    const bookData = await this.parsePdf(file, options?.signal)
 
     logger.debug('[DEBUG] PdfProcessor.parsePdf 完成:', {
       fileName: file.name,
@@ -155,56 +198,84 @@ export class PdfProcessor {
       timestamp: Date.now()
     })
 
-    const chapters = await this.extractChapters(
-      file,
-      useSmartDetection,
-      skipNonEssentialChapters,
-      maxSubChapterDepth,
-      chapterNamingMode,
-      chapterDetectionMode,
-      epubTocDepth,
-      bookData.pdfDocument as PDFDocumentProxy | undefined
-    )
+    try {
+      const chapters = await this.extractChapters(
+        file,
+        useSmartDetection,
+        skipNonEssentialChapters,
+        maxSubChapterDepth,
+        chapterNamingMode,
+        chapterDetectionMode,
+        epubTocDepth,
+        bookData.pdfDocument,
+        {
+          ...options,
+          onReport: (report) => {
+            bookData.pdfReadReport = report
+            options?.onReport?.(report)
+          },
+        }
+      )
 
-    logger.debug('[DEBUG] PdfProcessor.extractChapters 完成:', {
-      fileName: file.name,
-      bookTitle: bookData.title,
-      chapterCount: chapters.length,
-      timestamp: Date.now()
-    })
-
-    return {
-      ...bookData,
-      chapters
+      return { ...bookData, chapters }
+    } catch (error) {
+      const pdf = bookData.pdfDocument
+      if (pdf && this.openDocuments.delete(pdf)) await this.safeDestroyPdf(pdf, 'extractBookData')
+      throw error
     }
   }
 
-  async extractChapters(file: File, useSmartDetection: boolean = false, skipNonEssentialChapters: boolean = true, maxSubChapterDepth: number = 0, chapterNamingMode: 'auto' | 'numbered' = 'auto', chapterDetectionMode: 'normal' | 'smart' | 'epub-toc' = 'normal', _epubTocDepth: number = 1, existingPdf?: PDFDocumentProxy): Promise<ChapterData[]> {
+  async extractChapters(file: File, useSmartDetection: boolean = false, skipNonEssentialChapters: boolean = true, maxSubChapterDepth: number = 0, chapterNamingMode: 'auto' | 'numbered' = 'auto', chapterDetectionMode: 'normal' | 'smart' | 'epub-toc' = 'normal', _epubTocDepth: number = 1, existingPdf?: PDFDocumentProxy, options?: PdfReadOptions): Promise<ChapterData[]> {
     let ownedPdf: PDFDocumentProxy | null = null
+    const { signal, onProgress, onReport } = options ?? {}
 
     try {
       void _epubTocDepth
 
       if (!existingPdf) {
-        const arrayBuffer = await file.arrayBuffer()
-        ownedPdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise
+        ownedPdf = await this.openPdf(file, signal)
       }
+      signal?.throwIfAborted()
       const pdf: PDFDocumentProxy = existingPdf ?? ownedPdf!
 
       const chapters: ChapterData[] = []
       const totalPages = pdf.numPages
+      const pageResults = new Map<number, string | null>()
+      const progress: PdfReadProgress = {
+        phase: 'outline', totalPages, attemptedPages: 0, textPages: 0, emptyPages: 0, failedPages: 0,
+      }
+      const publish = (phase: PdfReadProgress['phase']) => {
+        progress.phase = phase
+        onProgress?.({ ...progress })
+      }
+      const readPage = async (pageNum: number): Promise<string> => {
+        signal?.throwIfAborted()
+        if (pageResults.has(pageNum)) return pageResults.get(pageNum) ?? ''
+        const result = await abortable(this.readPageText(pdf, pageNum, signal), signal)
+        signal?.throwIfAborted()
+        pageResults.set(pageNum, result)
+        progress.attemptedPages++
+        if (result === null) progress.failedPages++
+        else if (result) progress.textPages++
+        else progress.emptyPages++
+        publish('reading')
+        return result ?? ''
+      }
+      publish('outline')
 
       logger.debug(`📚 [DEBUG] 开始提取PDF内容，总页数: ${totalPages}`)
 
       // 首先尝试使用PDF的outline（书签/目录）来获取章节
       try {
-        const outline = await pdf.getOutline()
+        const outline = await abortable(pdf.getOutline(), signal)
         logger.debug(`📚 [DEBUG] 获取到PDF目录:`, outline)
         if (outline && outline.length > 0) {
           // 获取章节信息
           // 估算总章节数，用于补零格式化
           const estimatedTotal = Math.max(outline.length, 50) // 至少估算50个章节
-          const chapterInfos = await this.extractChaptersFromOutline(pdf, outline, 0, maxSubChapterDepth, chapterNamingMode, estimatedTotal)
+          const chapterInfos = await abortable(
+            this.extractChaptersFromOutline(pdf, outline, 0, maxSubChapterDepth, chapterNamingMode, estimatedTotal), signal
+          )
           logger.debug(chapterInfos, 'chapterInfos')
           if (chapterInfos.length > 0) {
             // 根据章节信息提取内容（使用并发控制）
@@ -225,7 +296,12 @@ export class PdfProcessor {
 
                 logger.debug(`📄 [DEBUG] 提取章节 "${chapterInfo.title}" (第${startPage}-${endPage}页)`)
 
-                const chapterContent = await this.extractTextFromPages(pdf, startPage, endPage)
+                const pageTexts: string[] = []
+                for (let pageNum = startPage; pageNum <= endPage; pageNum++) {
+                  const pageText = await readPage(pageNum)
+                  if (pageText) pageTexts.push(pageText)
+                }
+                const chapterContent = pageTexts.join('\n\n')
 
                 if (chapterContent.trim().length > 100) {
                   return {
@@ -248,6 +324,7 @@ export class PdfProcessor {
           }
         }
       } catch (outlineError) {
+        signal?.throwIfAborted()
         logger.warn(`⚠️ [DEBUG] 无法获取PDF目录:`, outlineError)
       }
 
@@ -261,24 +338,12 @@ export class PdfProcessor {
 
         const pagePromises = Array.from({ length: totalPages }, (_, i) => i + 1).map(pageNum => {
           return pageLimiter.execute(async () => {
-            try {
-              const page = await pdf.getPage(pageNum)
-              try {
-                const textContent = await page.getTextContent()
-                const pageText = this.extractTextFromItems(textContent.items as unknown[])
-                allPageTexts[pageNum - 1] = pageText
-              } finally {
-                // 尽快释放页面资源，降低大 PDF 峰值内存
-                page.cleanup?.()
-              }
-            } catch (pageError) {
-              logger.warn(`❌ [DEBUG] 跳过第${pageNum}页:`, pageError)
-              allPageTexts[pageNum - 1] = ''
-            }
+            allPageTexts[pageNum - 1] = await readPage(pageNum)
           })
         })
 
         await Promise.all(pagePromises)
+        publish('grouping')
 
         let detectedChapters: ChapterData[] = []
 
@@ -301,7 +366,7 @@ export class PdfProcessor {
               .join('\n\n')
               .trim()
 
-            if (chapterContent.length > 100) {
+            if (chapterContent) {
               chapters.push({
                 id: `chapter-${Math.floor(i / pagesPerChapter) + 1}`,
                 title: `第 ${Math.floor(i / pagesPerChapter) + 1} 部分 (第${i + 1}-${endPage}页)`,
@@ -322,12 +387,28 @@ export class PdfProcessor {
 
       logger.debug(`📊 [DEBUG] 最终提取到 ${chapters.length} 个章节`)
 
+      signal?.throwIfAborted()
+      const report: PdfReadReport = { totalPages, textPages: [], emptyPages: [], failedPages: [], skippedPages: [] }
+      for (let page = 1; page <= totalPages; page++) {
+        const result = pageResults.get(page)
+        if (result === undefined) report.skippedPages.push(page)
+        else if (result === null) report.failedPages.push(page)
+        else if (result) report.textPages.push(page)
+        else report.emptyPages.push(page)
+      }
+      onReport?.(report)
+      if (report.failedPages.length) {
+        const preview = report.failedPages.slice(0, 10).join('、')
+        throw new Error(`PDF 有 ${report.failedPages.length} 页读取失败（${preview}${report.failedPages.length > 10 ? '…' : ''}），请重新读取整份 PDF`)
+      }
+
       if (chapters.length === 0) {
-        throw new Error('未找到有效的章节内容')
+        throw new Error('PDF 没有可提取的文本。如果文件是扫描件，请先进行文字识别（OCR）')
       }
 
       return chapters
     } catch (error) {
+      signal?.throwIfAborted()
       logger.error(`❌ [DEBUG] 提取章节失败:`, error)
       throw new Error(`提取章节失败: ${error instanceof Error ? error.message : '未知错误'}`)
     } finally {
@@ -368,7 +449,7 @@ export class PdfProcessor {
     // 按页面索引排序
     chapterInfos.sort((a, b) => a.pageIndex - b.pageIndex)
 
-    return chapterInfos
+    return chapterInfos.filter(({ pageIndex }) => Number.isInteger(pageIndex) && pageIndex >= 0 && pageIndex < pdf.numPages)
   }
 
   private async getDestinationPageIndex(pdf: PDFDocumentProxy, dest: unknown): Promise<number> {
@@ -382,42 +463,34 @@ export class PdfProcessor {
       } else if (Array.isArray(dest) && dest.length > 0) {
         // 如果dest是数组，第一个元素通常是页面引用
         const pageRef = dest[0]
-        if (typeof pageRef === 'object' && pageRef.num !== undefined) {
+        if (pageRef && typeof pageRef === 'object' && pageRef.num !== undefined) {
           const pageIndex = await pdf.getPageIndex(pageRef)
           return pageIndex
         } else if (typeof pageRef === 'number') {
-          return pageRef - 1 // PDF页面索引从0开始
+          return pageRef // 数字目标是零基页面索引
         }
       }
-      return 0 // 默认返回第一页
+      return -1
     } catch (error) {
       logger.warn('获取目标页面索引失败:', error)
-      return 0
+      return -1
     }
   }
 
-  private async extractTextFromPages(pdf: PDFDocumentProxy, startPage: number, endPage: number): Promise<string> {
-    const pageTexts: string[] = []
-
-    for (let pageNum = startPage; pageNum <= endPage; pageNum++) {
+  private async readPageText(pdf: PDFDocumentProxy, pageNum: number, signal?: AbortSignal): Promise<string | null> {
+    try {
+      const page = await pdf.getPage(pageNum)
       try {
-        const page = await pdf.getPage(pageNum)
-        try {
-          const textContent = await page.getTextContent()
-          const pageText = this.extractTextFromItems(textContent.items as unknown[])
-          if (pageText.length > 0) {
-            pageTexts.push(pageText)
-          }
-        } finally {
-          // 每页用完立即释放，降低大 PDF 峰值内存
-          page.cleanup?.()
-        }
-      } catch (error) {
-        logger.warn(`⚠️ [DEBUG] 跳过第${pageNum}页:`, error)
+        signal?.throwIfAborted()
+        const textContent = await page.getTextContent()
+        return this.extractTextFromItems(textContent.items)
+      } finally {
+        page.cleanup?.()
       }
+    } catch (error) {
+      if (!signal?.aborted) logger.warn(`⚠️ [DEBUG] 跳过第${pageNum}页:`, error)
+      return null
     }
-
-    return pageTexts.join('\n\n')
   }
 
   private detectChapters(pageTexts: string[], chapterNamingMode: 'auto' | 'numbered' = 'auto'): ChapterData[] {

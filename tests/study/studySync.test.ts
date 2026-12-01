@@ -317,7 +317,7 @@ describe('换书不串写', () => {
   const bookBKey = '未来简史|尤瓦尔'
   const mkBookB = () => ({ ...mkBook(), title: '未来简史' })
 
-  it('A 书在节流窗口内换到 B 书：A 的待写被丢弃，绝不落到 B 的信封里', async () => {
+  it('A 书在节流窗口内换到 B 书：A 的待写仍写到 A，绝不落到 B 的信封里', async () => {
     studyDeps.createAI = () => ({ generateStudyKit: async () => kit }) as never
     const a = mkBook()
     await bind(a)
@@ -326,8 +326,8 @@ describe('换书不串写', () => {
 
     await bind(mkBookB()) // 窗口内换书
     await flush()
-    expect(io.writes).toEqual([])
-    expect(io.files.has(artifactPath(SYNC_PATH, BOOK_KEY, 'study'))).toBe(false)
+    expect(io.writes).toEqual([artifactPath(SYNC_PATH, BOOK_KEY, 'study')])
+    expect(io.files.has(artifactPath(SYNC_PATH, BOOK_KEY, 'study'))).toBe(true)
     expect(io.files.has(artifactPath(SYNC_PATH, bookBKey, 'study'))).toBe(false)
     // B 书自己什么都没生成，界面也不该显示 A 书的速读包
     expect(useStudyStore.getState().data.kit).toBeNull()
@@ -351,6 +351,17 @@ describe('换书不串写', () => {
     expect(parsed.env.data.kit).toEqual(kitB)
     expect(io.files.has(artifactPath(SYNC_PATH, BOOK_KEY, 'study'))).toBe(false)
   })
+})
+
+it('旧指纹后台任务重试时，保留云端较新的速读和自测', () => {
+  const newerKit = { ...kit, chapters: kit.chapters.map((chapter) => ({ ...chapter, oneLiner: '新版' })) }
+  const local: StudyData = { kit, quiz: null, answers: {}, kitFp: 'old', kitUpdatedAt: 15, updatedAt: 50 }
+  const remote: StudyData = {
+    kit: newerKit, quiz, answers: { q1: { picked: 0, correct: true } },
+    kitFp: 'new', quizFp: 'new', kitUpdatedAt: 30, quizUpdatedAt: 30, updatedAt: 30,
+  }
+  const merged = mergeStudyData(local, remote, { remoteStale: true, newestParts: true }).data
+  expect(merged).toMatchObject({ kit: newerKit, kitFp: 'new', quiz, answers: remote.answers })
 })
 
 describe('autoGenerate：过时的速读 / 自测视同没有', () => {

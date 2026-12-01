@@ -151,10 +151,7 @@ export async function onRequest(context) {
         return jsonResponse({ error: 'invalid_if_match' }, 400)
       }
 
-      const existing = await readSection(env, section)
-      const merged = mergeSecrets(body.data, existing?.data ?? {})
-
-      const result = await writeSection(env, section, merged, expectedRev)
+      const result = await writeSection(env, section, (data) => mergeSecrets(body.data, data), expectedRev)
       if (!result.ok) {
         return jsonResponse(
           {
@@ -188,7 +185,12 @@ export async function onRequest(context) {
       const patch = body?.patch
       if (!patch || typeof patch !== 'object') return jsonResponse({ error: 'invalid_body' }, 400)
 
-      const result = await appendSection(env, section, patch, merger)
+      const operationId = section === 'usage' ? body.operationId : undefined
+      if (operationId !== undefined && (typeof operationId !== 'string' || !/^[\w-]{1,80}$/.test(operationId))) {
+        return jsonResponse({ error: 'invalid_operation_id' }, 400)
+      }
+      const result = await appendSection(env, section, patch, merger, operationId)
+      if (!result.ok) return jsonResponse({ error: 'conflict' }, 409, { 'Cache-Control': 'no-store' })
       return jsonResponse(
         { ok: true, rev: result.rev, updatedAt: result.updatedAt, data: maskSecrets(result.data) },
         200,

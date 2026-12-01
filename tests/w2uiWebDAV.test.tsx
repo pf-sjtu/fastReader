@@ -292,7 +292,7 @@ describe('BatchProcessingDialog', () => {
       isProcessing: false,
       isPaused: false,
       currentItemIndex: -1,
-      stats: { total: 0, completed: 0, failed: 0, skipped: 0, totalCostUSD: 0, totalCostRMB: 0 },
+      stats: { total: 0, completed: 0, partial: 0, failed: 0, skipped: 0, totalCostUSD: 0, totalCostRMB: 0 },
     })
     enableWebDAV()
     cfg().setProcessingMode('summary')
@@ -305,18 +305,52 @@ describe('BatchProcessingDialog', () => {
     await waitFor(() => expect(document.body.textContent).toContain(t('batch.cached')))
   }
 
-  it('列出书籍并标注缓存；全选跳过已缓存；开始后加入队列并启动', async () => {
+  it('列出书籍并标注缓存；全选把缓存条目交给执行器检查完整性', async () => {
     await open()
     expect(document.body.textContent).not.toContain('notes.docx')
     expect(document.body.textContent).toContain(t('batch.unprocessed'))
     click(byId('select-all'))
-    expect(document.body.textContent).toContain(t('batch.fileCount', { count: 1 }))
-    click(findButton(t('batch.startBatch', { count: 1 })))
+    expect(document.body.textContent).toContain(t('batch.fileCount', { count: 2 }))
+    click(findButton(t('batch.startBatch', { count: 2 })))
     await waitFor(() => expect(useBatchQueueStore.getState().isProcessing).toBe(true))
-    expect(useBatchQueueStore.getState().queue.map((i) => i.fileName)).toEqual(['b.pdf'])
-    expect(useBatchQueueStore.getState().config).toMatchObject({ sourcePath: '/books/', skipProcessed: true })
+    expect(useBatchQueueStore.getState().queue.map((i) => i.fileName)).toEqual(['b.pdf', 'a.epub'])
+    expect(useBatchQueueStore.getState().queue[0].config).toMatchObject({ sourcePath: '/books/', skipProcessed: true })
     expect(engine.resetStopFlag).toHaveBeenCalled()
-    expect(document.body.textContent).toContain(t('batch.queueTitle', { count: 1 }))
+    expect(document.body.textContent).toContain(t('batch.queueTitle', { count: 2 }))
+  })
+
+  it('实际随机取 5 本并在执行时关闭跳过，随后从队列页补跑部分结果', async () => {
+    const books = [...LISTING, ...[1, 2, 3, 4].map((n) => entry(`/books/${n}.epub`, 'file'))]
+    dav.getDirectoryContents.mockResolvedValue({ success: true, data: books })
+    engine.processItem.mockImplementation(async (item: { fileName: string }) => ({
+      success: true, fileName: item.fileName,
+      metadata: { chapterCount: 2, processedChapters: 1, failedChapters: 1, isPartial: true },
+    }))
+    m = mount(<><BatchProcessingDialog /><BatchQueuePanel /></>)
+    click(findButton(t('batch.trigger')))
+    await waitFor(() => expect(document.body.textContent).toContain(t('batch.cached')))
+    await selectOption(byId('batch-max-files'), t('batch.rangeFirst', { count: 5 }))
+    await selectOption(byId('batch-order'), t('batch.orderRandom'))
+    click(byId('batch-skip-processed'))
+    click(byId('select-all'))
+    fetchStatus.mockClear()
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      click(findButton(t('batch.startBatch', { count: 5 })))
+    } finally {
+      random.mockRestore()
+    }
+    await waitFor(() => expect(useBatchQueueStore.getState().stats).toMatchObject({ total: 5, completed: 0, partial: 5 }))
+    expect(useBatchQueueStore.getState().queue.map((i) => i.fileName)).toEqual(['a.epub', '1.epub', '2.epub', '3.epub', '4.epub'])
+    expect(fetchStatus).not.toHaveBeenCalled()
+    expect(engine.processItem).toHaveBeenNthCalledWith(1, expect.objectContaining({ filePath: '/books/a.epub' }),
+      expect.objectContaining({ maxFiles: 5, order: 'random', skipProcessed: false }), undefined)
+    expect(document.body.textContent).toContain(t('batch.failedChapters', { count: 1 }))
+
+    engine.processItem.mockResolvedValueOnce({ success: true, fileName: 'a.epub' })
+    click(document.querySelector(`[role="dialog"] [aria-label="${t('batch.retryItemNamed', { name: 'a.epub' })}"]`))
+    await waitFor(() => expect(useBatchQueueStore.getState().stats).toMatchObject({ total: 5, completed: 1, partial: 4 }))
+    expect(engine.processItem).toHaveBeenCalledTimes(6)
   })
 
   it('逐个点选与取消；进入子目录；关闭跳过后全选包含已缓存', async () => {
@@ -396,11 +430,11 @@ describe('BatchQueuePanel 控制', () => {
       isProcessing: false,
       isPaused: false,
       currentItemIndex: -1,
-      stats: { total: 0, completed: 0, failed: 0, skipped: 0, totalCostUSD: 0, totalCostRMB: 0 },
+      stats: { total: 0, completed: 0, partial: 0, failed: 0, skipped: 0, totalCostUSD: 0, totalCostRMB: 0 },
     })
   })
 
-  it('无待处理项时提示；暂停/继续/停止/清空；不完整与移除', async () => {
+  it('无待处理项时禁用启动；暂停/继续/停止/清空；不完整与移除', async () => {
     useBatchQueueStore.getState().addToQueue([{ fileName: 'a.epub', filePath: '/a.epub' }, { fileName: 'b.epub', filePath: '/b.epub' }])
     const [a] = useBatchQueueStore.getState().queue
     useBatchQueueStore.getState().markItemCompleted(a.id, {
@@ -411,8 +445,7 @@ describe('BatchQueuePanel 控制', () => {
     expect(document.body.textContent).toContain(t('batch.partial'))
     expect(document.body.textContent).toContain('¥1.50')
     click(document.querySelector(`[aria-label="${t('batch.removeItemNamed', { name: 'b.epub' })}"]`))
-    click(findButton(t('batch.startProcessing')))
-    await waitFor(() => expect(toastFn.info).toHaveBeenCalledWith(t('batch.noPending')))
+    expect(findButton(t('batch.startProcessing'))?.disabled).toBe(true)
 
     act(() => useBatchQueueStore.getState().addToQueue([{ fileName: 'c.epub', filePath: '/c.epub' }]))
     engine.processItem.mockImplementation(() => new Promise(() => {}))

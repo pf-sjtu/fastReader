@@ -21,6 +21,8 @@ const EMPTY_USAGE: UsageSnapshot = { tokenUsage: 0, totalCostUSD: 0, byModel: {}
 /** 尚未提交的增量 */
 let pending: UsageSnapshot = { ...EMPTY_USAGE, byModel: {} }
 let flushTimer: ReturnType<typeof setTimeout> | null = null
+let retry: { patch: UsageSnapshot; id: string } | null = null
+let flushing = false
 
 function addInto(target: UsageSnapshot, tokens: number, costUSD: number, model?: string) {
   target.tokenUsage += tokens
@@ -77,30 +79,32 @@ export const useUsageStore = create<UsageState>()((set, get) => ({
   },
 
   flushUsage: async () => {
+    if (flushing) return
     if (flushTimer) {
       clearTimeout(flushTimer)
       flushTimer = null
     }
-    if (!hasPendingUsage()) return
-    const patch = pending
-    pending = { ...EMPTY_USAGE, byModel: {} }
-    const result = await appendToSection<UsageSnapshot>(USAGE_SECTION, patch)
-    if (result) {
-      set({
-        tokenUsage: result.tokenUsage ?? get().tokenUsage,
-        totalCostUSD: result.totalCostUSD ?? get().totalCostUSD,
-        byModel: result.byModel ?? get().byModel,
-      })
-    } else {
-      // 提交失败：把增量放回去，下次再试
-      addInto(pending, patch.tokenUsage, patch.totalCostUSD)
-      for (const [model, value] of Object.entries(patch.byModel)) {
-        const prev = pending.byModel[model] ?? { tokens: 0, costUSD: 0 }
-        pending.byModel[model] = {
-          tokens: prev.tokens + value.tokens,
-          costUSD: prev.costUSD + value.costUSD,
+    flushing = true
+    try {
+      while (retry || hasPendingUsage()) {
+        if (!retry) {
+          retry = { patch: pending, id: crypto.randomUUID() }
+          pending = { ...EMPTY_USAGE, byModel: {} }
         }
+        const result = await appendToSection<UsageSnapshot>(USAGE_SECTION, retry.patch, retry.id)
+        if (!result) break
+        retry = null
+        const display = { ...result, byModel: { ...result.byModel } }
+        addInto(display, pending.tokenUsage, pending.totalCostUSD)
+        for (const [model, value] of Object.entries(pending.byModel)) {
+          const prev = display.byModel[model] ?? { tokens: 0, costUSD: 0 }
+          display.byModel[model] = { tokens: prev.tokens + value.tokens, costUSD: prev.costUSD + value.costUSD }
+        }
+        set(display)
       }
+    } finally {
+      flushing = false
+      if (retry && !flushTimer) flushTimer = setTimeout(() => void get().flushUsage(), FLUSH_INTERVAL_MS)
     }
   },
 

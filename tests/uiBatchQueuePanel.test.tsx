@@ -33,7 +33,7 @@ describe('BatchQueuePanel', () => {
       isProcessing: false,
       isPaused: false,
       currentItemIndex: -1,
-      stats: { total: 0, completed: 0, failed: 0, skipped: 0, totalCostUSD: 0, totalCostRMB: 0 },
+      stats: { total: 0, completed: 0, partial: 0, failed: 0, skipped: 0, totalCostUSD: 0, totalCostRMB: 0 },
     })
     useBatchQueueStore.getState().addToQueue([
       { fileName: 'a.epub', filePath: '/a.epub' },

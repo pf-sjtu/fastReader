@@ -9,7 +9,9 @@
  */
 import { create } from 'zustand'
 import { createStore, get, set } from 'idb-keyval'
-import { artifactPath, buildEnvelope, loadArtifactResult, saveArtifact, syncContextFor, type ArtifactIO, type ArtifactLoad, type SyncContext } from '@/services/artifacts'
+import { artifactPath, artifactTarget, buildEnvelope, loadArtifactResult, syncContextFor, writeArtifact, type ArtifactIO, type ArtifactLoad, type SyncContext } from '@/services/artifacts'
+import { webdavTargetToken } from '@/services/webdavProxyUtils'
+import { createArtifactOutbox } from '@/services/artifacts/outbox'
 import { cloudCacheService } from '@/services/cloudCacheService'
 import { webdavService } from '@/services/webdavService'
 import { logger } from '@/lib/logger'
@@ -40,11 +42,11 @@ export interface NotesArtifacts {
    */
   load(bookKey: string): Promise<ArtifactLoad<NotesFile>>
   /** 写信封（含墓碑）+ 人可读副本（只含可见笔记）；返回是否真的写成了 */
-  save(bookKey: string, file: NotesFile): Promise<boolean>
+  save(bookKey: string, file: NotesFile): Promise<boolean | NotesFile>
 }
 
 /** 人可读副本的明文写入：信封走 gzip 的 IO，副本要给人看，所以两者分开 */
-export type PlainWriter = (path: string, text: string) => Promise<boolean>
+export type PlainWriter = (path: string, text: string, target?: string) => Promise<boolean>
 
 export interface NotesArtifactsOptions {
   /** 注入 IO（单测）；不传则走 `syncContextFor`——未启用 WebDAV 时自然离线 */
@@ -56,6 +58,10 @@ export interface NotesArtifactsOptions {
 }
 
 const DEFAULT_SYNC_PATH = '/fastReader'
+const readableNotes = (data: unknown): data is NotesFile => {
+  const file = data as Partial<NotesFile> | null
+  return !!file && typeof file.version === 'number' && file.version <= NOTES_VERSION && Array.isArray(file.notes)
+}
 
 /** 人可读副本文件名：`{stem}-笔记.json`，与 `{名}-完整摘要.md` 同层，便于在网盘里直接翻 */
 export const notesCopyName = (title: string, author?: string): string =>
@@ -82,9 +88,9 @@ export function createNotesArtifacts(opts?: NotesArtifactsOptions): NotesArtifac
 
   const writeText: PlainWriter =
     opts?.writeText ??
-    (async (path, text) => {
+    (async (path, text, target) => {
       try {
-        return (await webdavService.uploadFile(path, text)).success
+        return (await webdavService.putFileContents(path, text, true, undefined, target)).success
       } catch {
         return false
       }
@@ -104,8 +110,7 @@ export function createNotesArtifacts(opts?: NotesArtifactsOptions): NotesArtifac
         return parsed
       }
       // 载荷版本不认识（将来加了字段 / 降级客户端）：当「更新版本」处理，只读不写
-      const version = parsed.env.data?.version
-      if (typeof version !== 'number' || version > NOTES_VERSION) {
+      if (!readableNotes(parsed.env.data)) {
         const newer: ArtifactLoad<NotesFile> = { status: 'newer', schema: parsed.env.schema + 1 }
         knownByBook.set(bookKey, newer)
         return newer
@@ -117,30 +122,39 @@ export function createNotesArtifacts(opts?: NotesArtifactsOptions): NotesArtifac
     save: async (bookKey, file) => {
       const ctx = ctxFor(bookKey)
       if (!ctx) return false
+      const target = opts === undefined ? artifactTarget() : undefined
       const { title, author } = splitBookKey(bookKey)
-      const env = buildEnvelope<NotesFile>({
+      const envelope = (data: NotesFile) => buildEnvelope<NotesFile>({
         kind: 'notes',
         bookKey,
         title,
         ...(author ? { author } : {}),
         // 用户数据没有上游指纹：笔记永远不算「过时」，不该被清理列进「已过时」
         inputsFp: '',
-        data: file,
+        data,
         now: notesDeps.now(),
       })
-      const known = knownByBook.get(bookKey)
-      const wrote = await saveArtifact(env, ctx, known)
-      if (!wrote) {
-        // saveArtifact 只在「云端信封版本更高」时自己告警；`write` 返回 false（PUT 失败 / 断网）是静默的，
-        // 这里补一笔——否则云端同步失效时用户与排查者都拿不到任何线索
-        if (known?.status !== 'newer') logger.warn('[notes] 云端信封写入失败', artifactPath(ctx.syncPath, bookKey, 'notes'))
-        // 信封是权威副本：没写成（版本更高或写失败）就先不写旁路副本，免得两份内容互相矛盾
-        return false
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const known = ctx.io.readVersion ? await loadArtifactResult<NotesFile>('notes', ctx) : knownByBook.get(bookKey)
+        const remote = known?.status === 'ok' ? known.env.data : null
+        if (known?.status === 'ok' && !readableNotes(remote)) return false
+        const remoteNotes = remote ? sanitizeNotes(remote, notesDeps.now()) : null
+        const merged = remoteNotes ? mergeNotes(file.notes, remoteNotes, notesDeps.now()) : file.notes
+        const data: NotesFile = { version: NOTES_VERSION, notes: merged }
+        if (remoteNotes && notesEqual(merged, remoteNotes)) return data
+        const result = await writeArtifact(envelope(data), ctx, known)
+        if (result === 'conflict') continue
+        if (result !== 'saved') {
+          logger.warn('[notes] 云端信封写入失败', artifactPath(ctx.syncPath, bookKey, 'notes'))
+          return false
+        }
+        const copyPath = `${ctx.syncPath.replace(/\/+$/, '')}/${notesCopyName(title, author)}`
+        const ok = await writeText(copyPath, JSON.stringify({ version: NOTES_VERSION, notes: visibleNotes(merged) }),
+          target ? await webdavTargetToken(target) : undefined)
+        if (!ok) logger.warn('[notes] 人可读副本写入失败', copyPath)
+        return ctx.io.readVersion ? data : true
       }
-      const copyPath = `${ctx.syncPath.replace(/\/+$/, '')}/${notesCopyName(title, author)}`
-      const ok = await writeText(copyPath, JSON.stringify({ version: NOTES_VERSION, notes: visibleNotes(file.notes) }))
-      if (!ok) logger.warn('[notes] 人可读副本写入失败', copyPath)
-      return true
+      return false
     },
   }
 }
@@ -149,6 +163,7 @@ let kv: ReturnType<typeof createStore> | null = null
 const idbStore = () => (kv ??= createStore('juhua-notes', 'books'))
 
 /** 可替换的外部依赖（单测注入） */
+const defaultArtifacts = createNotesArtifacts()
 export const notesDeps: {
   backend: NotesBackend
   artifacts: NotesArtifacts
@@ -161,40 +176,27 @@ export const notesDeps: {
       await set(key, file, idbStore())
     },
   },
-  artifacts: createNotesArtifacts(),
+  artifacts: defaultArtifacts,
   now: () => Date.now(),
 }
 
 export const notesKeyOf = (book: { title?: string; author?: string }) => `notes:${book.title ?? ''}|${book.author ?? ''}`
 
-/** 待同步的书（键 = notesKey），值是该书最新的一份全量笔记 */
-const pending = new Map<string, Note[]>()
-let syncTimer: ReturnType<typeof setTimeout> | null = null
-
-/** 把所有待同步的书刷出去：一本失败不影响其它几本，失败的重新排队等下次 */
-const flushPending = async () => {
-  const entries = [...pending.entries()]
-  pending.clear()
-  for (const [key, notes] of entries) {
-    try {
-      const ok = await notesDeps.artifacts.save(bookKeyOfNotesKey(key), { version: NOTES_VERSION, notes })
-      // 写失败（断网 / PUT 失败）就留着：下次编辑或换书回来时再推，否则离线期间改的笔记要一直等到下次改动
-      if (!ok) pending.set(key, notes)
-    } catch (e) {
-      logger.warn('[notes] 云端同步失败', key, e)
-      pending.set(key, notes)
-    }
+const outbox = createArtifactOutbox<Note[]>('notes', NOTES_SYNC_DEBOUNCE_MS, () => notesDeps.artifacts === defaultArtifacts, async (key, notes) => {
+  const result = await notesDeps.artifacts.save(bookKeyOfNotesKey(key), { version: NOTES_VERSION, notes })
+  const state = useNotesStore.getState()
+  if (state.bookKey === key && state.sync !== 'newer') {
+    if (!result || notesEqual(state.allNotes, notes)) useNotesStore.setState({ sync: result ? 'synced' : 'offline' })
   }
-}
-
-/** 防抖：每次改动都重置计时器，3 秒内的连续编辑只落一次云端 */
-const scheduleSync = () => {
-  if (syncTimer) clearTimeout(syncTimer)
-  syncTimer = setTimeout(() => {
-    syncTimer = null
-    void flushPending().catch((e) => logger.warn('[notes] 云端同步异常', e))
-  }, NOTES_SYNC_DEBOUNCE_MS)
-}
+  if (typeof result === 'object') {
+    const now = notesDeps.now()
+    const local = state.bookKey === key ? state.allNotes : sanitizeNotes(await notesDeps.backend.load(key), now)
+    const merged = mergeNotes(local, result.notes, now)
+    if (state.bookKey === key && !notesEqual(merged, local)) useNotesStore.setState({ allNotes: merged, notes: visibleNotes(merged) })
+    if (!notesEqual(merged, local)) await notesDeps.backend.save(key, { version: NOTES_VERSION, notes: merged })
+  }
+  return !!result
+})
 
 interface NotesState {
   bookKey: string | null
@@ -204,6 +206,7 @@ interface NotesState {
   allNotes: Note[]
   /** 刚创建、等待用户写批注的笔记（笔记页签据此自动聚焦） */
   editingId: string | null
+  sync: 'idle' | 'pending' | 'synced' | 'offline' | 'newer'
   bind: (key: string | null) => Promise<void>
   add: (note: Note, opts?: { edit?: boolean }) => void
   update: (id: string, patch: Partial<Pick<Note, 'comment' | 'color'>>) => void
@@ -212,6 +215,7 @@ interface NotesState {
 }
 
 export const useNotesStore = create<NotesState>()((setState, getState) => {
+  let generation = 0
   /** 本机立即写（spec：先写本机）。失败只 warn：离线是常态，不能打断编辑 */
   const persistLocal = (key: string, notes: Note[]) => {
     void notesDeps.backend
@@ -225,8 +229,8 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
     const key = getState().bookKey
     if (!key) return
     persistLocal(key, notes)
-    pending.set(key, notes)
-    scheduleSync()
+    setState({ sync: 'pending' })
+    outbox.enqueue(key, notes)
   }
 
   return {
@@ -234,10 +238,13 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
     notes: [],
     allNotes: [],
     editingId: null,
+    sync: 'idle',
 
     bind: async (key) => {
       if (getState().bookKey === key) return
-      setState({ bookKey: key, notes: [], allNotes: [], editingId: null })
+      const binding = ++generation
+      setState({ bookKey: key, notes: [], allNotes: [], editingId: null, sync: 'idle' })
+      outbox.schedule()
       if (!key) return
 
       // 1) 本机先显示：断网 / 没配 WebDAV 时用户看到的仍是自己的笔记
@@ -248,7 +255,8 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
         logger.warn('[notes] 本机读取失败', key, e)
       }
       // 加载期间已换书：丢弃，不覆盖新书
-      if (getState().bookKey !== key) return
+      if (binding !== generation) return
+      local = mergeNotes(getState().allNotes, local, notesDeps.now())
       setState({ notes: visibleNotes(local), allNotes: local })
 
       // 2) 再拉远端做条目级合并（尽力而为）
@@ -256,15 +264,16 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
       let remote: Note[] | null = null
       const parsed = await notesDeps.artifacts.load(key2)
       // 云端是慢操作，回来时可能已经换书：丢弃
-      if (getState().bookKey !== key) return
+      if (binding !== generation) return
+      local = getState().allNotes
 
       if (parsed.status !== 'ok') {
         // 只有确知「云端还没有这份存档」（首次开启同步 / 换设备登录）才把本机内容推上去；
         // 读失败 / 读不懂 / 版本更高时什么都不做——本机内容下次再同步，绝不能反过来覆盖云端
         if (parsed.status === 'missing' && local.length) {
-          pending.set(key, local)
-          scheduleSync()
+          outbox.enqueue(key, local)
         }
+        setState({ sync: parsed.status === 'newer' ? 'newer' : parsed.status === 'missing' ? 'idle' : 'offline' })
         return
       }
       remote = sanitizeNotes(parsed.env.data, notesDeps.now())
@@ -276,9 +285,9 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
       }
       // 本机这边更新（或有墓碑没传上去）→ 防抖写回，让云端跟上
       if (!notesEqual(merged, remote)) {
-        pending.set(key, merged)
-        scheduleSync()
+        outbox.enqueue(key, merged)
       }
+      setState({ sync: notesEqual(merged, remote) ? 'synced' : 'pending' })
     },
 
     add: (note, opts) => {

@@ -43,6 +43,8 @@ export async function resolveWebdav(env) {
     serverUrl,
     username,
     password,
+    syncPath: typeof data.syncPath === 'string' ? data.syncPath : '',
+    enabled: data.enabled !== false,
     basicAuth:
       username && password ? `Basic ${base64(`${username}:${password}`)}` : '',
   }

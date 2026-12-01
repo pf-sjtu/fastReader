@@ -1217,7 +1217,7 @@
       "itemDone": "Finished: {{name}}",
       "itemFailed": "Failed: {{name}}",
       "finished": "Batch complete",
-      "finishedDesc": "{{completed}} succeeded, {{failed}} failed",
+      "finishedDesc": "{{completed}} complete, {{partial}} partial, {{failed}} failed, {{skipped}} skipped",
       "startedDesc": "{{count}} files queued",
       "itemPartialDesc": "{{count}} chapters skipped by content filtering",
       "itemRetrying": "\"{{name}}\" failed and was re-queued ({{attempt}}/{{max}})",
@@ -1251,7 +1251,10 @@
     "orderRandom": "Random",
     "orderHint": "The order files are processed in",
     "skipProcessed": "Skip processed",
-    "skipProcessedHint": "Skip files that already have results on WebDAV",
+    "skipProcessedHint": "Skip books with complete results. Partial results are processed again.",
+    "retryItemNamed": "Retry {{name}}",
+    "failedChapters": "Failed chapters: {{count}}",
+    "postProcessingPartial": "Some book-level results are missing",
     "currentSelection": "Selected",
     "currentSelectionHint": "Files that will be added to the queue",
     "fileCount_one": "{{count}} file",
@@ -1275,6 +1278,7 @@
     "panelTitle": "Batch queue",
     "partial": "Incomplete",
     "statLine": {
+      "partial": "{{count}} partial",
       "completed": "Done: {{count}}",
       "failed": "Failed: {{count}}",
       "skipped": "Skipped: {{count}}"
@@ -1447,6 +1451,7 @@
     }
   },
   "notes": {
+    "syncPending": "Saved on this device, waiting to sync",
     "tab": "Notes",
     "toolbar": "Highlight and annotate",
     "highlight": "Highlight",

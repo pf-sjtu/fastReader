@@ -7,17 +7,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Check, Languages } from 'lucide-react'
-
-/** 与折叠菜单共享同一份语言清单，避免两处选项漂移 */
-export const languages = [
-  { code: 'zh', name: '中文', flag: '🇨🇳' },
-  { code: 'en', name: 'English', flag: '🇺🇸' }
-]
-
-export function currentLanguageName(language: string): { flag: string; name: string } {
-  const found = languages.find((lang) => lang.code === language) || languages[0]
-  return { flag: found.flag, name: found.name }
-}
+import { languages } from '@/i18n/languages'
 
 export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
   const { i18n } = useTranslation()

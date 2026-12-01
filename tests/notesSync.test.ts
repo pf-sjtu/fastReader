@@ -521,6 +521,29 @@ describe('笔记云同步', () => {
 })
 
 describe('云端适配器的离线语义与危险信号', () => {
+  it('条件写入冲突后读取对端新笔记，再按条目合并提交', async () => {
+    const makeRemote = (ids: string[]) => JSON.stringify(buildEnvelope({
+      kind: 'notes', bookKey: BOOK_KEY, title: '人类简史', now: NOW,
+      data: { version: NOTES_VERSION, notes: ids.map((id) => note({ id })) },
+    }))
+    const readVersion = vi.fn()
+      .mockResolvedValueOnce({ etag: '"v1"', text: makeRemote(['original']) })
+      .mockResolvedValueOnce({ etag: '"v2"', text: makeRemote(['original', 'device-b']) })
+    const writeVersion = vi.fn().mockResolvedValueOnce('conflict').mockResolvedValueOnce('saved')
+    const io = new FakeIO()
+    const arts = createNotesArtifacts({
+      io: { read: io.read.bind(io), write: io.write.bind(io), list: io.list.bind(io),
+        removeDir: io.removeDir.bind(io), readVersion, writeVersion },
+      syncPath: '/sync', writeText: fakePlainWriter().write,
+    })
+    const result = await arts.save(BOOK_KEY, fileOf('k', [note({ id: 'device-a' })]))
+    expect(result).toMatchObject({ notes: expect.arrayContaining([
+      expect.objectContaining({ id: 'original' }), expect.objectContaining({ id: 'device-a' }),
+      expect.objectContaining({ id: 'device-b' }),
+    ]) })
+    expect(writeVersion.mock.calls.map((call) => call[2])).toEqual([{ etag: '"v1"' }, { etag: '"v2"' }])
+  })
+
   it('注入 io 时用注入的；注入 null 视为离线（读「没读成」、写返回 false）', async () => {
     const io = new FakeIO()
     const online = createNotesArtifacts({ io, syncPath: '/sync', writeText: fakePlainWriter().write })

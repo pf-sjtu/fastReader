@@ -1,7 +1,7 @@
 /**
  * 选书、章节提取、云缓存检查（均带代际保护：换书后旧任务结果丢弃）
  */
-import { useCallback, useRef, useState, type MutableRefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { ChapterData } from '@/services/epubProcessor'
@@ -16,6 +16,7 @@ import type { GenerationCounter } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
 import { fileFingerprint, canHash } from '@/services/pipeline/cacheKeys'
 import { applyTocRestructure } from '@/services/epub/tocLevelResolver'
+import type { PdfReadProgress, PdfReadReport } from '@/services/pdfProcessor'
 import {
   createProcessor,
   extractionArgs,
@@ -42,6 +43,15 @@ const EMPTY_CLOUD: CloudCacheState = {
   chartsFileFound: false,
 }
 
+export interface PdfImportState {
+  startedAt: number
+  endedAt?: number
+  status: 'reading' | 'done' | 'failed' | 'cancelled'
+  progress?: PdfReadProgress
+  report?: PdfReadReport
+  error?: string
+}
+
 /** 默认勾选正文类；忽略类关键词（作者简介/致谢/版权等）默认不勾选，全被忽略时全选 */
 export function defaultSelection(chapters: ReadonlyArray<{ id: string; title: string }>): Set<string> {
   const picked = chapters.filter((ch) => !matchesDefaultUnselectTitle(ch.title)).map((ch) => ch.id)
@@ -55,6 +65,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
 
   const [file, setFile] = useState<File | null>(null)
   const [extractingChapters, setExtractingChapters] = useState(false)
+  const [pdfImport, setPdfImport] = useState<PdfImportState | null>(null)
   const [extractedChapters, setExtractedChapters] = useState<ChapterData[] | null>(null)
   const [bookData, setBookData] = useState<{ title: string; author: string } | null>(null)
   const [fullBookData, setFullBookData] = useState<AnyBookData | null>(null)
@@ -63,6 +74,12 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
   const [isCheckingCloudCache, setIsCheckingCloudCache] = useState(false)
 
   const processorRef = useRef<BookProcessor | null>(null)
+  const extractionRef = useRef<AbortController | null>(null)
+  useEffect(() => () => {
+    extractionRef.current?.abort()
+    extractionRef.current = null
+  }, [])
+  const cancelPdfImport = useCallback(() => extractionRef.current?.abort(), [])
   const fullBookDataRef = useRef<AnyBookData | null>(null)
   /** 云端存档文件名键（历史加载时可能没有本地 File） */
   const cloudCacheKeyRef = useRef<string | null>(null)
@@ -88,7 +105,10 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
 
   /** 释放旧书资源并清空状态（调用方负责递增代数） */
   const resetFile = useCallback(() => {
-    releaseBookResources(processorRef.current, fullBookDataRef.current)
+    extractionRef.current?.abort()
+    extractionRef.current = null
+    setPdfImport(null)
+    releaseBookResources(processorRef.current, processorRef.current ? null : fullBookDataRef.current)
     processorRef.current = null
     fullBookDataRef.current = null
     bookIdRef.current = null
@@ -106,12 +126,21 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
       const targetFile = overrideFile || file
       if (!targetFile) return
       const generation = generationRef.current.current
-      const isStale = () => !generationRef.current.isCurrent(generation)
+      const format = detectBookFormat(targetFile)
+      extractionRef.current?.abort()
+      const controller = new AbortController()
+      extractionRef.current = controller
+      const isStale = () => extractionRef.current !== controller || !generationRef.current.isCurrent(generation)
+      const updatePdfImport = (changes: Partial<PdfImportState>) => {
+        if (format === 'pdf' && !isStale()) {
+          setPdfImport((previous) => previous && { ...previous, ...changes })
+        }
+      }
       let processor: BookProcessor | null = null
 
       setExtractingChapters(true)
+      setPdfImport(format === 'pdf' ? { startedAt: Date.now(), status: 'reading' } : null)
       try {
-        const format = detectBookFormat(targetFile)
         if (!format && !isPlainTextBook(targetFile)) {
           throw new Error(
             t('upload.unsupportedFormat', {
@@ -120,8 +149,16 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
           )
         }
         let result: AnyBookData & { chapters: ChapterData[] }
-        if (format) {
-          processor = await createProcessor(format)
+        if (format === 'pdf') {
+          const pdfProcessor = await createProcessor('pdf')
+          processor = pdfProcessor
+          result = await pdfProcessor.extractBookData(targetFile, ...extractionArgs(processingOptions), {
+            signal: controller.signal,
+            onProgress: (progress) => updatePdfImport({ progress }),
+            onReport: (report) => updatePdfImport({ report }),
+          })
+        } else if (format === 'epub') {
+          processor = await createProcessor('epub')
           applyTocRestructure(processor, processingOptions.epubTocRestructure !== false)
           result = await processor.extractBookData(targetFile, ...extractionArgs(processingOptions))
         } else {
@@ -136,12 +173,12 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
           }
         }
         if (isStale()) {
-          releaseBookResources(processor, result)
+          releaseBookResources(processor, processor ? null : result)
           return
         }
         // 同一本书重新提取：释放上一次的解析资源
         if (processorRef.current && processorRef.current !== processor) {
-          releaseBookResources(processorRef.current, fullBookDataRef.current)
+          releaseBookResources(processorRef.current, null)
         }
         processorRef.current = processor
         fullBookDataRef.current = result
@@ -150,20 +187,28 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
         setExtractedChapters(result.chapters)
         setBookData({ title: result.title, author: result.author })
         setSelectedChapters(defaultSelection(result.chapters))
+        updatePdfImport({ status: 'done', endedAt: Date.now() })
         void getBookId(targetFile)
         toast.success(t('upload.chaptersExtracted', { count: result.chapters.length }), {
           id: 'chapters-extracted',
           duration: 3000,
         })
       } catch (error) {
-        if (isStale()) {
-          releaseBookResources(processor, null)
+        releaseBookResources(processor, null)
+        if (isStale()) return
+        if (controller.signal.aborted) {
+          updatePdfImport({ status: 'cancelled', endedAt: Date.now() })
           return
         }
         logger.error('提取章节错误:', error)
-        toast.error(error instanceof Error ? error.message : t('upload.extractError'))
+        const message = error instanceof Error ? error.message : t('upload.extractError')
+        updatePdfImport({ status: 'failed', endedAt: Date.now(), error: message })
+        if (format !== 'pdf') toast.error(message)
       } finally {
-        if (!isStale()) setExtractingChapters(false)
+        if (!isStale()) {
+          extractionRef.current = null
+          setExtractingChapters(false)
+        }
       }
     },
     [file, processingOptions, t, generationRef, getBookId]
@@ -238,6 +283,8 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
     file,
     setFile,
     extractingChapters,
+    pdfImport,
+    cancelPdfImport,
     extractedChapters,
     bookData,
     fullBookData,

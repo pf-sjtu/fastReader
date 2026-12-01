@@ -32,6 +32,9 @@ export function extractionArgs(o: ExtractionOptions) {
   ] as const
 }
 
+export function createProcessor(format: 'pdf'): Promise<PdfProcessor>
+export function createProcessor(format: 'epub'): Promise<EpubProcessor>
+export function createProcessor(format: 'epub' | 'pdf'): Promise<BookProcessor>
 export async function createProcessor(format: 'epub' | 'pdf'): Promise<BookProcessor> {
   if (format === 'epub') {
     const { EpubProcessor } = await import('@/services/epubProcessor')

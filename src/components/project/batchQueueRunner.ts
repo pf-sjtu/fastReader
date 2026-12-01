@@ -1,7 +1,7 @@
 // 批量队列执行逻辑：与 BatchQueuePanel 组件分离，全部经 store.getState() 读写，便于测试且不受组件闭包影响
 import { toast } from 'sonner'
 import i18n from '../../i18n'
-import { useBatchQueueStore } from '../../stores/batchQueueStore'
+import { useBatchQueueStore, type BatchProcessingConfig, type BatchQueueItem } from '../../stores/batchQueueStore'
 import { useConfigStore } from '../../stores/configStore'
 import { batchProcessingEngine, type BatchProcessingResult } from '../../services/batchProcessingEngine'
 import { cloudCacheService } from '../../services/cloudCacheService'
@@ -41,6 +41,23 @@ function failOrRetry(id: string, reason: string, name: string) {
 /** 云端缓存文件名集合；null 表示尚未获取（需先确认云端状态） */
 export type CachedNamesRef = { current: Set<string> | null }
 
+export function getBatchItemConfig(item: BatchQueueItem, savedConfig: BatchProcessingConfig | null): BatchProcessingConfig {
+  if (item.config) return item.config
+  if (savedConfig) return savedConfig
+  const { bookType, processingMode, chapterDetectionMode, outputLanguage, chapterConcurrency } = useConfigStore.getState().processingOptions
+  return {
+    sourcePath: '',
+    maxFiles: 0,
+    skipProcessed: true,
+    order: 'sequential',
+    bookType,
+    processingMode,
+    chapterDetectionMode,
+    outputLanguage,
+    chapterConcurrency,
+  }
+}
+
 /** 是否为「已有缓存而跳过」：读引擎的结构化 skipped 字段，不再匹配错误文案 */
 export function isSkippedResult(result: BatchProcessingResult): boolean {
   return result.skipped === true
@@ -49,7 +66,9 @@ export function isSkippedResult(result: BatchProcessingResult): boolean {
 /** 致命错误（如无法确认云端缓存状态）：停止整个队列，避免后续逐本失败或覆盖已有结果 */
 function stopQueueOnFatal(reason: string) {
   batchProcessingEngine.stop()
-  useBatchQueueStore.getState().stopProcessing()
+  const store = useBatchQueueStore.getState()
+  store.stopProcessing()
+  if (store.runner?.clientId === store.clientId) store.releaseRunner()
   toast.error(i18n.t('batch.toast.stoppedFatal'), { description: reason })
 }
 
@@ -75,31 +94,23 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
     return false
   }
 
-  if (!cachedNames.current) {
+  const batchConfig = getBatchItemConfig(nextPending, store.config)
+  if (batchConfig.skipProcessed && batchConfig.processingMode === 'summary' && !cachedNames.current) {
     const status = await cloudCacheService.fetchCacheFileNamesStatus()
+    const latest = useBatchQueueStore.getState()
+    if (!latest.isProcessing || latest.isPaused || latest.runner?.clientId !== latest.clientId) return false
     if (status.status === 'unknown') {
       stopQueueOnFatal(status.error)
       return false
     }
     cachedNames.current = status.names
+    if (!latest.queue.some((item) => item.id === nextPending.id && item.status === 'pending')) return true
   }
 
   store.updateItem(nextPending.id, { status: 'processing', progress: 0 })
 
-  const config = useConfigStore.getState().processingOptions
-  const batchConfig = {
-    sourcePath: '',
-    maxFiles: 0,
-    skipProcessed: true,
-    order: 'sequential' as const,
-    bookType: config.bookType,
-    processingMode: config.processingMode,
-    chapterDetectionMode: config.chapterDetectionMode,
-    outputLanguage: config.outputLanguage
-  }
-
   try {
-    const result = await batchProcessingEngine.processItem(nextPending, batchConfig, cachedNames.current)
+    const result = await batchProcessingEngine.processItem(nextPending, batchConfig, cachedNames.current ?? undefined)
     const { markItemCompleted, markItemFailed, markItemSkipped } = useBatchQueueStore.getState()
 
     const failReason = result.error || i18n.t('batch.itemFailed')
@@ -116,6 +127,7 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
         chapterCount: result.metadata?.chapterCount || 0,
         processedChapters: result.metadata?.processedChapters || 0,
         skippedChapters: result.metadata?.skippedChapters || 0,
+        failedChapters: result.metadata?.failedChapters,
         startTime: result.metadata?.startTime || new Date().toISOString(),
         endTime: result.metadata?.endTime || new Date().toISOString(),
         costUSD: result.metadata?.costUSD || 0,
@@ -124,8 +136,14 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
       })
 
       if (result.metadata?.isPartial) {
+        const failed = result.metadata.failedChapters ?? 0
+        const skipped = result.metadata.skippedChapters ?? 0
+        const gaps = [
+          failed > 0 ? i18n.t('batch.failedChapters', { count: failed }) : '',
+          skipped > 0 ? i18n.t('batch.toast.itemPartialDesc', { count: skipped }) : '',
+        ].filter(Boolean)
         toast.warning(i18n.t('batch.toast.itemPartial', { name: nextPending.fileName }), {
-          description: i18n.t('batch.toast.itemPartialDesc', { count: result.metadata.skippedChapters ?? 0 })
+          description: gaps.length ? gaps.join(' · ') : i18n.t('batch.postProcessingPartial'),
         })
       } else {
         toast.success(i18n.t('batch.toast.itemDone', { name: nextPending.fileName }))
@@ -145,10 +163,11 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
 }
 
 function finishQueue() {
-  useBatchQueueStore.getState().stopProcessing()
-  const { completed, failed } = useBatchQueueStore.getState().stats
+  const store = useBatchQueueStore.getState()
+  store.stopProcessing()
+  if (store.runner?.clientId === store.clientId) store.releaseRunner()
   toast(i18n.t('batch.toast.finished'), {
-    description: i18n.t('batch.toast.finishedDesc', { completed, failed })
+    description: i18n.t('batch.toast.finishedDesc', store.stats)
   })
 }
 

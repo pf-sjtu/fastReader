@@ -23,7 +23,7 @@ export class ChapterPreviewService {
   }
 
   /**
-   * 预览章节。signal 触发时在各阶段之间抛 AbortError（解析本身不可中途打断），
+   * 预览章节。PDF 读取可中止，其他格式在各阶段之间检查 signal，
    * 无论成功、失败或取消都会释放本次打开的 EPUB/PDF 资源。
    */
   async previewChapters(
@@ -73,7 +73,9 @@ export class ChapterPreviewService {
           0,     // maxSubChapterDepth
           chapterNamingMode,
           chapterDetectionMode,
-          epubTocDepth
+          epubTocDepth,
+          undefined,
+          { signal }
         )
       } else if (isPlainTextBook(file)) {
         // .txt / .md：没有解析器，正文就是文件本身（章节按标题切分，见 pipeline/plainText）

@@ -25,7 +25,8 @@ vi.mock('../src/services/cloudCacheService', () => ({
   cloudCacheService: { fetchCacheFileNamesStatus: fetchStatus },
 }))
 
-import { useBatchQueueStore } from '../src/stores/batchQueueStore'
+import { restoreBatchQueue, useBatchQueueStore, type BatchProcessingConfig } from '../src/stores/batchQueueStore'
+import { useConfigStore } from '../src/stores/configStore'
 import { processNextPendingItem, runBatchQueue, type CachedNamesRef } from '../src/components/project/batchQueueRunner'
 
 function resetStore() {
@@ -35,7 +36,7 @@ function resetStore() {
     isProcessing: false,
     isPaused: false,
     currentItemIndex: -1,
-    stats: { total: 0, completed: 0, failed: 0, skipped: 0, totalCostUSD: 0, totalCostRMB: 0 },
+    stats: { total: 0, completed: 0, partial: 0, failed: 0, skipped: 0, totalCostUSD: 0, totalCostRMB: 0 },
   })
 }
 
@@ -49,6 +50,7 @@ describe('批量队列执行（batchQueueRunner）', () => {
   beforeEach(() => {
     resetStore()
     vi.clearAllMocks()
+    useConfigStore.getState().setProcessingMode('summary')
     fetchStatus.mockResolvedValue({ status: 'ok', names: new Set<string>() })
   })
 
@@ -67,7 +69,7 @@ describe('批量队列执行（batchQueueRunner）', () => {
     expect(state.isProcessing).toBe(false)
     expect(state.queue.map((i) => i.status)).toEqual(['completed', 'failed', 'completed'])
     expect(toastFn).toHaveBeenCalledWith(i18n.t('batch.toast.finished'), {
-      description: i18n.t('batch.toast.finishedDesc', { completed: 2, failed: 1 }),
+      description: i18n.t('batch.toast.finishedDesc', { completed: 2, partial: 0, failed: 1, skipped: 0 }),
     })
   })
 
@@ -153,5 +155,48 @@ describe('批量队列执行（batchQueueRunner）', () => {
     expect(q[0].status).toBe('failed')
     expect(q[0].error).toBe('boom')
     expect(q[1].status).toBe('completed')
+  })
+
+  it('恢复后逐本执行各自保存的配置，无需无关的缓存查询', async () => {
+    const state = useBatchQueueStore.getState()
+    const summary: BatchProcessingConfig = {
+      sourcePath: '/books', maxFiles: 0, skipProcessed: false, order: 'sequential',
+      bookType: 'fiction', processingMode: 'summary', chapterDetectionMode: 'smart', outputLanguage: 'en',
+    }
+    const mindmap: BatchProcessingConfig = { ...summary, skipProcessed: true, processingMode: 'mindmap' }
+    state.addToQueue([{ fileName: 'a.epub', filePath: '/books/a.epub' }], summary)
+    state.addToQueue([{ fileName: 'b.epub', filePath: '/books/b.epub' }], mindmap)
+    const persisted = JSON.parse(JSON.stringify({ queue: useBatchQueueStore.getState().queue }))
+    resetStore()
+    useBatchQueueStore.setState(restoreBatchQueue(persisted, useBatchQueueStore.getState()))
+    processItem.mockResolvedValueOnce(ok('a.epub')).mockResolvedValueOnce(ok('b.epub'))
+    useBatchQueueStore.getState().startProcessing()
+
+    await runBatchQueue({ current: null })
+
+    expect(fetchStatus).not.toHaveBeenCalled()
+    expect(processItem).toHaveBeenNthCalledWith(1, expect.objectContaining({ fileName: 'a.epub' }), summary, undefined)
+    expect(processItem).toHaveBeenNthCalledWith(2, expect.objectContaining({ fileName: 'b.epub' }), mindmap, undefined)
+  })
+
+  it('反馈实际失败章节数，并在重试完成后更新统计', async () => {
+    enqueue('a.epub')
+    processItem.mockResolvedValueOnce({
+      ...ok('a.epub'), metadata: { ...ok('a.epub').metadata, processedChapters: 2, failedChapters: 1, isPartial: true },
+    }).mockResolvedValueOnce(ok('a.epub'))
+    useBatchQueueStore.getState().startProcessing()
+    await runBatchQueue({ current: null })
+    const state = useBatchQueueStore.getState()
+    expect(state.stats).toMatchObject({ completed: 0, partial: 1 })
+    expect(state.queue[0].metadata?.failedChapters).toBe(1)
+    expect(toastFn.warning).toHaveBeenCalledWith(i18n.t('batch.toast.itemPartial', { name: 'a.epub' }), {
+      description: i18n.t('batch.failedChapters', { count: 1 }),
+    })
+
+    state.retryItem(state.queue[0].id)
+    state.startProcessing()
+    await runBatchQueue({ current: null })
+    expect(useBatchQueueStore.getState().stats).toMatchObject({ completed: 1, partial: 0 })
+    expect(useBatchQueueStore.getState().queue[0].metadata?.failedChapters).toBeUndefined()
   })
 })

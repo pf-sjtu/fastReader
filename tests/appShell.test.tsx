@@ -1,11 +1,16 @@
 import i18n from '../src/i18n'
+import { act } from 'react'
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
 import App from '../src/App'
+// 这一组验证外壳接线。独立 chunk 边界由生产构建检查验证。
+import '../src/components/app/ClassicResults'
+import '../src/components/app/ProcessConfig'
+import '../src/components/library/LibraryView'
 import { useConfigStore } from '../src/stores/configStore'
 import { useLibraryStore } from '../src/services/library/libraryStore'
 import { applyScan, emptyIndex } from '../src/services/library/libraryIndex'
 import { BUILD_VERSION } from '../src/buildInfo'
-import { mount, click, flush } from './uiTestUtils'
+import { mount, click, flush, waitFor } from './uiTestUtils'
 
 // App 外壳冒烟：把 App.tsx 拆分前后都要成立的对外行为（配置步 / 结果步切换 / 页脚 / 顶栏）。
 // 不 mock useBookProcessing：走真实 hook，保证拆分没有断掉任何接线。
@@ -50,7 +55,7 @@ describe('App 外壳：三阶段切换（书库 · 设置 · 处理），带 Web
   // 这条测试要改全局 store（WebDAV 启用 + 书架有书）：结束后还原，别污染同文件里依赖默认状态的其它测试
   let restore: (() => void) | null = null
   afterEach(() => {
-    restore?.()
+    act(() => restore?.())
     restore = null
   })
 
@@ -70,27 +75,24 @@ describe('App 外壳：三阶段切换（书库 · 设置 · 处理），带 Web
       loadMirror: vi.fn().mockResolvedValue(undefined),
     })
     m = mount(<App />)
-    await flush()
+    await waitFor(() => expect(document.querySelector('[aria-label="我的书库"]')).toBeTruthy())
     expect(['书库', '设置', '处理'].map((n) => !!tab(n))).toEqual([true, true, true])
 
     click(tab('处理'))
-    await flush()
+    await waitFor(() => expect(text()).toContain('暂无处理结果'))
     expect(selected()).toEqual(['处理'])
     expect(document.querySelector('[aria-label="我的书库"]')).toBeNull()
 
     click(tab('书库')) // 在结果视图里点「书库」：不是回到上传表单，而是书库
-    await flush()
+    await waitFor(() => expect(document.querySelector('[aria-label="我的书库"]')).toBeTruthy())
     expect(selected()).toEqual(['书库'])
-    expect(document.querySelector('[aria-label="我的书库"]')).toBeTruthy()
     expect(text()).not.toContain('暂无处理结果')
 
     click(tab('处理'))
-    await flush()
-    expect(text()).toContain('暂无处理结果')
+    await waitFor(() => expect(text()).toContain('暂无处理结果'))
     click(tab('设置'))
-    await flush()
+    await waitFor(() => expect(text()).toContain('文件上传与配置'))
     expect(selected()).toEqual(['设置'])
-    expect(text()).toContain('文件上传与配置')
     expect(document.querySelector('[aria-label="我的书库"]')).toBeNull()
   })
 
@@ -123,10 +125,9 @@ describe('App 外壳：三阶段切换（书库 · 设置 · 处理），带 Web
 describe('App 外壳', () => {
   it('配置步：品牌标题与副标题、文件选择入口、构建号页脚都在', async () => {
     m = mount(<App />)
-    await flush()
+    await waitFor(() => expect(document.querySelector('input[type="file"]')).toBeTruthy())
     expect(text()).toContain('咀华')
     expect(text()).toContain('把一本书，咀嚼成一页知识')
-    expect(document.querySelector('input[type="file"]')).toBeTruthy()
     expect(document.querySelector('footer')?.textContent).toContain(BUILD_VERSION)
     expect(text()).not.toContain('准备就绪') // 同上：没有历史时留白，不复述界面状态
   })
@@ -136,14 +137,12 @@ describe('App 外壳', () => {
     await flush()
     const tab = (name: string) => document.querySelector<HTMLElement>(`[role="tablist"] [role="tab"][aria-label="${name}"]`)
     click(tab('处理'))
-    await flush()
-    expect(text()).toContain('暂无处理结果')
+    await waitFor(() => expect(text()).toContain('暂无处理结果'))
     expect(text()).not.toContain('查看处理结果') // 状态栏不复述「你正在看结果」
     expect(document.querySelector('input[type="file"]')).toBeFalsy()
     expect(tab('处理')?.getAttribute('aria-selected')).toBe('true') // 结果视图里三段仍在，停在「处理」
     click(tab('设置'))
-    await flush()
-    expect(document.querySelector('input[type="file"]')).toBeTruthy()
+    await waitFor(() => expect(document.querySelector('input[type="file"]')).toBeTruthy())
     expect(tab('设置')?.getAttribute('aria-selected')).toBe('true')
   })
 })

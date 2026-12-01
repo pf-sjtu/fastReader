@@ -7,8 +7,8 @@ import { Badge } from '@/components/ui/badge'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { Progress } from '@/components/ui/progress'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { ChevronDown, ChevronUp, Play, Pause, Square, Trash2, Loader2, CheckCircle, XCircle, DollarSign, FolderOpen, X } from 'lucide-react'
-import { useBatchQueueStore, useBatchProcessingStatus, useBatchStats } from '../../stores/batchQueueStore'
+import { ChevronDown, ChevronUp, Play, Pause, Square, Trash2, Loader2, CheckCircle, XCircle, DollarSign, FolderOpen, X, RotateCcw } from 'lucide-react'
+import { canRetryBatchItem, isPartialBatchItem, useBatchQueueStore, useBatchProcessingStatus, useBatchStats } from '../../stores/batchQueueStore'
 import { runBatchQueue } from './batchQueueRunner'
 import { BatchStatusBadge } from './batch/BatchStatusBadge'
 import { useBatchQueueControls } from './batch/useBatchQueueControls'
@@ -60,7 +60,8 @@ export function BatchQueuePanel() {
   }, [hasPending, isStoreProcessing, isStorePaused, t])
 
   // Progress percentage
-  const progressPercent = stats.total > 0 ? Math.round((stats.completed / stats.total) * 100) : 0
+  const settled = stats.completed + stats.partial + stats.failed + stats.skipped
+  const progressPercent = stats.total > 0 ? Math.round((settled / stats.total) * 100) : 0
 
   // No queue items - don't render
   if (queue.length === 0) {
@@ -80,6 +81,7 @@ export function BatchQueuePanel() {
             <span className="font-medium text-sm">{t('batch.panelTitle')}</span>
             <Badge variant="secondary">{queue.length}</Badge>
             <StatusBadge tone="success">{stats.completed}</StatusBadge>
+            {stats.partial > 0 && <StatusBadge tone="warning">{t('batch.statLine.partial', { count: stats.partial })}</StatusBadge>}
             {stats.failed > 0 && <StatusBadge tone="danger">{stats.failed}</StatusBadge>}
           </div>
           <div className="flex items-center gap-2">
@@ -127,12 +129,12 @@ export function BatchQueuePanel() {
                   }`}
                 >
                   <span className="w-5 text-muted-foreground">{index + 1}.</span>
-                  <BatchStatusBadge status={item.status} className="text-xs" />
-                  {item.status === 'completed' && item.metadata?.isPartial && (
-                    <StatusBadge tone="warning" className="text-xs">{t('batch.partial')}</StatusBadge>
-                  )}
+                  <BatchStatusBadge status={item.status} partial={isPartialBatchItem(item)} className="text-xs" />
                   <span className="truncate flex-1">{item.fileName}</span>
-                  {item.status === 'completed' && (
+                  {!!item.metadata?.failedChapters && (
+                    <span className="text-warning">{t('batch.failedChapters', { count: item.metadata.failedChapters })}</span>
+                  )}
+                  {item.status === 'completed' && !isPartialBatchItem(item) && (
                     <CheckCircle className="h-3.5 w-3.5 text-success" />
                   )}
 
@@ -141,6 +143,12 @@ export function BatchQueuePanel() {
                   )}
                   {item.error && (
                     <span className="text-destructive max-w-[100px] truncate">{item.error}</span>
+                  )}
+                  {canRetryBatchItem(item) && (
+                    <Button variant="ghost" size="icon-xs" onClick={() => controls.retry(item.id)}
+                      aria-label={t('batch.retryItemNamed', { name: item.fileName })} title={t('common.retry')}>
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </Button>
                   )}
                   {item.status !== 'processing' && (
                     <Button
@@ -162,8 +170,9 @@ export function BatchQueuePanel() {
 
           {/* Stats */}
           <div className="flex items-center justify-between text-xs text-muted-foreground px-1">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span>{t('batch.statLine.completed', { count: stats.completed })}</span>
+              <span>{t('batch.statLine.partial', { count: stats.partial })}</span>
               <span>{t('batch.statLine.failed', { count: stats.failed })}</span>
               <span>{t('batch.statLine.skipped', { count: stats.skipped })}</span>
             </div>
@@ -213,6 +222,7 @@ export function BatchQueuePanel() {
                 size="sm"
                 className="flex-1"
                 onClick={() => void controls.start()}
+                disabled={!hasPending}
               >
                 <Play className="h-3.5 w-3.5 mr-1" />
                 {t('batch.startProcessing')}

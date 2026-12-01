@@ -11,8 +11,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { languages } from '@/components/LanguageSwitcher'
-import { useSyncStatusView } from '@/components/SyncStatusIndicator'
+import { languages } from '@/i18n/languages'
+import { useSyncStatusView } from '@/hooks/useSyncStatusView'
 import { useIsDarkMode, useTheme } from '@/components/useTheme'
 import { sharedApi } from '@/services/shared/api'
 import { cn } from '@/lib/utils'

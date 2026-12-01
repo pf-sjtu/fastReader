@@ -22,8 +22,12 @@ interface BatchProcessingDialogProps {
 
 export function BatchProcessingDialog({ children, triggerVariant = 'outline', triggerSize = 'sm' }: BatchProcessingDialogProps) {
   const { t } = useTranslation()
-  const { queueLength, addToQueue, setConfig } = useBatchQueueStore(
-    useShallow((s) => ({ queueLength: s.queue.length, addToQueue: s.addToQueue, setConfig: s.setConfig }))
+  const { hasPending, queueLength, addToQueue } = useBatchQueueStore(
+    useShallow((s) => ({
+      hasPending: s.queue.some((item) => item.status === 'pending'),
+      queueLength: s.queue.length,
+      addToQueue: s.addToQueue,
+    }))
   )
   const { isProcessing, isPaused } = useBatchProcessingStatus()
   const processingOptions = useProcessingOptions()
@@ -34,6 +38,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
   const [options, setOptions] = useState<BatchOptions>({ maxFiles: 0, skipProcessed: true, order: 'sequential' })
   const selection = useBatchFileSelection(isOpen)
   const { selectedFiles, currentPath } = selection
+  const selectedCount = options.maxFiles > 0 ? Math.min(options.maxFiles, selectedFiles.length) : selectedFiles.length
 
   const handleStartBatch = async () => {
     if (selectedFiles.length === 0) {
@@ -42,7 +47,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
     }
     if (!controls.checkMode()) return
 
-    setConfig({
+    addToQueue(selectedFiles.map((file) => ({ fileName: file.basename, filePath: file.filename })), {
       sourcePath: currentPath,
       maxFiles: options.maxFiles,
       skipProcessed: options.skipProcessed,
@@ -52,15 +57,19 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
       chapterDetectionMode: processingOptions.chapterDetectionMode || 'normal',
       outputLanguage: processingOptions.outputLanguage || 'auto',
       // 与全局「章节并行」一致：文件级与章级默认 max=3，可配置
-      fileConcurrency: processingOptions.chapterConcurrency ?? 3,
       chapterConcurrency: processingOptions.chapterConcurrency ?? 3,
+      extractionOptions: {
+        useSmartDetection: processingOptions.useSmartDetection,
+        skipNonEssentialChapters: processingOptions.skipNonEssentialChapters,
+        maxSubChapterDepth: processingOptions.maxSubChapterDepth,
+        chapterNamingMode: processingOptions.chapterNamingMode,
+        epubTocDepth: processingOptions.epubTocDepth,
+        epubTocRestructure: processingOptions.epubTocRestructure,
+      },
     })
-    addToQueue(
-      selectedFiles.map((file) => ({ fileName: file.basename, filePath: `${currentPath}${file.basename}`, selectedChapters: undefined }))
-    )
     selection.clearSelection()
     setActiveTab('queue')
-    // 与队列面板同一入口：确认云端缓存状态后才真正开始
+    // 与队列面板共用启动入口，执行时按每本书的配置确认云端缓存。
     await controls.start()
   }
 
@@ -109,7 +118,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
           {activeTab === 'config' ? (
             <BatchFileTab selection={selection} options={options} onOptionsChange={(p) => setOptions((o) => ({ ...o, ...p }))} />
           ) : (
-            <BatchQueueTab onClearQueue={controls.clear} />
+            <BatchQueueTab onClearQueue={controls.clear} onRetryItem={controls.retry} />
           )}
         </div>
 
@@ -121,7 +130,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
               </Button>
               <Button onClick={() => void handleStartBatch()} disabled={selectedFiles.length === 0 || isProcessing}>
                 <Play className="h-4 w-4 mr-2" />
-                {t('batch.startBatch', { count: selectedFiles.length })}
+                {t('batch.startBatch', { count: selectedCount })}
               </Button>
             </>
           ) : (
@@ -142,7 +151,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
                   </Button>
                 </>
               ) : (
-                <Button onClick={() => void controls.start()} disabled={queueLength === 0}>
+                <Button onClick={() => void controls.start()} disabled={!hasPending}>
                   <Play className="h-4 w-4 mr-2" />
                   {t('batch.startProcessing')}
                 </Button>

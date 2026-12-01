@@ -65,7 +65,7 @@ export function BatchFileTab({ selection: sel, options, onOptionsChange }: Batch
               <Checkbox
                 id="select-all"
                 checked={sel.selectedFiles.length === bookCount}
-                onCheckedChange={(checked) => (checked ? sel.selectAll(options.skipProcessed) : sel.clearSelection())}
+                onCheckedChange={(checked) => (checked ? sel.selectAll() : sel.clearSelection())}
               />
               <Label htmlFor="select-all" className="text-sm">
                 {t('batch.selectAll', { count: bookCount })}
@@ -92,7 +92,7 @@ export function BatchFileTab({ selection: sel, options, onOptionsChange }: Batch
                 <div className="min-w-[18rem]" role="group" aria-label={sel.currentPath}>
                   {entries.map((file) => {
                     const isDirectory = file.type === 'directory'
-                    const isSelected = sel.selectedFiles.some((f) => f.basename === file.basename)
+                    const isSelected = sel.selectedFiles.some((f) => f.filename === file.filename)
                     const cached = isDirectory ? undefined : sel.hasCache(file)
                     return (
                       <ListRow

@@ -1,12 +1,13 @@
 // 顶栏的同步状态 + 登出
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Cloud, CloudOff, RefreshCw, AlertTriangle, LogOut } from 'lucide-react'
+import { LogOut } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useSyncStatusStore } from '@/services/shared/sharedState'
 import { sharedApi } from '@/services/shared/api'
+import { useSyncStatusView } from '@/hooks/useSyncStatusView'
 
 function formatTime(iso: string | null): string {
   if (!iso) return '—'
@@ -15,28 +16,6 @@ function formatTime(iso: string | null): string {
   } catch {
     return '—'
   }
-}
-
-/** 同步状态的图标 / 颜色 / 文案映射；折叠菜单与顶栏指示器共用同一份，避免文案漂移 */
-export function useSyncStatusView() {
-  const { t } = useTranslation()
-  const { status } = useSyncStatusStore()
-  return (() => {
-    switch (status) {
-      case 'loading':
-        return { Icon: RefreshCw, className: 'text-muted-foreground animate-spin', label: t('sync.loading') }
-      case 'syncing':
-        return { Icon: RefreshCw, className: 'text-muted-foreground animate-spin', label: t('sync.syncing') }
-      case 'conflict':
-        return { Icon: AlertTriangle, className: 'text-warning', label: t('sync.conflict') }
-      case 'offline':
-        return { Icon: CloudOff, className: 'text-destructive', label: t('sync.offline') }
-      case 'error':
-        return { Icon: CloudOff, className: 'text-destructive', label: t('sync.error') }
-      default:
-        return { Icon: Cloud, className: 'text-muted-foreground', label: t('sync.synced') }
-    }
-  })()
 }
 
 export function SyncStatusIndicator() {

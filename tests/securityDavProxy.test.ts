@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 // @ts-expect-error Pages Function 为纯 JS 模块，无类型声明
 import { onRequest } from '../functions/api/dav/[[path]].js'
 import { createEnv } from './__mocks__/memoryKv'
+import { webdavTargetKey, webdavTargetToken } from '@/services/webdavProxyUtils'
 
 const ORIGIN = 'https://fast-read.pages.dev'
 const BASE = 'https://dav.example.com/dav/'
@@ -78,6 +79,21 @@ afterEach(() => {
 })
 
 describe('DAV 代理：服务端配置与凭据', () => {
+  it('待写任务的同步目标变化后拒绝转发，目标标识不发送到上游', async () => {
+    const env = createEnv()
+    const token = await webdavTargetToken(webdavTargetKey({ serverUrl: BASE, username: 'demo-user' }))
+    const headers = { 'X-WebDAV-Target': token, 'If-Match': '"v1"' }
+    await seedWebdav(env, { username: 'other-user' })
+    const rejected = await davRequest({ env, method: 'PUT', headers, body: 'data' })
+    expect(rejected.status).toBe(409)
+    expect(fetchMock).not.toHaveBeenCalled()
+    await seedWebdav(env)
+    expect((await davRequest({ env, method: 'PUT', headers, body: 'data' })).ok).toBe(true)
+    const request = fetchMock.mock.calls[0][0] as Request
+    expect(request.headers.get('if-match')).toBe('"v1"')
+    expect(request.headers.get('x-webdav-target')).toBeNull()
+  })
+
   it('用服务端保存的 base 与凭据转发，忽略客户端自带的 base 与 Authorization', async () => {
     const env = createEnv()
     await seedWebdav(env)

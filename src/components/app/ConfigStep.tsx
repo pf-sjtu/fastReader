@@ -1,15 +1,19 @@
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { LibraryView } from '@/components/library/LibraryView'
-import { FileUploadCard } from '@/components/sections/FileUploadCard'
-import { ChapterSelectionSection } from '@/components/sections/ChapterSelectionSection'
-import { webdavService } from '@/services/webdavService'
+import type { LibraryView } from '@/components/library/LibraryView'
 import type { BookProcessing } from './types'
 
-interface ConfigStepProps {
+const Library = lazy(() =>
+  import('@/components/library/LibraryView').then((m) => ({ default: m.LibraryView }))
+)
+const ProcessConfig = lazy(() =>
+  import('./ProcessConfig').then((m) => ({ default: m.ProcessConfig }))
+)
+
+export interface ConfigStepProps {
   book: BookProcessing
   webdavEnabled: boolean
   /** 书库里的一本书被打开（下载 + 走选文件流程） */
@@ -48,7 +52,7 @@ function OpeningSkeleton({ name }: { name: string }) {
 }
 
 export function ConfigStep({ book, webdavEnabled, onOpenBook, openingPath, autoOpening = false, section = 'process', onLoadFromCloudCache, onStartProcessing, onSetSelection, preview }: ConfigStepProps) {
-  const { file, extractedChapters, bookData } = book
+  const { file } = book
   if (autoOpening && file) {
     return (
       <div className="min-w-0">
@@ -61,51 +65,22 @@ export function ConfigStep({ book, webdavEnabled, onOpenBook, openingPath, autoO
   if (webdavEnabled && section === 'library') {
     return (
       <div className="min-w-0">
-        <LibraryView onOpenBook={onOpenBook} openingPath={openingPath} />
+        <Suspense fallback={<Skeleton variant="block" className="h-28" />}>
+          <Library onOpenBook={onOpenBook} openingPath={openingPath} />
+        </Suspense>
       </div>
     )
   }
   return (
-    <div className="flex flex-col md:flex-row gap-3 md:gap-4 min-w-0">
-      <div className="flex-1 space-y-4 min-w-0">
-        <FileUploadCard
-          file={file}
-          processing={book.processing}
-          extractingChapters={book.extractingChapters}
-          isCheckingCloudCache={book.isCheckingCloudCache}
-          cloudCacheMetadata={book.cloudCacheMetadata}
-          cloudCacheContent={book.cloudCacheContent}
-          cloudChartsFileFound={book.cloudChartsFileFound}
-          cloudCacheIsPartial={book.cloudCacheIsPartial}
-          cloudCacheStatusUnknown={book.cloudCacheStatusUnknown}
-          webdavEnabled={webdavEnabled}
-          webdavInitialized={webdavService.isInitialized()}
-          onFileSelect={book.handleFileSelect}
-          onExtractChapters={book.extractChapters}
-          onClearCache={book.clearBookCache}
-          onOpenWebDAVBrowser={book.openWebDAVBrowser}
-          onLoadFromCloudCache={onLoadFromCloudCache}
-        />
-
-        {extractedChapters && bookData && (
-          <ChapterSelectionSection
-            extractedChapters={extractedChapters}
-            bookData={bookData}
-            selectedChapters={book.selectedChapters}
-            customPrompt={book.customPrompt}
-            processing={book.processing}
-            extractingChapters={book.extractingChapters}
-            onChapterSelect={book.handleChapterSelect}
-            onSelectAll={book.handleSelectAll}
-            onSetSelection={onSetSelection}
-            onCustomPromptChange={book.setCustomPrompt}
-            onViewChapterContent={book.handleViewChapterContent}
-            onStartProcessing={onStartProcessing}
-          />
-        )}
-      </div>
-
-      {preview}
-    </div>
+    <Suspense fallback={<Skeleton variant="block" className="h-28" />}>
+      <ProcessConfig
+        book={book}
+        webdavEnabled={webdavEnabled}
+        onLoadFromCloudCache={onLoadFromCloudCache}
+        onStartProcessing={onStartProcessing}
+        onSetSelection={onSetSelection}
+        preview={preview}
+      />
+    </Suspense>
   )
 }

@@ -23,14 +23,10 @@ import type { ProcessingHistoryRecord } from '@/stores/processingHistory'
 
 import { BUILD_VERSION } from '@/buildInfo'
 import { UnifiedStatusBar, StatusProgress } from '@/components/UnifiedStatusBar'
-import { ReaderWorkspace } from '@/components/workspace/ReaderWorkspace'
-import { PreviewPanel } from '@/components/sections/PreviewPanel'
 import { AppHeader } from '@/components/app/AppHeader'
 import { StageNav } from '@/components/app/StageNav'
-import { ResultTitle } from '@/components/sections/ResultTopBar'
+import { ResultTitle } from '@/components/sections/ResultTitle'
 import { ConfigStep } from '@/components/app/ConfigStep'
-import { ClassicResults } from '@/components/app/ClassicResults'
-import { MobileNavSheet, MobilePreviewSheet } from '@/components/app/MobileSheets'
 
 // 重型面板懒加载，降低首屏解析体积
 const WebDAVFileBrowser = lazy(() =>
@@ -38,6 +34,21 @@ const WebDAVFileBrowser = lazy(() =>
 )
 const BatchQueuePanel = lazy(() =>
   import('@/components/project/BatchQueuePanel').then((m) => ({ default: m.BatchQueuePanel }))
+)
+const ReaderWorkspace = lazy(() =>
+  import('@/components/workspace/ReaderWorkspace').then((m) => ({ default: m.ReaderWorkspace }))
+)
+const ClassicResults = lazy(() =>
+  import('@/components/app/ClassicResults').then((m) => ({ default: m.ClassicResults }))
+)
+const PreviewPanel = lazy(() =>
+  import('@/components/sections/PreviewPanel').then((m) => ({ default: m.PreviewPanel }))
+)
+const MobileNavSheet = lazy(() =>
+  import('@/components/app/MobileSheets').then((m) => ({ default: m.MobileNavSheet }))
+)
+const MobilePreviewSheet = lazy(() =>
+  import('@/components/app/MobileSheets').then((m) => ({ default: m.MobilePreviewSheet }))
 )
 
 /** 懒加载面板的占位骨架（避免出现「点了没反应」的空白期） */
@@ -67,6 +78,8 @@ function App() {
   const [configSection, setConfigSection] = useState<'library' | 'process'>('library')
   const [navSheetOpen, setNavSheetOpen] = useState(false)
   const [previewSheetOpen, setPreviewSheetOpen] = useState(false)
+  // 首次打开再加载，关闭后保留浏览器内的目录和筛选状态。
+  const [hasOpenedWebDAVBrowser, setHasOpenedWebDAVBrowser] = useState(false)
 
   const book = useBookProcessing()
   const {
@@ -86,6 +99,10 @@ function App() {
     expandedChapters,
     chartsGenerating,
   } = book
+
+  useEffect(() => {
+    if (isWebDAVBrowserOpen) setHasOpenedWebDAVBrowser(true)
+  }, [isWebDAVBrowserOpen])
 
   const showBackToTop = useBackToTop()
   useWebDAVAutoConnect(webdavConfig)
@@ -246,19 +263,21 @@ function App() {
 
   const previewPanel = (variant: 'sidebar' | 'dock') =>
     rightPanelContent ? (
-      <PreviewPanel
-        chapter={rightPanelContent.chapter}
-        title={rightPanelContent.title}
-        fileName={file?.name || ''}
-        bookData={book.fullBookData}
-        fontSize={book.previewFontSize}
-        isFullscreen={book.isPreviewFullscreen}
-        onClose={book.handleCloseRightPanel}
-        onIncreaseFontSize={book.increasePreviewFontSize}
-        onDecreaseFontSize={book.decreasePreviewFontSize}
-        onToggleFullscreen={book.togglePreviewFullscreen}
-        variant={variant}
-      />
+      <Suspense fallback={<PanelSkeleton />}>
+        <PreviewPanel
+          chapter={rightPanelContent.chapter}
+          title={rightPanelContent.title}
+          fileName={file?.name || ''}
+          bookData={book.fullBookData}
+          fontSize={book.previewFontSize}
+          isFullscreen={book.isPreviewFullscreen}
+          onClose={book.handleCloseRightPanel}
+          onIncreaseFontSize={book.increasePreviewFontSize}
+          onDecreaseFontSize={book.decreasePreviewFontSize}
+          onToggleFullscreen={book.togglePreviewFullscreen}
+          variant={variant}
+        />
+      </Suspense>
     ) : null
 
   const desktopPreview = !isMobile && !workspaceMode ? previewPanel('sidebar') : null
@@ -336,7 +355,7 @@ function App() {
       )}
     >
       <Toaster />
-      <ErrorBoundary section={t('errorBoundary.webdavBrowser')}>
+      {(hasOpenedWebDAVBrowser || isWebDAVBrowserOpen) && <ErrorBoundary section={t('errorBoundary.webdavBrowser')}>
         <Suspense fallback={<PanelSkeleton />}>
           <WebDAVFileBrowser
             open={isWebDAVBrowserOpen}
@@ -344,7 +363,7 @@ function App() {
             onFileSelect={book.handleWebDAVFileSelect}
           />
         </Suspense>
-      </ErrorBoundary>
+      </ErrorBoundary>}
 
       <div
         className={cn(
@@ -413,62 +432,68 @@ function App() {
           // 结果步骤（总结模式）：阅读工作台
           <div className="min-h-0 flex-1">
             <ErrorBoundary section={t('results.title')}>
-              <ReaderWorkspace
-                bookSummary={bookSummary}
-                file={file}
-                processing={processing}
-                isMobile={isMobile}
-                totalChapters={extractedChapters?.length || 0}
-                extractedChapters={extractedChapters ?? undefined}
-                currentProcessingChapter={currentProcessingChapter}
-                currentViewingChapter={currentViewingChapterSummary}
-                expandedChapters={expandedChapters}
-                chartsGenerating={chartsGenerating}
-                source={dockPreview}
-                sourceKey={rightPanelContent?.chapter.id}
-                topNav={workspaceTopNav}
-                topStatus={workspaceTopStatus}
-                onNavigateChapter={book.handleChapterSummaryNavigation}
-                onViewingChapterChange={book.setCurrentViewingChapterSummary}
-                onClearChapterCache={book.clearChapterCache}
-                onClearSpecificCache={book.clearSpecificCache}
-                onChapterExpandChange={book.handleChapterExpandChange}
-                onReadChapter={handleReadChapter}
-                onDownloadAllMarkdown={downloadAllMarkdown}
-                onRegenerateKeyCharts={book.regenerateKeyCharts}
-                onCancelKeyCharts={book.cancelKeyCharts}
-                onRetryStep={book.retryBookStep}
-                stepRunning={book.stepRunning}
-              />
+              <Suspense fallback={<PanelSkeleton />}>
+                <ReaderWorkspace
+                  bookSummary={bookSummary}
+                  file={file}
+                  processing={processing}
+                  isMobile={isMobile}
+                  totalChapters={extractedChapters?.length || 0}
+                  extractedChapters={extractedChapters ?? undefined}
+                  currentProcessingChapter={currentProcessingChapter}
+                  currentViewingChapter={currentViewingChapterSummary}
+                  expandedChapters={expandedChapters}
+                  chartsGenerating={chartsGenerating}
+                  source={dockPreview}
+                  sourceKey={rightPanelContent?.chapter.id}
+                  topNav={workspaceTopNav}
+                  topStatus={workspaceTopStatus}
+                  onNavigateChapter={book.handleChapterSummaryNavigation}
+                  onViewingChapterChange={book.setCurrentViewingChapterSummary}
+                  onClearChapterCache={book.clearChapterCache}
+                  onClearSpecificCache={book.clearSpecificCache}
+                  onChapterExpandChange={book.handleChapterExpandChange}
+                  onReadChapter={handleReadChapter}
+                  onDownloadAllMarkdown={downloadAllMarkdown}
+                  onRegenerateKeyCharts={book.regenerateKeyCharts}
+                  onCancelKeyCharts={book.cancelKeyCharts}
+                  onRetryStep={book.retryBookStep}
+                  stepRunning={book.stepRunning}
+                />
+              </Suspense>
             </ErrorBoundary>
           </div>
         ) : (
           // 结果步骤（导图模式 / 尚无结果）：经典布局
-          <ClassicResults
-            book={book}
-            isMobile={isMobile}
-            currentStepIndex={currentStepIndex}
-            navChapters={mindmapNavChapters}
-            onChapterNavigate={handleChapterNavigation}
-            onReadChapter={handleReadChapter}
-            onDownloadAllMarkdown={downloadAllMarkdown}
-            onDownloadMindMap={downloadMindMap}
-            onBackToConfig={() => setCurrentStepIndex(1)}
-            preview={desktopPreview}
-          />
+          <Suspense fallback={<PanelSkeleton />}>
+            <ClassicResults
+              book={book}
+              isMobile={isMobile}
+              currentStepIndex={currentStepIndex}
+              navChapters={mindmapNavChapters}
+              onChapterNavigate={handleChapterNavigation}
+              onReadChapter={handleReadChapter}
+              onDownloadAllMarkdown={downloadAllMarkdown}
+              onDownloadMindMap={downloadMindMap}
+              onBackToConfig={() => setCurrentStepIndex(1)}
+              preview={desktopPreview}
+            />
+          </Suspense>
         )}
 
-        <MobileNavSheet
-          open={navSheetOpen}
-          onOpenChange={setNavSheetOpen}
-          chapters={mindmapNavChapters}
-          currentStepIndex={currentStepIndex}
-          processingMode={processingMode}
-          processing={processing}
-          currentProcessingChapter={currentProcessingChapter}
-          onChapterClick={handleMobileChapterNavClick}
-        />
-        <MobilePreviewSheet open={isMobile && previewSheetOpen} onOpenChange={setPreviewSheetOpen} book={book} />
+        <Suspense fallback={null}>
+          {showMobileNavTrigger && <MobileNavSheet
+            open={navSheetOpen}
+            onOpenChange={setNavSheetOpen}
+            chapters={mindmapNavChapters}
+            currentStepIndex={currentStepIndex}
+            processingMode={processingMode}
+            processing={processing}
+            currentProcessingChapter={currentProcessingChapter}
+            onChapterClick={handleMobileChapterNavClick}
+          />}
+          {isMobile && rightPanelContent && <MobilePreviewSheet open={previewSheetOpen} onOpenChange={setPreviewSheetOpen} book={book} />}
+        </Suspense>
 
         {/* 页脚：构建号（YYYYMMDD.bN，提交前自动 bump）；典故已在页头副标题里，这里不重复 */}
         {!workspaceMode && (

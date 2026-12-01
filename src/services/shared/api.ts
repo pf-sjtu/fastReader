@@ -145,11 +145,11 @@ export const sharedApi = {
     return await response.json()
   },
 
-  async appendSection<T>(section: string, patch: unknown): Promise<SectionSnapshot<T>> {
+  async appendSection<T>(section: string, patch: unknown, operationId?: string): Promise<SectionSnapshot<T>> {
     const response = await request(`/api/state/${section}/append`, {
       method: 'POST',
       headers: JSON_HEADERS,
-      body: JSON.stringify({ patch }),
+      body: JSON.stringify({ patch, operationId }),
     })
     return (await response.json()) as SectionSnapshot<T>
   },

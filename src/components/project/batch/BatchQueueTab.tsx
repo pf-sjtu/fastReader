@@ -2,25 +2,27 @@
 import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronUp, Trash2, Loader2, CheckCircle, XCircle, X, Inbox } from 'lucide-react'
+import { ChevronDown, ChevronUp, Trash2, Loader2, CheckCircle, XCircle, X, Inbox, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ListRow } from '@/components/ui/list-row'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Progress } from '@/components/ui/progress'
-import { useBatchQueueStore, useBatchProcessingStatus, useBatchStats } from '../../../stores/batchQueueStore'
+import { canRetryBatchItem, isPartialBatchItem, useBatchQueueStore, useBatchProcessingStatus, useBatchStats } from '../../../stores/batchQueueStore'
 import { BatchStatusBadge } from './BatchStatusBadge'
 
-export function BatchQueueTab({ onClearQueue }: { onClearQueue: () => void }) {
+export function BatchQueueTab({ onClearQueue, onRetryItem }: { onClearQueue: () => void; onRetryItem: (id: string) => void }) {
   const { t } = useTranslation()
   const { queue, removeFromQueue } = useBatchQueueStore(useShallow((s) => ({ queue: s.queue, removeFromQueue: s.removeFromQueue })))
   const { isProcessing, isPaused, currentItem } = useBatchProcessingStatus()
   const stats = useBatchStats()
+  const settled = stats.completed + stats.partial + stats.failed + stats.skipped
   const [expanded, setExpanded] = useState(true)
 
   const tiles = [
     { value: stats.total, label: t('batch.stats.total'), cls: '' },
     { value: stats.completed, label: t('batch.stats.completed'), cls: 'text-success' },
+    { value: stats.partial, label: t('batch.partial'), cls: 'text-warning' },
     { value: stats.failed, label: t('batch.stats.failed'), cls: 'text-destructive' },
     { value: stats.skipped, label: t('batch.stats.skipped'), cls: 'text-warning' },
     { value: `¥${(stats.totalCostRMB || 0).toFixed(2)}`, label: t('batch.stats.cost'), cls: 'text-primary' },
@@ -28,7 +30,7 @@ export function BatchQueueTab({ onClearQueue }: { onClearQueue: () => void }) {
 
   return (
     <div className="h-full flex flex-col space-y-4 overflow-hidden">
-      <div className="grid grid-cols-5 gap-2 p-3 bg-muted rounded-lg flex-shrink-0">
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 p-3 bg-muted rounded-lg flex-shrink-0">
         {tiles.map((tile) => (
           <div key={tile.label} className="text-center">
             <div className={`text-2xl font-bold ${tile.cls}`}>{tile.value}</div>
@@ -45,10 +47,10 @@ export function BatchQueueTab({ onClearQueue }: { onClearQueue: () => void }) {
               {currentItem && ` - ${currentItem.fileName}`}
             </span>
             <span>
-              {stats.completed}/{stats.total}
+              {settled}/{stats.total}
             </span>
           </div>
-          <Progress value={(stats.completed / (stats.total || 1)) * 100} className="h-2" />
+          <Progress value={(settled / (stats.total || 1)) * 100} className="h-2" />
         </div>
       )}
 
@@ -86,7 +88,7 @@ export function BatchQueueTab({ onClearQueue }: { onClearQueue: () => void }) {
                       leading={
                         <>
                           <span className="w-6 text-xs text-muted-foreground">{index + 1}.</span>
-                          <BatchStatusBadge status={item.status} />
+                          <BatchStatusBadge status={item.status} partial={isPartialBatchItem(item)} />
                         </>
                       }
                       title={item.fileName}
@@ -96,6 +98,9 @@ export function BatchQueueTab({ onClearQueue }: { onClearQueue: () => void }) {
                         ) : item.metadata ? (
                           <>
                             {t('batch.chapterCount', { count: item.metadata.chapterCount })}
+                            {!!item.metadata.failedChapters && (
+                              <span className="text-warning">{` · ${t('batch.failedChapters', { count: item.metadata.failedChapters })}`}</span>
+                            )}
                             {item.metadata.costRMB ? ` • ¥${item.metadata.costRMB.toFixed(2)}` : ''}
                           </>
                         ) : undefined
@@ -103,8 +108,14 @@ export function BatchQueueTab({ onClearQueue }: { onClearQueue: () => void }) {
                       trailing={
                         <>
                           {item.status === 'processing' && <Loader2 className="h-4 w-4 animate-spin text-primary" />}
-                          {item.status === 'completed' && <CheckCircle className="h-4 w-4 text-success" />}
+                          {item.status === 'completed' && !isPartialBatchItem(item) && <CheckCircle className="h-4 w-4 text-success" />}
                           {item.status === 'failed' && <XCircle className="h-4 w-4 text-destructive" />}
+                          {canRetryBatchItem(item) && (
+                            <Button variant="ghost" size="icon-xs" onClick={() => onRetryItem(item.id)}
+                              aria-label={t('batch.retryItemNamed', { name: item.fileName })} title={t('common.retry')}>
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                           {item.status !== 'processing' && (
                             <Button
                               variant="ghost"

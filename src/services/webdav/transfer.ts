@@ -21,7 +21,7 @@ export function getFileContents(
   ctx: DavContext,
   filePath: string,
   format: 'text' | 'binary',
-  opts?: ProgressOptions
+  opts?: ProgressOptions & { versioned?: boolean; target?: string }
 ): Promise<WebDAVOperationResult<string | ArrayBuffer>> {
   return ctx.runExclusive(async () => {
     try {
@@ -32,18 +32,19 @@ export function getFileContents(
       // 浏览器：同源代理直连 GET（路径只在 header，避免库内部 header 竞态）
       if (ctx.isBrowserProxyMode()) {
         const res = await ctx.proxyFetch('GET', filePath, {
-          extraHeaders: { Accept: format === 'text' ? 'text/plain, */*' : '*/*' },
+          extraHeaders: { Accept: format === 'text' ? 'text/plain, */*' : '*/*', ...(opts?.target ? { 'X-WebDAV-Target': opts.target } : {}) },
           signal: opts?.signal,
         })
         if (res.status === 404 && !isProxyErrorResponse(res)) {
           console.warn('[WebDAV] 文件不存在 (404):', filePath)
-          return { success: false, error: '下载文件失败: Invalid response: 404 Not Found' }
+          return { success: false, error: '下载文件失败: Invalid response: 404 Not Found', ...(opts?.versioned ? { status: 404 } : {}) }
         }
         if (!res.ok) {
           return { success: false, error: await failureText('下载文件失败', res, 80) }
         }
         // 二进制（书）走流式读取以回报进度；文本（摘要 / 索引）体积小，照旧一次读完
-        return { success: true, data: format === 'text' ? await res.text() : await readBodyWithProgress(res, opts) }
+        const data = format === 'text' ? await res.text() : await readBodyWithProgress(res, opts)
+        return { success: true, data, ...(opts?.versioned ? { etag: res.headers.get('ETag') ?? undefined } : {}) }
       }
 
       if (!ctx.client) {
@@ -101,18 +102,23 @@ export function resetConfirmedDirs(): void {
  * 标准 WebDAV 服务器（如 Apache mod_dav）对缺少上级目录的 MKCOL 返回 409，因此不能只建最后一级。
  * 浏览器模式下失败不阻断后续 PUT（由 PUT 的结果为准）。
  */
-async function ensureParentDir(ctx: DavContext, dirPath: string, tolerant: boolean): Promise<void> {
+async function ensureParentDir(ctx: DavContext, dirPath: string, tolerant: boolean, target?: string): Promise<void> {
   const known = confirmedSet(ctx)
   const create = async () => {
     let current = ''
     for (const segment of dirPath.split('/').filter(Boolean)) {
       current += `/${segment}`
       if (known.has(current)) continue
-      const probe = await probeStatus(ctx, current)
+      const probe = await probeStatus(ctx, current, target)
       const kind = classifyExistsStatus(probe.status, !!probe.proxyError)
       if (kind === 'missing') {
-        ctx.setDavHeader(buildHeaderPath(current))
-        await ctx.client!.createDirectory('/')
+        if (target) {
+          const result = await ctx.proxyFetch('MKCOL', current, { extraHeaders: { 'X-WebDAV-Target': target } })
+          if (!result.ok) continue
+        } else {
+          ctx.setDavHeader(buildHeaderPath(current))
+          await ctx.client!.createDirectory('/')
+        }
         known.add(current)
       } else if (kind === 'exists') {
         known.add(current)
@@ -132,7 +138,9 @@ export function putFileContents(
   ctx: DavContext,
   filePath: string,
   data: string | ArrayBuffer | Blob,
-  overwrite: boolean
+  overwrite: boolean,
+  ifMatch?: string,
+  target?: string,
 ): Promise<WebDAVOperationResult<boolean>> {
   return ctx.runExclusive(async () => {
     try {
@@ -146,12 +154,14 @@ export function putFileContents(
 
       // 浏览器：代理直连 PUT（UTF-8 字节体 + 正确 Content-Length）
       if (ctx.isBrowserProxyMode()) {
-        if (needDir && ctx.client) await ensureParentDir(ctx, dirPath, true)
+        if (needDir && ctx.client) await ensureParentDir(ctx, dirPath, true, target)
 
         const { body, byteLength } = toUploadBody(data)
         const extraHeaders: Record<string, string> = { 'Content-Type': 'application/octet-stream' }
         if (typeof byteLength === 'number') extraHeaders['Content-Length'] = String(byteLength)
         if (!overwrite) extraHeaders['If-None-Match'] = '*'
+        if (ifMatch) extraHeaders['If-Match'] = ifMatch
+        if (target) extraHeaders['X-WebDAV-Target'] = target
 
         const res = await ctx.proxyFetch('PUT', normalizedPath, { body, extraHeaders })
         // 201 Created / 204 No Content / 200 OK 均视为成功
@@ -163,12 +173,13 @@ export function putFileContents(
         if (res.status === 403 || res.status === 404 || res.status === 409) confirmedSet(ctx).clear()
         const error = await failureText('上传文件失败', res, 120)
         console.warn(`[WebDAV:proxy] PUT fail status=${res.status} path=${normalizedPath}`, error.slice(0, 200))
-        return { success: false, error }
+        return { success: false, error, ...(res.status === 412 && !isProxyErrorResponse(res) ? { status: 412 } : {}) }
       }
 
       if (!ctx.client) {
         return { success: false, error: 'WebDAV客户端未初始化' }
       }
+      if (ifMatch || target) return { success: false, error: '此连接不支持条件覆盖' }
 
       if (needDir) await ensureParentDir(ctx, dirPath, false)
 

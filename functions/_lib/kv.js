@@ -7,6 +7,25 @@ export const SECTIONS = ['ai', 'processing', 'webdav', 'prompts', 'history', 'ba
 export const APPEND_SECTIONS = ['history', 'usage', 'modelQuirks']
 
 const stateKey = (section) => `state:${section}`
+const ready = new WeakMap()
+const MAX_ATTEMPTS = 8
+
+async function stateDb(env) {
+  const db = env?.FASTREADER_DB
+  if (!db) return null
+  if (!ready.has(db)) {
+    const init = db.prepare(`CREATE TABLE IF NOT EXISTS shared_state (
+      section TEXT PRIMARY KEY, rev INTEGER NOT NULL, updated_at TEXT NOT NULL,
+      data TEXT NOT NULL, operations TEXT NOT NULL DEFAULT '[]'
+    )`).run().catch((error) => {
+      ready.delete(db)
+      throw error
+    })
+    ready.set(db, init)
+  }
+  await ready.get(db)
+  return db
+}
 
 export function getKv(env) {
   const kv = env?.FASTREADER_KV
@@ -23,7 +42,7 @@ export function isSection(value) {
 }
 
 /** 读取单节；不存在时返回 null */
-export async function readSection(env, section) {
+async function readLegacySection(env, section) {
   const raw = await getKv(env).get(stateKey(section))
   if (!raw) return null
   try {
@@ -33,10 +52,34 @@ export async function readSection(env, section) {
       rev: Number(parsed.rev) || 0,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date(0).toISOString(),
       data: parsed.data ?? {},
+      operations: Array.isArray(parsed.operations) ? parsed.operations : [],
     }
   } catch {
     return null
   }
+}
+
+const empty = () => ({ rev: 0, updatedAt: new Date(0).toISOString(), data: {} })
+
+async function readDbSection(db, env, section) {
+  const select = () => db.prepare(
+    'SELECT rev, updated_at AS updatedAt, data, operations FROM shared_state WHERE section = ?',
+  ).bind(section).first()
+  let row = await select()
+  if (!row) {
+    const legacy = await readLegacySection(env, section)
+    const initial = legacy ?? empty()
+    await db.prepare('INSERT OR IGNORE INTO shared_state (section, rev, updated_at, data, operations) VALUES (?, ?, ?, ?, ?)')
+      .bind(section, initial.rev, initial.updatedAt, JSON.stringify(initial.data), JSON.stringify(initial.operations ?? [])).run()
+    row = await select()
+  }
+  return { rev: row.rev, updatedAt: row.updatedAt, data: JSON.parse(row.data), operations: JSON.parse(row.operations) }
+}
+
+export async function readSection(env, section) {
+  const db = await stateDb(env)
+  const row = db ? await readDbSection(db, env, section) : await readLegacySection(env, section)
+  return row?.rev ? { rev: row.rev, updatedAt: row.updatedAt, data: row.data } : null
 }
 
 /** 读取全部节；missing 列出尚未初始化的节 */
@@ -57,31 +100,31 @@ export async function readAllSections(env) {
  * @param expectedRev `If-Match` 的值；null 表示「不校验」（强写，仅用于迁移/初始化）
  * @returns `{ok:true, rev}` 或 `{ok:false, conflict:{rev, updatedAt, data}}`
  */
-export async function writeSection(env, section, data, expectedRev) {
-  const kv = getKv(env)
-  const current = await readSection(env, section)
-  const currentRev = current?.rev ?? 0
+export async function writeSection(env, section, update, expectedRev, operationId) {
+  const db = await stateDb(env)
+  let current
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    current = db ? await readDbSection(db, env, section) : (await readLegacySection(env, section)) ?? empty()
+    const { operations = [], ...snapshot } = current
+    if (expectedRev != null && Number(expectedRev) !== current.rev) return { ok: false, conflict: snapshot }
+    if (operationId && operations.includes(operationId)) return { ok: true, ...snapshot }
 
-  if (expectedRev !== null && expectedRev !== undefined && Number(expectedRev) !== currentRev) {
-    return {
-      ok: false,
-      conflict: current ?? { rev: 0, updatedAt: new Date(0).toISOString(), data: {} },
+    const next = { rev: current.rev + 1, updatedAt: new Date().toISOString(), data: update(current.data) }
+    const ids = operationId ? [...operations, operationId].slice(-1024) : operations
+    if (!db) {
+      await getKv(env).put(stateKey(section), JSON.stringify({ ...next, operations: ids }))
+      return { ok: true, ...next }
     }
+    const result = await db.prepare(
+      'UPDATE shared_state SET rev = ?, updated_at = ?, data = ?, operations = ? WHERE section = ? AND rev = ?',
+    ).bind(next.rev, next.updatedAt, JSON.stringify(next.data), JSON.stringify(ids), section, current.rev).run()
+    if (result.meta.changes === 1) return { ok: true, ...next }
   }
-
-  const next = {
-    rev: currentRev + 1,
-    updatedAt: new Date().toISOString(),
-    data,
-  }
-  await kv.put(stateKey(section), JSON.stringify(next))
-  return { ok: true, rev: next.rev, updatedAt: next.updatedAt }
+  const { rev, updatedAt, data } = await readDbSection(db, env, section)
+  return { ok: false, conflict: { rev, updatedAt, data } }
 }
 
 /** 追加型写入：由调用方提供 merge(currentData, patch) */
-export async function appendSection(env, section, patch, merge) {
-  const current = await readSection(env, section)
-  const merged = merge(current?.data ?? {}, patch)
-  const result = await writeSection(env, section, merged, null)
-  return { ...result, data: merged }
+export function appendSection(env, section, patch, merge, operationId) {
+  return writeSection(env, section, (data) => merge(data, patch), null, operationId)
 }

@@ -21,7 +21,7 @@
 
 ### 🔐 共享配置与登录
 
-- **一份配置全员共用**：AI 服务商、处理选项、WebDAV、提示词、处理历史、批量队列、Token 用量都存在服务端（Cloudflare KV），换设备不用重配
+- **一份配置全员共用**：AI 服务商、处理选项、WebDAV、提示词、处理历史、批量队列、Token 用量都存在服务端（Cloudflare D1），换设备不用重配
 - **密码登录**：输入共享密码即可使用，浏览器记住登录状态 30 天
 - **密钥不进浏览器**：API Key 与 WebDAV 密码只保存在服务端，由同源代理注入；前端只看到「已配置」
 - **乐观锁 + 冲突合并**：多人同时改配置不会互相覆盖；顶栏实时显示同步状态
@@ -97,15 +97,15 @@ pnpm install
 
 ### 部署 / 本地开发
 
-配置与状态已迁到 Cloudflare KV，`/api/*` 由 Pages Functions 提供，**只跑 `pnpm dev` 不再可用**：
+配置与状态使用 Cloudflare D1，`/api/*` 由 Pages Functions 提供：
 
 ```bash
-# 本地开发（本地 KV，不需要真账号）
+# 本地开发（本地 KV 和 D1，不需要真账号）
 pnpm build:pages
-pnpm dlx wrangler pages dev dist --kv FASTREADER_KV --binding APP_PASSWORD=123456a
+pnpm dlx wrangler pages dev dist --kv FASTREADER_KV --d1 FASTREADER_DB --binding APP_PASSWORD=123456a
 ```
 
-首次部署需要创建 KV namespace 并配置 `APP_PASSWORD` 等环境变量，详见 **[docs/deploy.md](docs/deploy.md)**。
+首次部署需要创建 KV namespace 和 D1 数据库，并配置 `APP_PASSWORD` 等环境变量。详见 [部署文档](docs/deploy.md)。
 
 默认密码 `123456a`，正式环境务必在 Cloudflare Dashboard 修改；改密码会让所有已登录浏览器立即失效。
 
@@ -325,7 +325,7 @@ ebook-to-mindmap/
 - **构建工具**：Vite
 - **样式方案**：Tailwind CSS + shadcn/ui
 - **状态管理**：Zustand（数据来自服务端共享状态，本地只留 UI 偏好）
-- **服务端**：Cloudflare Pages Functions + Workers KV
+- **服务端**：Cloudflare Pages Functions + D1 + Workers KV
 - **文件解析**：
   - EPUB：@ssshooter/epubjs
   - PDF：pdfjs-dist

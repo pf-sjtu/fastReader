@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import { markDirty, registerSection } from '../services/shared/sharedState'
+import type { ExtractionOptions } from '../services/pipeline/extract'
+import type { ProcessingOptions } from './types'
 
 /**
  * 队列项状态
@@ -16,12 +18,16 @@ export interface BatchQueueItem {
   status: QueueItemStatus
   progress: number // 0-100
   error?: string
+  endTime?: string
   /** 已自动重试的次数（无人值守时，瞬时失败——网络/限流/上游 5xx——自动再排一次） */
   attempts?: number
+  /** 每次入队的独立配置，追加其他书或刷新页面后仍使用原配置。 */
+  config?: BatchProcessingConfig
   metadata?: {
     chapterCount?: number
     processedChapters?: number
     skippedChapters?: number
+    failedChapters?: number
     isPartial?: boolean
     startTime?: string
     endTime?: string
@@ -43,7 +49,8 @@ export interface BatchProcessingConfig {
   bookType: 'fiction' | 'non-fiction'
   processingMode: 'summary' | 'mindmap' | 'combined-mindmap'
   chapterDetectionMode: 'normal' | 'smart' | 'epub-toc'
-  outputLanguage: string
+  outputLanguage: ProcessingOptions['outputLanguage']
+  extractionOptions?: Omit<ExtractionOptions, 'chapterDetectionMode'>
   requestThrottleMs?: number
   /** 文件级并行上限，默认 3 */
   fileConcurrency?: number
@@ -70,6 +77,7 @@ export interface BatchProcessingState {
   stats: {
     total: number
     completed: number
+    partial: number
     failed: number
     skipped: number
     totalCostUSD: number
@@ -78,7 +86,7 @@ export interface BatchProcessingState {
 
   // Actions
   setConfig: (config: BatchProcessingConfig) => void
-  addToQueue: (items: Omit<BatchQueueItem, 'id' | 'status' | 'progress'>[]) => void
+  addToQueue: (items: Omit<BatchQueueItem, 'id' | 'status' | 'progress'>[], config?: BatchProcessingConfig) => void
   removeFromQueue: (id: string) => void
   clearQueue: () => void
   startProcessing: () => void
@@ -90,6 +98,7 @@ export interface BatchProcessingState {
   markItemFailed: (id: string, error: string) => void
   /** 失败但还有重试额度时调用：放回队尾等待重跑，不计入失败数 */
   requeueItem: (id: string, error: string) => void
+  retryItem: (id: string) => void
   markItemSkipped: (id: string) => void
   nextItem: () => void
   getNextPendingItem: () => BatchQueueItem | null
@@ -107,6 +116,32 @@ export interface BatchProcessingState {
   heartbeatRunner: () => void
   releaseRunner: () => void
   isRunnerStale: () => boolean
+}
+
+export const isPartialBatchItem = (item: BatchQueueItem) => item.status === 'completed' && item.metadata?.isPartial === true
+
+export const canRetryBatchItem = (item: BatchQueueItem) => item.status === 'failed' || isPartialBatchItem(item)
+
+function queueCounts(queue: BatchQueueItem[]) {
+  const counts = { total: queue.length, completed: 0, partial: 0, failed: 0, skipped: 0 }
+  for (const item of queue) {
+    if (isPartialBatchItem(item)) counts.partial++
+    else if (item.status === 'completed' || item.status === 'failed' || item.status === 'skipped') counts[item.status]++
+  }
+  return counts
+}
+
+export function orderBatchSelection<T>(items: readonly T[], config: Pick<BatchProcessingConfig, 'order' | 'maxFiles'>): T[] {
+  const ordered = [...items]
+  if (config.order === 'random') {
+    for (let i = ordered.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      const current = ordered[i]
+      ordered[i] = ordered[j]
+      ordered[j] = current
+    }
+  }
+  return config.maxFiles > 0 ? ordered.slice(0, config.maxFiles) : ordered
 }
 
 /** 批量队列的执行租约 */
@@ -153,7 +188,6 @@ export function restoreBatchQueue(
       ? { ...item, status: 'pending' as QueueItemStatus, progress: 0 }
       : item
   )
-  const count = (s: QueueItemStatus) => queue.filter((i) => i.status === s).length
   return {
     ...current,
     queue,
@@ -163,10 +197,7 @@ export function restoreBatchQueue(
     currentItemIndex: options.keepProcessing ? current.currentItemIndex : -1,
     stats: {
       ...current.stats,
-      total: queue.length,
-      completed: count('completed'),
-      failed: count('failed'),
-      skipped: count('skipped')
+      ...queueCounts(queue),
     }
   }
 }
@@ -187,6 +218,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
       stats: {
         total: 0,
         completed: 0,
+        partial: 0,
         failed: 0,
         skipped: 0,
         totalCostUSD: 0,
@@ -197,44 +229,29 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
       setConfig: (config) => set({ config }),
 
       // 添加到队列
-      addToQueue: (items) => {
-        const newItems: BatchQueueItem[] = items.map((item, index) => ({
-          ...item,
-          id: `${item.fileName}-${Date.now()}-${index}`,
-          status: 'pending' as QueueItemStatus,
-          progress: 0
-        }))
-
-        set((state) => ({
-          queue: [...state.queue, ...newItems],
-          stats: {
-            ...state.stats,
-            total: state.stats.total + newItems.length
-          }
-        }))
+      addToQueue: (items, config) => {
+        set((state) => {
+          const selected = config ? orderBatchSelection(items, config) : items
+          const newItems: BatchQueueItem[] = selected.map((item, index) => ({
+            ...item,
+            config: item.config ?? config ?? state.config ?? undefined,
+            id: `${item.fileName}-${newClientId()}-${index}`,
+            status: 'pending',
+            progress: 0,
+          }))
+          const queue = [...state.queue, ...newItems]
+          return { queue, stats: { ...state.stats, ...queueCounts(queue) } }
+        })
+        markDirty(BATCH_SECTION, 0)
       },
 
       // 从队列移除
       removeFromQueue: (id) => {
         set((state) => {
-          const item = state.queue.find((i) => i.id === id)
           const newQueue = state.queue.filter((i) => i.id !== id)
-
-          let completed = state.stats.completed
-          let failed = state.stats.failed
-          let skipped = state.stats.skipped
-          let total = state.stats.total
-
-          if (item) {
-            if (item.status === 'completed') completed--
-            else if (item.status === 'failed') failed--
-            else if (item.status === 'skipped') skipped--
-            total--
-          }
-
           return {
             queue: newQueue,
-            stats: { ...state.stats, completed, failed, skipped, total }
+            stats: { ...state.stats, ...queueCounts(newQueue) },
           }
         })
       },
@@ -249,6 +266,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
           stats: {
             total: 0,
             completed: 0,
+            partial: 0,
             failed: 0,
             skipped: 0,
             totalCostUSD: 0,
@@ -310,6 +328,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
                   ...i,
                   status: 'completed' as QueueItemStatus,
                   progress: 100,
+                  error: undefined,
                   endTime: new Date().toISOString(),
                   metadata: { ...i.metadata, ...metadata }
                 }
@@ -320,7 +339,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
             queue: newQueue,
             stats: {
               ...state.stats,
-              completed: state.stats.completed + 1,
+              ...queueCounts(newQueue),
               totalCostUSD: state.stats.totalCostUSD + (metadata?.costUSD || 0),
               totalCostRMB: state.stats.totalCostRMB + (metadata?.costRMB || 0)
             }
@@ -349,7 +368,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
             queue: newQueue,
             stats: {
               ...state.stats,
-              failed: state.stats.failed + 1
+              ...queueCounts(newQueue),
             }
           }
         })
@@ -371,6 +390,25 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
         })
       },
 
+      retryItem: (id) => {
+        set((state) => {
+          const item = state.queue.find((i) => i.id === id)
+          if (!item || !canRetryBatchItem(item)) return state
+          const retried: BatchQueueItem = {
+            ...item,
+            status: 'pending',
+            progress: 0,
+            attempts: 0,
+            error: undefined,
+            endTime: undefined,
+            metadata: undefined,
+          }
+          const queue = [...state.queue.filter((i) => i.id !== id), retried]
+          return { queue, stats: { ...state.stats, ...queueCounts(queue) } }
+        })
+        markDirty(BATCH_SECTION, 0)
+      },
+
       // 标记项跳过
       markItemSkipped: (id) => {
         set((state) => {
@@ -382,6 +420,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
               ? {
                   ...i,
                   status: 'skipped' as QueueItemStatus,
+                  error: undefined,
                   endTime: new Date().toISOString()
                 }
               : i
@@ -391,7 +430,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
             queue: newQueue,
             stats: {
               ...state.stats,
-              skipped: state.stats.skipped + 1
+              ...queueCounts(newQueue),
             }
           }
         })
@@ -403,13 +442,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
         if (!state.isProcessing) return
 
         // 找到下一个待处理的项
-        let nextIndex = -1
-        for (let i = state.currentItemIndex + 1; i < state.queue.length; i++) {
-          if (state.queue[i].status === 'pending') {
-            nextIndex = i
-            break
-          }
-        }
+        const nextIndex = state.queue.findIndex((item) => item.status === 'pending')
 
         if (nextIndex === -1) {
           // 没有更多待处理项
@@ -499,6 +532,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
           stats: {
             total: get().queue.length,
             completed: 0,
+            partial: 0,
             failed: 0,
             skipped: 0,
             totalCostUSD: 0,

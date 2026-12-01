@@ -9,6 +9,7 @@
 import { useConfigStore } from '@/stores/configStore'
 import { gunzipToText, gzipText, isGzip } from '@/services/library/gzip'
 import { webdavService } from '@/services/webdavService'
+import { webdavTargetKey, webdavTargetToken } from '@/services/webdavProxyUtils'
 import { logger } from '@/lib/logger'
 import {
   artifactPath,
@@ -34,6 +35,8 @@ export interface ArtifactIO {
   read(path: string): Promise<string | null>
   /** 写文本（建目录 + 覆盖）；失败返回 false，不抛 */
   write(path: string, text: string): Promise<boolean>
+  readVersion?(path: string): Promise<{ text: string; etag?: string } | null>
+  writeVersion?(path: string, text: string, version: { etag: string } | 'missing'): Promise<ArtifactWrite>
   /** 列目录（不递归）；目录不存在或读失败都返回 [] */
   list(dir: string): Promise<ArtifactEntry[]>
   /** 删整个目录（整包清理）；失败返回 false */
@@ -43,23 +46,30 @@ export interface ArtifactIO {
 /** 生产实现：WebDAV + gzip（信封是 JSON，压缩后通常只剩 1/5） */
 export function createArtifactIO(): ArtifactIO | null {
   if (!webdavService.isInitialized()) return null
+  const target = artifactTarget()
+  const token = () => webdavTargetToken(target)
+  const checkTarget = () => {
+    if (artifactTarget() !== target) throw new Error('WebDAV 同步目标已切换')
+  }
+  const readVersion = async (path: string) => {
+    checkTarget()
+    const r = await webdavService.getFileContents(path, 'binary', { versioned: true, target: await token() })
+    checkTarget()
+    if (r.status === 404) return null
+    if (!r.success || !(r.data instanceof ArrayBuffer)) throw new Error(r.error ?? '读取产物失败')
+    const text = isGzip(r.data) ? await gunzipToText(r.data) : new TextDecoder().decode(r.data)
+    return { text, etag: r.etag }
+  }
   return {
-    read: async (path) => {
-      // 不存在 ≠ 读取失败：前者是首次使用，后者要交给调用方（这里统一当「读不到」）
-      const status = await webdavService.existsStatus(path)
-      if (status === 'missing') return null
-      const r = await webdavService.getFileContents(path, 'binary')
-      if (!r.success || !(r.data instanceof ArrayBuffer)) throw new Error(r.error ?? `读取产物失败：${path}`)
-      return isGzip(r.data) ? gunzipToText(r.data) : new TextDecoder().decode(r.data)
+    readVersion,
+    writeVersion: async (path, text, version) => {
+      const body = await gzipText(text)
+      checkTarget()
+      const r = await webdavService.putFileContents(path, body, version !== 'missing', version === 'missing' ? undefined : version.etag, await token())
+      return r.success ? 'saved' : r.status === 412 ? 'conflict' : 'failed'
     },
-    write: async (path, text) => {
-      try {
-        const r = await webdavService.putFileContents(path, await gzipText(text), true)
-        return r.success
-      } catch {
-        return false
-      }
-    },
+    read: async (path) => (await readVersion(path))?.text ?? null,
+    write: async () => false,
     list: async (dir) => {
       try {
         const r = await webdavService.getDirectoryContents(dir)
@@ -88,6 +98,10 @@ export interface SyncContext {
   bookKey: string
 }
 
+export function artifactTarget(): string {
+  return webdavTargetKey(useConfigStore.getState().webdavConfig)
+}
+
 /**
  * 取当前同步上下文。没有启用 WebDAV / 还没连上 / 传了 `null` 都返回 null——
  * 调用方照常走本机缓存（离线编辑的常态），不会因为它中断。
@@ -107,7 +121,8 @@ export function syncContextFor(bookKey: string, io?: ArtifactIO | null): SyncCon
  * 后者是**我们不知道云端有什么**——这时绝不能拿本机那份去覆盖，否则一次 500 / 断网
  * 就会把另一台设备写好的较新副本抹掉（读都没读成，`saveArtifact` 的守卫也无从生效）。
  */
-export type ArtifactLoad<T = unknown> = ParsedEnvelope<T> | { status: 'missing' } | { status: 'error'; error: unknown }
+export type ArtifactLoad<T = unknown> = (ParsedEnvelope<T> & { etag?: string }) | { status: 'missing' } | { status: 'error'; error: unknown }
+export type ArtifactWrite = 'saved' | 'conflict' | 'failed'
 
 /** 读到这个状态时不能写回：云端版本更高、结构读不懂、或压根没读成 */
 const holdsUnknown = (known: ArtifactLoad<unknown> | null | undefined): boolean =>
@@ -117,9 +132,13 @@ const holdsUnknown = (known: ArtifactLoad<unknown> | null | undefined): boolean 
 export async function loadArtifactResult<T = unknown>(kind: ArtifactKind, ctx: SyncContext | null): Promise<ArtifactLoad<T>> {
   if (!ctx) return { status: 'missing' }
   try {
-    const text = await ctx.io.read(artifactPath(ctx.syncPath, ctx.bookKey, kind))
+    const path = artifactPath(ctx.syncPath, ctx.bookKey, kind)
+    const version = ctx.io.readVersion ? await ctx.io.readVersion(path) : null
+    const text = ctx.io.readVersion ? version?.text : await ctx.io.read(path)
     if (text == null) return { status: 'missing' }
-    return parseEnvelopeText<T>(text, kind)
+    const parsed = parseEnvelopeText<T>(text, kind)
+    if (parsed.status === 'ok' && parsed.env.bookKey !== ctx.bookKey) return { status: 'bad', reason: 'wrong-book-key' }
+    return version?.etag ? { ...parsed, etag: version.etag } : parsed
   } catch (e) {
     logger.warn('[artifacts] 读取失败', kind, ctx.bookKey, e)
     return { status: 'error', error: e }
@@ -145,15 +164,29 @@ export async function saveArtifact<T>(
   ctx: SyncContext | null,
   known?: ArtifactLoad<unknown> | null
 ): Promise<boolean> {
-  if (!ctx) return false
+  return (await writeArtifact(env, ctx, known)) === 'saved'
+}
+
+export async function writeArtifact<T>(
+  env: ArtifactEnvelope<T>,
+  ctx: SyncContext | null,
+  known?: ArtifactLoad<unknown> | null,
+): Promise<ArtifactWrite> {
+  if (!ctx) return 'failed'
   if (holdsUnknown(known)) {
     logger.warn('[artifacts] 云端信封版本更高或读不懂，跳过写入', env.kind, env.bookKey, known?.status)
-    return false
+    return 'failed'
   }
   try {
-    return await ctx.io.write(artifactPath(ctx.syncPath, env.bookKey, env.kind), serializeEnvelope(env))
+    const path = artifactPath(ctx.syncPath, env.bookKey, env.kind)
+    const text = serializeEnvelope(env)
+    if (!ctx.io.writeVersion) return await ctx.io.write(path, text) ? 'saved' : 'failed'
+    if (known?.status === 'missing') return await ctx.io.writeVersion(path, text, 'missing')
+    const etag = known?.status === 'ok' && known.etag
+    if (!etag || !/^"[^"]*"$/.test(etag)) return 'failed'
+    return await ctx.io.writeVersion(path, text, { etag })
   } catch (e) {
     logger.warn('[artifacts] 写入失败', env.kind, env.bookKey, e)
-    return false
+    return 'failed'
   }
 }

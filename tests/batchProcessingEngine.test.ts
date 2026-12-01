@@ -307,10 +307,10 @@ describe('BatchProcessingEngine 行为测试', () => {
   })
 
   it('未知模式明确拒绝，不下载不上传', async () => {
-    mockState.processingOptions.processingMode = 'weird'
     const engine = new BatchProcessingEngine()
-    await expect(engine.startProcessing([baseItem], baseConfig)).rejects.toThrow(BATCH_UNSUPPORTED_MODE_ERROR)
-    const result = await engine.processItem(baseItem, baseConfig)
+    const invalid = { ...baseConfig, processingMode: 'weird' as BatchProcessingConfig['processingMode'] }
+    await expect(engine.startProcessing([baseItem], invalid)).rejects.toThrow(BATCH_UNSUPPORTED_MODE_ERROR)
+    const result = await engine.processItem(baseItem, invalid)
     expect(result.success).toBe(false)
     expect(result.error).toContain(BATCH_UNSUPPORTED_MODE_ERROR)
     expect(webdavServiceMock.getFileContents).not.toHaveBeenCalled()
@@ -399,20 +399,22 @@ describe('BatchProcessingEngine 行为测试', () => {
 
   it('extractChapters 按格式动态加载解析器（大小写不敏感）并释放', async () => {
     const engine = new BatchProcessingEngine()
-    const chapters = await internals(engine).extractChapters('BOOK.EPUB', new ArrayBuffer(4))
+    const chapters = await internals(engine).extractChapters('BOOK.EPUB', new ArrayBuffer(4), mockState.processingOptions)
     expect(chapters).toEqual([expect.objectContaining({ title: '第一章' })])
     expect(epubDestroy).toHaveBeenCalledTimes(1)
 
     const txt = await internals(engine).extractChapters(
       'note.txt',
-      new TextEncoder().encode('纯文本').buffer
+      new TextEncoder().encode('纯文本').buffer,
+      mockState.processingOptions,
     )
     // 纯文本与单本处理同一条路径：书名取文件名主干，不再合成一章「全文」
     expect(txt).toEqual([{ id: '1', title: 'note', content: '纯文本' }])
 
     const md = await internals(engine).extractChapters(
       '笔记.md',
-      new TextEncoder().encode('# 一\n正文一\n# 二\n正文二').buffer
+      new TextEncoder().encode('# 一\n正文一\n# 二\n正文二').buffer,
+      mockState.processingOptions,
     )
     expect(md).toEqual([
       { id: '1', title: '一', content: '正文一' },
@@ -467,11 +469,10 @@ describe('BatchProcessingEngine 行为测试', () => {
     })
 
     it('mindmap：处理并上传导图包，失败章节使 isPartial；不列 MD 目录', async () => {
-      mockState.processingOptions.processingMode = 'mindmap'
       const engine = new BatchProcessingEngine()
       vi.spyOn(internals(engine), 'extractChapters').mockResolvedValue(twoChapters)
       aiBehavior.mindmap = (title) => (title === '第二章' ? null : { nodeData: { id: 'r', topic: title } })
-      const summary = await engine.startProcessing([baseItem], skipCfg)
+      const summary = await engine.startProcessing([baseItem], { ...skipCfg, processingMode: 'mindmap' })
       expect(cloudCacheServiceMock.fetchCacheFileNamesStatus).not.toHaveBeenCalled()
       expect(summary.successCount).toBe(1)
       const res = summary.results[0]
@@ -485,42 +486,41 @@ describe('BatchProcessingEngine 行为测试', () => {
     })
 
     it('combined-mindmap：生成整书导图；全部失败或上传失败时报错不写标记', async () => {
-      mockState.processingOptions.processingMode = 'combined-mindmap'
       const engine = new BatchProcessingEngine()
+      const combinedConfig = { ...baseConfig, processingMode: 'combined-mindmap' as const }
       vi.spyOn(internals(engine), 'extractChapters').mockResolvedValue(twoChapters)
-      const ok = await engine.processItem(baseItem, baseConfig)
+      const ok = await engine.processItem(baseItem, combinedConfig)
       expect(ok.metadata?.isPartial).toBe(false)
       expect((aiInstances[0] as MockAI).generateCombinedMindMap).toHaveBeenCalledTimes(1)
 
       aiBehavior.mindmap = () => null
-      const none = await engine.processItem(baseItem, baseConfig)
+      const none = await engine.processItem(baseItem, combinedConfig)
       expect(none.error).toMatch(/没有可用的章节导图/)
 
       aiBehavior.mindmap = null
       webdavServiceMock.syncFiles.mockResolvedValueOnce({ success: false, error: '部分文件上传失败' })
       webdavServiceMock.uploadFile.mockClear()
-      const failed = await engine.processItem(baseItem, baseConfig)
+      const failed = await engine.processItem(baseItem, combinedConfig)
       expect(failed).toMatchObject({ success: false, error: '部分文件上传失败' })
       expect(webdavServiceMock.uploadFile).not.toHaveBeenCalled()
     })
 
     it('导图 skipProcessed：完整标记跳过；不完整 / 模式不符处理；未知致命', async () => {
-      mockState.processingOptions.processingMode = 'combined-mindmap'
       const engine = new BatchProcessingEngine()
+      const combinedConfig = { ...skipCfg, processingMode: 'combined-mindmap' as const }
       vi.spyOn(internals(engine), 'extractChapters').mockResolvedValue(twoChapters)
       const m = cloudCacheServiceMock.readMindMapManifest
       m.mockResolvedValueOnce({ status: 'ok', manifest: { mode: 'combined-mindmap', isPartial: false } })
-      expect((await engine.processItem(baseItem, skipCfg)).skipped).toBe(true)
+      expect((await engine.processItem(baseItem, combinedConfig)).skipped).toBe(true)
       m.mockResolvedValueOnce({ status: 'ok', manifest: { mode: 'mindmap', isPartial: false } })
-      expect((await engine.processItem(baseItem, skipCfg)).skipped).toBeUndefined()
+      expect((await engine.processItem(baseItem, combinedConfig)).skipped).toBeUndefined()
       m.mockResolvedValueOnce({ status: 'ok', manifest: { mode: 'combined-mindmap', isPartial: true } })
-      expect((await engine.processItem(baseItem, skipCfg)).skipped).toBeUndefined()
+      expect((await engine.processItem(baseItem, combinedConfig)).skipped).toBeUndefined()
       m.mockResolvedValueOnce({ status: 'unknown', error: 'x' })
-      expect(await engine.processItem(baseItem, skipCfg)).toMatchObject({ fatal: true })
+      expect(await engine.processItem(baseItem, combinedConfig)).toMatchObject({ fatal: true })
 
-      mockState.processingOptions.processingMode = 'mindmap'
       m.mockResolvedValueOnce({ status: 'ok', manifest: { mode: 'combined-mindmap', isPartial: false } })
-      expect((await engine.processItem(baseItem, skipCfg)).skipped).toBe(true)
+      expect((await engine.processItem(baseItem, { ...skipCfg, processingMode: 'mindmap' })).skipped).toBe(true)
     })
 
     it('本地缓存：重跑同一本时命中章节不再调用 AI', async () => {

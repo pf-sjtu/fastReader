@@ -9,6 +9,7 @@ import { onRequest as middleware } from '../functions/_middleware.js'
 import { SESSION_COOKIE, createSessionToken, passwordMatches } from '../functions/_lib/session.js'
 import { maskSecrets, mergeSecrets } from '../functions/_lib/secrets.js'
 import { createEnv } from './__mocks__/memoryKv'
+import { createSqliteD1 } from './__mocks__/sqliteD1'
 
 interface CallOptions {
   method?: string
@@ -47,6 +48,37 @@ async function login(env: unknown, password: string) {
 async function tokenFor(env: unknown) {
   return createSessionToken(env)
 }
+
+describe('D1 共享状态', () => {
+  it('保留迁移版本，只接受一个同版本写入，并返回可用于合并的最新版本', async () => {
+    const env = createEnv({ FASTREADER_DB: createSqliteD1() })
+    await env.FASTREADER_KV.put('state:processing', JSON.stringify({ rev: 5, data: { processingMode: 'summary' } }))
+    const path = '/api/state/processing'
+    const write = (data: unknown, rev: number) => call(stateHandler, path, env, {
+      method: 'PUT', headers: { 'If-Match': String(rev) }, body: { data },
+    })
+    const read = await (await call(stateHandler, path, env)).json()
+    expect(read.value).toMatchObject({ rev: 5, data: { processingMode: 'summary' } })
+    const responses = await Promise.all([write({ outputLanguage: 'zh' }, 5), write({ chapterConcurrency: 2 }, 5)])
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 409])
+    const conflict = await responses.find((r) => r.status === 409)!.json()
+    expect(conflict.rev).toBe(6)
+    expect((await write({ ...conflict.data, outputLanguage: 'zh', chapterConcurrency: 2 }, 6)).status).toBe(200)
+    expect((await (await call(stateHandler, path, env)).json()).value.data).toEqual({ outputLanguage: 'zh', chapterConcurrency: 2 })
+  })
+
+  it('并发用量累加且同一请求重复投递只记一次', async () => {
+    const env = createEnv({ FASTREADER_DB: createSqliteD1() })
+    const append = (operationId: string, tokenUsage: number) => call(stateHandler, '/api/state/usage/append', env, {
+      body: { patch: { tokenUsage }, operationId },
+    })
+    const responses = await Promise.all([append('one', 12), append('two', 18), append('one', 12)])
+    expect(responses.every((r) => r.ok)).toBe(true)
+    const result = await (await call(stateHandler, '/api/state/usage', env)).json()
+    expect(result.value).toMatchObject({ rev: 2, data: { tokenUsage: 30 } })
+    expect(result.value).not.toHaveProperty('operations')
+  })
+})
 
 describe('登录与会话', () => {
   it('缺省密码 123456a 可登录并下发 HttpOnly 会话 Cookie', async () => {

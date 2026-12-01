@@ -17,6 +17,8 @@ export interface WebDAVOperationResult<T = unknown> {
   success: boolean
   data?: T
   error?: string
+  status?: number
+  etag?: string
 }
 
 // WebDAV上传进度回调

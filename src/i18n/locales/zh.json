@@ -1217,7 +1217,7 @@
       "itemDone": "处理完成: {{name}}",
       "itemFailed": "处理失败: {{name}}",
       "finished": "处理完成",
-      "finishedDesc": "批量处理已完成，成功 {{completed}} 个，失败 {{failed}} 个",
+      "finishedDesc": "完整 {{completed}} 本，部分 {{partial}} 本，失败 {{failed}} 本，跳过 {{skipped}} 本",
       "startedDesc": "共 {{count}} 个文件待处理",
       "itemPartialDesc": "有 {{count}} 章因内容过滤被跳过",
       "itemRetrying": "「{{name}}」失败，已放回队尾重试（{{attempt}}/{{max}}）",
@@ -1251,7 +1251,10 @@
     "orderRandom": "随机顺序",
     "orderHint": "文件的处理顺序",
     "skipProcessed": "跳过已处理",
-    "skipProcessedHint": "跳过 WebDAV 中已有缓存的文件",
+    "skipProcessedHint": "跳过已有完整结果的书籍，部分结果会补处理",
+    "retryItemNamed": "重试 {{name}}",
+    "failedChapters": "失败章节 {{count}} 章",
+    "postProcessingPartial": "书级结果未完整生成",
     "currentSelection": "当前选中",
     "currentSelectionHint": "将要添加到队列的文件",
     "fileCount_one": "{{count}} 个文件",
@@ -1275,6 +1278,7 @@
     "panelTitle": "批量处理队列",
     "partial": "不完整",
     "statLine": {
+      "partial": "部分 {{count}}",
       "completed": "完成: {{count}}",
       "failed": "失败: {{count}}",
       "skipped": "跳过: {{count}}"
@@ -1447,6 +1451,7 @@
     }
   },
   "notes": {
+    "syncPending": "已保存在本机，等待云端同步",
     "tab": "笔记",
     "toolbar": "划线与批注",
     "highlight": "划线",

@@ -20,6 +20,8 @@ export interface StudyData {
   answers: Record<string, AnsweredQuestion>
   /** 最近一次改动的毫秒时间戳：跨设备合并时用来判断谁更新（旧数据没有） */
   updatedAt?: number
+  kitUpdatedAt?: number
+  quizUpdatedAt?: number
   /** 速读包是按哪一轮章节总结生成的（`studyKeyOf` 的值）。与当前指纹不同 = 按旧总结生成 */
   kitFp?: string
   /** 自测是按哪一轮章节总结生成的。与 `kitFp` 分开记，见文件头 */
@@ -80,6 +82,8 @@ export function sanitizeStudyData(raw: unknown): StudyData {
     quiz,
     answers,
     ...(typeof d.updatedAt === 'number' ? { updatedAt: d.updatedAt } : {}),
+    ...(kit && typeof d.kitUpdatedAt === 'number' ? { kitUpdatedAt: d.kitUpdatedAt } : {}),
+    ...(quiz && typeof d.quizUpdatedAt === 'number' ? { quizUpdatedAt: d.quizUpdatedAt } : {}),
     ...(resolvedKitFp ? { kitFp: resolvedKitFp } : {}),
     ...(resolvedQuizFp ? { quizFp: resolvedQuizFp } : {}),
   }
@@ -140,18 +144,26 @@ const sameQuiz = (a: Quiz | null, b: Quiz | null): boolean => !!a && !!b && JSON
  * - 答题只在两边是**同一份自测**时按题 id 并集：题目 id 是按位置生成的（q1..qN），
  *   换了卷子还按 id 并集，会把旧答案贴到新卷的「同名」题目上，而界面「同一题只记第一次作答」又让人改不掉。
  */
-export function mergeStudyData(local: StudyData, remote: StudyData, opts: { remoteStale: boolean }): StudyMerge {
+export function mergeStudyData(local: StudyData, remote: StudyData, opts: { remoteStale: boolean; newestParts?: boolean }): StudyMerge {
   const remoteNewer = !opts.remoteStale && (remote.updatedAt ?? 0) > (local.updatedAt ?? 0)
   const base = remoteNewer ? remote : local
   const other = remoteNewer ? local : remote
-  const kit = base.kit ?? other.kit
-  const quiz = base.quiz ?? other.quiz
-  const kitFp = base.kit ? base.kitFp : other.kitFp
-  const quizFp = base.quiz ? base.quizFp : other.quizFp
+  const partSource = (part: StudyPart, clock: 'kitUpdatedAt' | 'quizUpdatedAt') => {
+    if (!local[part]) return remote
+    if (!remote[part]) return local
+    if (!opts.newestParts) return base
+    return (remote[clock] ?? remote.updatedAt ?? 0) >= (local[clock] ?? local.updatedAt ?? 0) ? remote : local
+  }
+  const kitSource = partSource('kit', 'kitUpdatedAt')
+  const quizSource = partSource('quiz', 'quizUpdatedAt')
+  const { kit, kitFp } = kitSource
+  const { quiz, quizFp } = quizSource
+  const kitUpdatedAt = kitSource.kitUpdatedAt ?? (kit && opts.newestParts ? kitSource.updatedAt : undefined)
+  const quizUpdatedAt = quizSource.quizUpdatedAt ?? (quiz && opts.newestParts ? quizSource.updatedAt : undefined)
   const updatedAt = Math.max(local.updatedAt ?? 0, remote.updatedAt ?? 0)
   const answers = sameQuiz(base.quiz, other.quiz)
     ? { ...other.answers, ...base.answers }
-    : { ...(base.quiz ? base.answers : other.answers) }
+    : { ...quizSource.answers }
   const data: StudyData = {
     kit,
     quiz,
@@ -159,6 +171,8 @@ export function mergeStudyData(local: StudyData, remote: StudyData, opts: { remo
     ...(updatedAt ? { updatedAt } : {}),
     ...(kitFp ? { kitFp } : {}),
     ...(quizFp ? { quizFp } : {}),
+    ...(kitUpdatedAt ? { kitUpdatedAt } : {}),
+    ...(quizUpdatedAt ? { quizUpdatedAt } : {}),
   }
   return { data, changedLocal: !sameStudyData(data, local), changedRemote: !sameStudyData(data, remote) }
 }

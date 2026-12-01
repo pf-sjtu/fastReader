@@ -251,7 +251,7 @@ export class WebDAVService {
   async getFileContents(
     filePath: string,
     format: 'text' | 'binary' = 'binary',
-    opts?: ProgressOptions
+    opts?: ProgressOptions & { versioned?: boolean; target?: string }
   ): Promise<WebDAVOperationResult<string | ArrayBuffer>> {
     if (!this.config && !this.client) return { success: false, error: NOT_INITIALIZED }
     return getFileContents(this.ctx(), filePath, format, opts)
@@ -266,10 +266,12 @@ export class WebDAVService {
   async putFileContents(
     filePath: string,
     data: string | ArrayBuffer | Blob,
-    overwrite: boolean = true
+    overwrite: boolean = true,
+    ifMatch?: string,
+    target?: string,
   ): Promise<WebDAVOperationResult<boolean>> {
     if (!this.config && !this.client) return { success: false, error: NOT_INITIALIZED }
-    return putFileContents(this.ctx(), filePath, data, overwrite)
+    return putFileContents(this.ctx(), filePath, data, overwrite, ifMatch, target)
   }
 
   /** 上传文件（putFileContents的别名方法） */

@@ -213,3 +213,11 @@ export function resolveScopedUpstreamUrl(baseUrl: string, path: string): string 
     return null
   }
 }
+
+export function webdavTargetKey(config: { serverUrl: string; username: string; syncPath?: string }): string {
+  return JSON.stringify([config.serverUrl, config.username, config.syncPath || '/fastReader'])
+}
+export async function webdavTargetToken(key: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+}

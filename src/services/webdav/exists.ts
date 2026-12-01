@@ -15,12 +15,12 @@ import { buildHeaderPath, sleep } from './utils'
  * 单次探测路径的 HTTP 状态（PROPFIND Depth:0）；网络错误 status 为 undefined。
  * 不加锁：调用方需已在 runExclusive 内。
  */
-export async function probeStatus(ctx: DavContext, path: string): Promise<ProbeResult> {
+export async function probeStatus(ctx: DavContext, path: string, target?: string): Promise<ProbeResult> {
   const normalizedPath = normalizeDavPath(path)
   try {
     if (ctx.isBrowserProxyMode()) {
       const res = await ctx.proxyFetch('PROPFIND', normalizedPath, {
-        extraHeaders: { Depth: '0' },
+        extraHeaders: { Depth: '0', ...(target ? { 'X-WebDAV-Target': target } : {}) },
       })
       return isProxyErrorResponse(res)
         ? { status: res.status, proxyError: describeProxyError(res.status) }

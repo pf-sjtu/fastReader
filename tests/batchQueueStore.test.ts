@@ -26,6 +26,7 @@ describe('BatchQueueStore', () => {
       stats: {
         total: 0,
         completed: 0,
+        partial: 0,
         failed: 0,
         skipped: 0,
         totalCostUSD: 0,
@@ -414,7 +415,7 @@ describe('restoreBatchQueue：刷新後恢复队列', () => {
     expect(restored.stats.total).toBe(3)
   })
 
-  it('stats 按恢复后的队列重新推导（completed / failed / skipped）', () => {
+  it('stats 按恢复后的队列重新推导，旧部分结果与完整结果分计', () => {
     const restored = restoreBatchQueue(
       {
         queue: [
@@ -422,12 +423,17 @@ describe('restoreBatchQueue：刷新後恢复队列', () => {
           item('b', 'failed'),
           item('c', 'skipped'),
           item('d', 'processing'),
+          { ...item('e', 'completed'), metadata: { isPartial: true, failedChapters: 2 } },
         ],
         stats: { total: 99, completed: 99, failed: 99, skipped: 99, totalCostUSD: 1, totalCostRMB: 7 },
       },
       useBatchQueueStore.getState()
     )
-    expect(restored.stats).toMatchObject({ total: 4, completed: 1, failed: 1, skipped: 1 })
+    expect(restored.stats).toMatchObject({ total: 5, completed: 1, partial: 1, failed: 1, skipped: 1 })
+    useBatchQueueStore.setState(restored)
+    useBatchQueueStore.getState().retryItem('e')
+    expect(useBatchQueueStore.getState().queue.at(-1)).toMatchObject({ id: 'e', status: 'pending', attempts: 0 })
+    expect(useBatchQueueStore.getState().stats).toMatchObject({ total: 5, completed: 1, partial: 0, failed: 1, skipped: 1 })
   })
 
   it('无持久化数据时原样返回当前状态', () => {

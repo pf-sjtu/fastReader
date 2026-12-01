@@ -23,7 +23,7 @@ const BAR = ['border-l-primary', 'border-l-info', 'border-l-success', 'border-l-
 /** 笔记页签：按章节顺序列出划线与批注，可编辑批注、跳回章节、导出 Markdown */
 export function NotesPanel({ bookTitle, chapters, onJumpChapter }: Props) {
   const { t } = useTranslation()
-  const { notes, editingId, update, remove, setEditing } = useNotesStore()
+  const { notes, editingId, update, remove, setEditing, sync } = useNotesStore()
   const groups = useMemo(() => groupNotes(notes, chapters), [notes, chapters])
 
   // 每条笔记在当前正文里还能不能定位：章节找不到（游离）或引文消失都算「已失去定位」，
@@ -65,18 +65,23 @@ export function NotesPanel({ bookTitle, chapters, onJumpChapter }: Props) {
     a.click()
     URL.revokeObjectURL(url)
   }
+  const syncMessage = sync === 'newer' ? t('study.sync.newer')
+    : sync === 'offline' ? t('study.sync.offline')
+      : sync === 'pending' ? t('notes.syncPending') : null
 
   if (notes.length === 0) {
     return (
       <div className="space-y-1 py-10 text-center text-sm text-muted-foreground">
         <p>{t('notes.empty')}</p>
         <p className="t-caption">{t('notes.emptyHint')}</p>
+        {syncMessage && <p className="t-caption" role="status">{syncMessage}</p>}
       </div>
     )
   }
 
   return (
     <div className="space-y-3">
+      {syncMessage && <p className="t-caption text-muted-foreground" role="status">{syncMessage}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="t-caption">{t('notes.count', { count: notes.length })}</span>
         <div className="flex gap-1.5">

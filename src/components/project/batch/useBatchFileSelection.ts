@@ -61,7 +61,7 @@ export function useBatchFileSelection(isOpen: boolean) {
           // 无法确认 ≠ 没有缓存：提示用户，真正开始处理时队列会再次确认并在失败时中止
           toast.warning(t('batch.cacheUnknown'), { description: status.error })
         }
-        setCachedNames(status.status === 'ok' ? status.names : new Set())
+        setCachedNames(status.status === 'ok' ? status.names : null)
         setIsCheckingCache(false)
       })
     return () => {
@@ -85,14 +85,13 @@ export function useBatchFileSelection(isOpen: boolean) {
     }
     if (!isBatchBook(file)) return
     setSelectedFiles((prev) =>
-      prev.some((f) => f.basename === file.basename) ? prev.filter((f) => f.basename !== file.basename) : [...prev, file]
+      prev.some((f) => f.filename === file.filename) ? prev.filter((f) => f.filename !== file.filename) : [...prev, file]
     )
   }
 
-  /** 全选当前目录书籍；skipProcessed 时排除已有缓存的 */
-  const selectAll = (skipProcessed: boolean) => {
-    const books = files.filter(isBatchBook)
-    setSelectedFiles(skipProcessed ? books.filter((f) => !hasCache(f)) : books)
+  /** 云端目录只确认文件名。完整性由执行时读取的元数据决定。 */
+  const selectAll = () => {
+    setSelectedFiles(files.filter(isBatchBook))
   }
 
   return {

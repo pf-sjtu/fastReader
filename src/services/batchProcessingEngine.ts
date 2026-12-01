@@ -13,6 +13,7 @@ import { clampConcurrency, mapPoolOrdered } from '../utils/async'
 import { isAbortError } from '../utils/runGuard'
 import { logger } from '../lib/logger'
 import { runBookPipeline } from './pipeline/bookPipeline'
+import type { ExtractionOptions } from './pipeline/extract'
 import {
   batchMsg as msg,
   buildBatchMetadata,
@@ -102,7 +103,7 @@ export class BatchProcessingEngine {
     if (this.isRunning) {
       throw new Error('批量处理已在运行中')
     }
-    const mode = useConfigStore.getState().processingOptions.processingMode
+    const mode = config.processingMode
     assertBatchModeSupported(mode)
 
     this.isRunning = true
@@ -211,8 +212,13 @@ export class BatchProcessingEngine {
     cachedFileNames?: Set<string>
   ): Promise<BatchProcessingResult> {
     const startTime = new Date().toISOString()
-    const processingOptions = useConfigStore.getState().processingOptions
-    const mode = processingOptions.processingMode
+    const currentOptions = useConfigStore.getState().processingOptions
+    const extractionOptions = {
+      ...currentOptions,
+      ...config.extractionOptions,
+      chapterDetectionMode: config.chapterDetectionMode,
+    }
+    const { processingMode: mode, bookType, outputLanguage } = config
     const signal = this.getSignal()
     const progress = (p: number, text: string) => this.callbacks.onItemProgress?.(item.id, p, text)
 
@@ -241,7 +247,7 @@ export class BatchProcessingEngine {
       }
 
       progress(10, msg('batch.progress.extracting', '解析章节中...'))
-      const chapters = await this.extractChapters(item.fileName, download.data)
+      const chapters = await this.extractChapters(item.fileName, download.data, extractionOptions)
       if (chapters.length === 0) throw new Error('未能提取到任何章节')
       logger.info(`[BatchEngine] 提取到 ${chapters.length} 个章节`)
 
@@ -270,8 +276,8 @@ export class BatchProcessingEngine {
         modelId: `${aiConfig.provider}:${aiConfig.model}${
           aiConfig.reasoningEffort && aiConfig.reasoningEffort !== 'auto' ? `@${aiConfig.reasoningEffort}` : ''
         }`,
-        outputLanguage: processingOptions.outputLanguage,
-        bookType: processingOptions.bookType,
+        outputLanguage,
+        bookType,
         promptConfig,
       })
 
@@ -280,9 +286,9 @@ export class BatchProcessingEngine {
         mode,
         ai: aiService,
         bookTitle,
-        bookType: processingOptions.bookType,
-        outputLanguage: processingOptions.outputLanguage,
-        concurrency: clampConcurrency(config.chapterConcurrency ?? processingOptions.chapterConcurrency ?? 3),
+        bookType,
+        outputLanguage,
+        concurrency: clampConcurrency(config.chapterConcurrency ?? currentOptions.chapterConcurrency ?? 3),
         signal,
         cache,
         afterChapterAI: throttleMs > 0 ? () => this.sleep(throttleMs) : undefined,
@@ -314,7 +320,7 @@ export class BatchProcessingEngine {
         fileName: item.fileName,
         bookTitle,
         model: aiConfig.model,
-        chapterDetectionMode: processingOptions.chapterDetectionMode,
+        chapterDetectionMode: extractionOptions.chapterDetectionMode,
         selectedChapters,
         chapters,
         result,
@@ -323,7 +329,7 @@ export class BatchProcessingEngine {
 
       const saved: { outputPath: string; content?: string } =
         mode === 'summary'
-          ? await saveBatchSummary(item.fileName, bookTitle, result, metadata, processingOptions.chapterNamingMode)
+          ? await saveBatchSummary(item.fileName, bookTitle, result, metadata, extractionOptions.chapterNamingMode)
           : await saveBatchMindMaps(item.fileName, bookTitle, mode, result, { chapterCount: chapters.length, model: aiConfig.model })
 
       progress(100, msg('batch.progress.done', '处理完成'))
@@ -355,8 +361,8 @@ export class BatchProcessingEngine {
   }
 
   /** 提取章节（解析器按格式动态加载，用完即释放） */
-  private extractChapters(fileName: string, fileData: ArrayBuffer): Promise<ChapterData[]> {
-    return extractChaptersFromData(fileName, fileData, useConfigStore.getState().processingOptions)
+  private extractChapters(fileName: string, fileData: ArrayBuffer, options: ExtractionOptions): Promise<ChapterData[]> {
+    return extractChaptersFromData(fileName, fileData, options)
   }
 
   private getRequestThrottleMs(config: BatchProcessingConfig): number {

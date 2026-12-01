@@ -20,11 +20,13 @@ import {
   loadArtifactResult,
   saveArtifact,
   syncContextFor,
+  writeArtifact,
   type ArtifactEnvelope,
   type ArtifactKind,
   type ArtifactLoad,
   type SyncContext,
 } from '@/services/artifacts'
+import { createArtifactOutbox } from '@/services/artifacts/outbox'
 import type { ReadingDepth } from './depth'
 
 export const ASK_RETRIEVE_K = 4
@@ -147,20 +149,15 @@ const autoTried = new Set<string>()
 export const resetAutoTried = () => autoTried.clear()
 
 /** 当前绑定书的身份：写信封要 bookKey / title / author / 章节数，bind 时记下 */
-let bookMeta: { bookKey: string; title: string; author?: string; fp: string; chapterCount: number } | null = null
-/** 云端写回的节流定时器：本机立刻落盘，云端攒一会儿 */
-let syncTimer: ReturnType<typeof setTimeout> | null = null
-/**
- * 本次读到的云端信封。**任何状态都要记住**（含 missing / newer / bad / error）：
- * 写回时据此判断能不能覆盖——读失败或版本更高时一律不写，否则会把别的设备的新副本抹掉。
- */
-let remoteKnown: ArtifactLoad<StudyData> | null = null
+interface StudyMeta { bookKey: string; title: string; author?: string; fp: string; chapterCount: number }
+let bookMeta: StudyMeta | null = null
+let generation = 0
+let resetOutbox = () => {}
 
 /** 仅测试用：清掉节流定时器、当前书身份与已读信封 */
 export const resetStudySync = () => {
-  if (syncTimer) clearTimeout(syncTimer)
-  syncTimer = null
-  remoteKnown = null
+  resetOutbox()
+  generation++
   bookMeta = null
 }
 
@@ -171,6 +168,17 @@ function hasStudyContent(data: StudyData): boolean {
 
 const language = () => useConfigStore.getState().processingOptions.outputLanguage
 
+function mergeEnvelope(local: StudyData, env: ArtifactEnvelope<StudyData>, key: string, forUpload = false) {
+  const sanitized = sanitizeStudyData(env.data)
+  const remote: StudyData = {
+    ...sanitized,
+    ...(sanitized.kit && !sanitized.kitFp ? { kitFp: env.inputsFp || key } : {}),
+    ...(sanitized.quiz && !sanitized.quizFp ? { quizFp: env.inputsFp || key } : {}),
+    ...(env.updatedAt && !sanitized.updatedAt ? { updatedAt: env.updatedAt } : {}),
+  }
+  return mergeStudyData(local, remote, { remoteStale: isInputsStale(env.inputsFp, key), newestParts: forUpload })
+}
+
 export const useStudyStore = create<StudyState>()((set, get) => {
   /**
    * 只在书没换的前提下写回；本机先落盘（离线也要能用），云端交给节流。
@@ -178,7 +186,12 @@ export const useStudyStore = create<StudyState>()((set, get) => {
    */
   const commit = (key: string, patch: Partial<StudyData>) => {
     if (get().bookKey !== key) return false
-    const data: StudyData = { ...get().data, ...patch, updatedAt: studyDeps.now() }
+    const now = studyDeps.now()
+    const data: StudyData = {
+      ...get().data, ...patch, updatedAt: now,
+      ...(patch.kit ? { kitUpdatedAt: now } : {}),
+      ...(patch.quiz ? { quizUpdatedAt: now } : {}),
+    }
     set({ data, stale: isStudyStale(data, key), staleParts: stalePartsOf(data, key) })
     void studyDeps.backend.save(key, data).catch((e) => logger.warn('[study] 保存失败', e))
     scheduleSync(key)
@@ -187,61 +200,74 @@ export const useStudyStore = create<StudyState>()((set, get) => {
 
   const syncCtx = () => (bookMeta ? studyDeps.artifacts.ctx(bookMeta.bookKey) : null)
 
-  /**
-   * 抓到过「不能写回」的状态就返回它：云端版本更高 → 只读；读不懂 / 没读成 → 当云端不可用。
-   * 这两种情况都绝不覆盖，否则降级客户端会抹掉新格式，一次网络抖动也会盖掉别的设备的新副本。
-   */
-  const holdWrite = (): StudySyncState | null => {
-    if (!remoteKnown) return null
-    if (remoteKnown.status === 'newer') return 'newer'
-    if (remoteKnown.status === 'bad' || remoteKnown.status === 'error') return 'offline'
-    return null
-  }
-
-  const flushSync = async (key: string) => {
-    const meta = bookMeta
-    if (!meta || get().bookKey !== key) return
-    const ctx = syncCtx()
-    if (!ctx) return set({ sync: 'offline' })
-    const held = holdWrite()
-    if (held) return set({ sync: held })
-    const data = get().data
-    const env = buildEnvelope<StudyData>({
-      kind: 'study',
-      bookKey: meta.bookKey,
-      title: meta.title,
-      author: meta.author,
-      // 两份都按当前总结做的才写当前指纹；有一份是旧的，就保留旧指纹（清理与别的设备据此判过时）
-      inputsFp: studyEnvelopeFp(data, key),
-      chapterCount: meta.chapterCount,
-      data,
-      now: studyDeps.now(),
-    })
-    const ok = await studyDeps.artifacts.save(env, ctx, remoteKnown)
-    if (get().bookKey === key) set({ sync: ok ? 'synced' : 'offline' })
-  }
+  const outbox = createArtifactOutbox<{ meta: StudyMeta; data: StudyData }>(
+    'study', STUDY_SYNC_DEBOUNCE_MS, () => studyDeps.artifacts === defaultArtifactSync,
+    async (_id, { meta, data }) => {
+      const key = meta.fp
+      const isCurrent = () => get().bookKey === key && bookMeta?.bookKey === meta.bookKey
+      const status = (sync: StudySyncState) => { if (isCurrent()) set({ sync }) }
+      const ctx = studyDeps.artifacts.ctx(meta.bookKey)
+      if (!ctx) {
+        status('offline')
+        return false
+      }
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const known = await studyDeps.artifacts.load<StudyData>('study', ctx)
+        if (known.status !== 'ok' && known.status !== 'missing') {
+          status(known.status === 'newer' ? 'newer' : 'offline')
+          return false
+        }
+        const local = isCurrent() ? get().data : data
+        const merged = known.status === 'ok' ? mergeEnvelope(local, known.env, key, true) : null
+        const value = merged?.data ?? local
+        if (!merged || merged.changedRemote) {
+          const env = buildEnvelope<StudyData>({
+            kind: 'study', bookKey: meta.bookKey, title: meta.title, author: meta.author,
+            inputsFp: studyEnvelopeFp(value, key), chapterCount: meta.chapterCount, data: value, now: studyDeps.now(),
+          })
+          const result = ctx.io.writeVersion
+            ? await writeArtifact(env, ctx, known)
+            : await studyDeps.artifacts.save(env, ctx, known) ? 'saved' : 'failed'
+          if (result === 'conflict') continue
+          if (result !== 'saved') {
+            status('offline')
+            return false
+          }
+        }
+        if (merged?.changedLocal && isCurrent() && get().data === local) {
+          set({ data: value, stale: isStudyStale(value, key), staleParts: stalePartsOf(value, key) })
+          await studyDeps.backend.save(key, value)
+        } else if (merged?.changedLocal && known.status === 'ok' && !isCurrent()) {
+          const latest = sanitizeStudyData(await studyDeps.backend.load(key))
+          const combined = mergeEnvelope(latest, { ...known.env, data: value }, key, true)
+          if (combined.changedLocal) await studyDeps.backend.save(key, combined.data)
+        }
+        status('synced')
+        return true
+      }
+      status('offline')
+      return false
+    },
+  )
+  resetOutbox = outbox.reset
 
   const scheduleSync = (key: string) => {
-    if (syncTimer) clearTimeout(syncTimer)
-    syncTimer = setTimeout(() => {
-      syncTimer = null
-      void flushSync(key)
-    }, STUDY_SYNC_DEBOUNCE_MS)
+    if (!bookMeta || bookMeta.fp !== key) return
+    outbox.enqueue(JSON.stringify([bookMeta.bookKey, key]), { meta: bookMeta, data: get().data })
   }
 
   /**
    * 读云端那份并对齐本机。本机数据先显示（bind 里已经 set 过），这里只做合并：
    * 合并结果与本机不同就刷新界面，与云端不同就排队写回。
    */
-  const pullRemote = async (key: string, local: StudyData) => {
+  const pullRemote = async (key: string, binding: number) => {
     const ctx = syncCtx()
     if (!ctx) return set({ sync: 'offline' })
     set({ sync: 'syncing' })
     const parsed = await studyDeps.artifacts.load<StudyData>('study', ctx)
     // 换书了：这次的结果作废（否则会把 A 书的速读包显示在 B 书上）
-    if (get().bookKey !== key) return
-    // 任何状态都记住：写回时据此判断能不能覆盖（读失败 / 版本更高 / 读不懂都不许写）
-    remoteKnown = parsed
+    if (binding !== generation) return
+    const local = get().data
     if (parsed.status === 'missing') {
       // 云端还没有这份存档：本机内容（离线时生成的）推上去，换设备才看得到
       set({ sync: 'idle' })
@@ -250,16 +276,7 @@ export const useStudyStore = create<StudyState>()((set, get) => {
     }
     if (parsed.status === 'error' || parsed.status === 'bad') return set({ sync: 'offline' })
     if (parsed.status === 'newer') return set({ sync: 'newer' })
-    const env = parsed.env
-    const sanitized = sanitizeStudyData(env.data)
-    const remote: StudyData = {
-      ...sanitized,
-      // 信封上的指纹是整包的（两份都当前才写当前值）：补给缺指纹的那一份
-      ...(sanitized.kit && !sanitized.kitFp ? { kitFp: env.inputsFp || key } : {}),
-      ...(sanitized.quiz && !sanitized.quizFp ? { quizFp: env.inputsFp || key } : {}),
-      ...(env.updatedAt ? { updatedAt: env.updatedAt } : {}),
-    }
-    const merged = mergeStudyData(local, remote, { remoteStale: isInputsStale(env.inputsFp, key) })
+    const merged = mergeEnvelope(local, parsed.env, key)
     if (merged.changedLocal) {
       set({ data: merged.data, stale: isStudyStale(merged.data, key), staleParts: stalePartsOf(merged.data, key) })
       void studyDeps.backend.save(key, merged.data).catch((e) => logger.warn('[study] 保存失败', e))
@@ -303,7 +320,7 @@ export const useStudyStore = create<StudyState>()((set, get) => {
       if (!get().auto || !key || key !== studyKeyOf(book)) return
       if (!usableSummaryChapters(book.chapters).length) return
       // 云端版本更高 / 读不懂 / 这一轮没读成：生成了也写不回去，钱白花；等云端状态恢复再说（手动生成不受限）
-      if (holdWrite()) return
+      if (get().sync === 'newer' || (get().sync === 'offline' && syncCtx())) return
       const busy = () => Object.values(get().running).some(Boolean)
       // 「按旧总结生成」的速读 / 自测视同没有：总结变了就该用新总结重做一次（失败则保留旧的，界面已标注）
       const fresh = (kind: StudyPart) => {
@@ -343,11 +360,8 @@ export const useStudyStore = create<StudyState>()((set, get) => {
       // 指纹一样但书不一样（章节 id 与总结长度全撞上）时不能早退：那是两本书，信封都不同
       if (get().bookKey === key && meta?.bookKey === nextMeta.bookKey) return bindInflight ?? undefined
       abortAll()
-      if (syncTimer) {
-        clearTimeout(syncTimer)
-        syncTimer = null
-      }
-      remoteKnown = null
+      const binding = ++generation
+      outbox.schedule()
       // 先切换并清空，再异步加载：避免旧书数据短暂显示在新书上
       set({
         bookKey: key,
@@ -364,7 +378,7 @@ export const useStudyStore = create<StudyState>()((set, get) => {
       // 但调用方的 `.then(autoGenerate)` 必须等到本机数据读完——否则它看到的是空数据，会重复生成并清掉答题记录
       const run = (async () => {
         const loaded = await studyDeps.backend.load(key).catch(() => null)
-        if (get().bookKey !== key) return
+        if (binding !== generation) return
         const local: StudyData = loaded ? { ...sanitizeStudyData(loaded) } : emptyStudyData()
         if (loaded) {
           // 本机这份就是按当前指纹存的：哪一份没写指纹（旧数据）就给哪一份补当前指纹，别把它误判成「按旧总结生成」
@@ -373,7 +387,7 @@ export const useStudyStore = create<StudyState>()((set, get) => {
           set({ data: local, stale: isStudyStale(local, key), staleParts: stalePartsOf(local, key) })
         }
         // 本机数据已经能用了，云端那份只是可能更全 / 更新：异步对齐，不阻塞界面
-        await pullRemote(key, get().data)
+        await pullRemote(key, binding)
       })()
       bindInflight = run
       await run

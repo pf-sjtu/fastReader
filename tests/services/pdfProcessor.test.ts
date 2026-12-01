@@ -111,7 +111,7 @@ describe('PdfProcessor', () => {
     vi.spyOn(File.prototype, 'arrayBuffer').mockResolvedValue(new ArrayBuffer(16))
 
     const metadata = { info: { Title: '示例书', Author: '作者A' } }
-    const outline = [{ title: '第一章', dest: [1], items: [] }]
+    const outline = [{ title: '第一章', dest: [0], items: [] }]
     const pdfMock = {
       numPages: 1,
       getMetadata: vi.fn().mockResolvedValue(metadata),
@@ -223,7 +223,7 @@ describe('PdfProcessor 分组、资源释放与 worker', () => {
     const pages = [makePage('a'.repeat(80)), makePage('b'.repeat(80)), makePage('c'.repeat(80))]
     const pdfMock = {
       numPages: 3,
-      getOutline: vi.fn().mockResolvedValue([{ title: '第一章', dest: [1], items: [] }]),
+      getOutline: vi.fn().mockResolvedValue([{ title: '第一章', dest: [0], items: [] }]),
       getPage: vi.fn((n: number) => Promise.resolve(pages[n - 1])),
       destroy: vi.fn(),
     }
@@ -232,6 +232,81 @@ describe('PdfProcessor 分组、资源释放与 worker', () => {
     const chapters = await processor.extractChapters(file, false, true, 0, 'auto', 'normal', 1, pdfMock as never)
     expect(chapters).toHaveLength(1)
     expect(pages.every((p) => p.cleanup.mock.calls.length === 1)).toBe(true)
+  })
+
+  it.each([null, [{ title: '第一章', dest: [1] }]])('失败页阻止发布章节并保留逐页诊断（目录 %j）', async (outline) => {
+    const pdf = {
+      numPages: 4,
+      getOutline: vi.fn().mockResolvedValue(outline),
+      getPage: vi.fn(async (n: number) => {
+        if (n === 3) throw new Error('页损坏')
+        return makePage(n === 4 ? '' : '正文'.repeat(120))
+      }),
+    }
+    const onReport = vi.fn()
+    const onProgress = vi.fn()
+    await expect(new PdfProcessor().extractChapters(
+      new File(['x'], 'broken.pdf'), false, true, 0, 'auto', 'normal', 1, pdf as never,
+      { onProgress, onReport }
+    )).rejects.toThrow('1 页读取失败（3）')
+    expect(onReport).toHaveBeenCalledWith({
+      totalPages: 4,
+      textPages: outline ? [2] : [1, 2],
+      emptyPages: [4],
+      failedPages: [3],
+      skippedPages: outline ? [1] : [],
+    })
+    expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({
+      totalPages: 4, attemptedPages: outline ? 3 : 4, failedPages: 1, emptyPages: 1,
+    }))
+  })
+
+  it('无文本页保留诊断并建议 OCR', async () => {
+    const pdf = { numPages: 1, getOutline: async () => null, getPage: async () => makePage(' ') }
+    const onReport = vi.fn()
+    await expect(new PdfProcessor().extractChapters(
+      new File(['x'], 'scan.pdf'), false, true, 0, 'auto', 'normal', 1, pdf as never, { onReport }
+    )).rejects.toThrow('OCR')
+    expect(onReport).toHaveBeenCalledWith({ totalPages: 1, textPages: [], emptyPages: [1], failedPages: [], skippedPages: [] })
+  })
+
+  it('停止正在读取的整本 PDF 会释放文档，重读后才能发布结果', async () => {
+    const controller = new AbortController()
+    const pdf = {
+      numPages: 2,
+      getMetadata: async () => ({ info: {} }),
+      getOutline: async () => null,
+      getPage: vi.fn(async () => {
+        controller.abort()
+        return makePage('正文')
+      }),
+      destroy: vi.fn().mockResolvedValue(undefined),
+    }
+    getDocumentMock.mockReturnValue({ promise: Promise.resolve(pdf) })
+    const onReport = vi.fn()
+    const processor = new PdfProcessor()
+    const file = new File(['x'], 'a.pdf')
+    await expect(processor.extractBookData(
+      file, false, true, 0, 'auto', 'normal', 1,
+      { signal: controller.signal, onReport }
+    )).rejects.toMatchObject({ name: 'AbortError' })
+    expect(pdf.getPage).toHaveBeenCalledTimes(1)
+    expect(onReport).not.toHaveBeenCalled()
+    await processor.destroy()
+    expect(pdf.destroy).toHaveBeenCalledTimes(1)
+
+    const reopenedPdf = {
+      ...pdf,
+      getPage: vi.fn(async () => makePage('正文')),
+      destroy: vi.fn().mockResolvedValue(undefined),
+    }
+    getDocumentMock.mockReturnValueOnce({ promise: Promise.resolve(reopenedPdf) })
+    const result = await processor.extractBookData(file, false, true, 0, 'auto', 'normal', 1, { onReport })
+    expect(result.chapters).toHaveLength(1)
+    expect(result.pdfReadReport?.textPages).toEqual([1, 2])
+    expect(onReport).toHaveBeenCalledTimes(1)
+    await processor.destroy()
+    expect(reopenedPdf.destroy).toHaveBeenCalledTimes(1)
   })
 
   it('自行打开的 PDF 在 extractChapters 结束后释放', async () => {
@@ -318,14 +393,14 @@ describe('PdfProcessor 章节识别', () => {
     const text = 'k'.repeat(150)
     const pages = Array.from({ length: 6 }, () => page(text))
     const outline = [
-      { title: '版权页', dest: [1] },
+      { title: '版权页', dest: [0] },
       { title: '第一部', items: [{ title: '1.1', dest: 'named-a' }, { title: '1.2', dest: [{ num: 9 }] }] },
-      { title: '第二章', dest: [5] },
+      { title: '第二章', dest: [4] },
     ]
     const pdfMock = {
       numPages: 6,
       getOutline: vi.fn().mockResolvedValue(outline),
-      getDestination: vi.fn().mockResolvedValue([2]),
+      getDestination: vi.fn().mockResolvedValue([1]),
       getPageIndex: vi.fn().mockResolvedValue(3),
       getPage: vi.fn((n: number) => Promise.resolve(pages[n - 1])),
     }

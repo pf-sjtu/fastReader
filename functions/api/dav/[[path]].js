@@ -4,6 +4,8 @@ import {
   isValidUpstreamBase,
   isWithinUpstreamScope,
   resolveScopedUpstreamUrl,
+  webdavTargetKey,
+  webdavTargetToken,
 } from '../../../src/services/webdavProxyUtils'
 import {
   getAllowedOrigins,
@@ -38,6 +40,7 @@ const DROP_REQUEST_HEADERS = new Set([
   'x-request-origin',
   'x-webdav-base',
   'x-webdav-path',
+  'x-webdav-target',
   'authorization',
   'cookie',
   'content-length',
@@ -128,6 +131,10 @@ export async function onRequest(context) {
 
   if (!dav.serverUrl) {
     return proxyError('WebDAV is not configured', 400, cors)
+  }
+  const target = request.headers.get('X-WebDAV-Target')
+  if (target && (!dav.enabled || target !== await webdavTargetToken(webdavTargetKey(dav)))) {
+    return proxyError('WebDAV sync target changed', 409, cors)
   }
   if (!dav.basicAuth) {
     return proxyError('WebDAV credentials are incomplete', 400, cors)

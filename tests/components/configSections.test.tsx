@@ -1,9 +1,12 @@
 import i18n from '../../src/i18n'
 import { describe, it, expect, afterEach, beforeAll, afterAll, vi } from 'vitest'
-import { mount, click, findButton, flush, type Mounted } from '../uiTestUtils'
+import { mount, click, findButton, waitFor, type Mounted } from '../uiTestUtils'
 import { useLibraryStore } from '@/services/library/libraryStore'
 import { applyScan, emptyIndex } from '@/services/library/libraryIndex'
 import { ConfigStep } from '@/components/app/ConfigStep'
+// 这里只验证分段渲染。生产包是否按段加载由 check-chunk-cycles.mjs 验证。
+import '@/components/app/ProcessConfig'
+import '@/components/library/LibraryView'
 import { UnifiedStatusBar } from '@/components/UnifiedStatusBar'
 import type { BookProcessing } from '@/components/app/types'
 
@@ -46,23 +49,22 @@ describe('配置页的「书库 / 处理」两段', () => {
       loadMirror: vi.fn().mockResolvedValue(undefined),
     })
     m = mount(<ConfigStep {...props} book={emptyBook} section="library" />)
-    await flush()
-    expect(m.container.querySelector('[aria-label="我的书库"]')).toBeTruthy()
+    await waitFor(() => expect(m?.container.querySelector('[aria-label="我的书库"]')).toBeTruthy())
     expect(m.container.textContent).not.toContain('文件上传与配置')
   })
 
-  it('处理段：只渲染上传与配置卡（书库入口由顶栏三阶段导航承担）', () => {
+  it('处理段：只渲染上传与配置卡（书库入口由顶栏三阶段导航承担）', async () => {
     m = mount(<ConfigStep {...props} book={emptyBook} section="process" />)
     expect(m.container.querySelector('[aria-label="我的书库"]')).toBeNull()
-    expect(m.container.textContent).toContain('文件上传与配置')
+    await waitFor(() => expect(m?.container.textContent).toContain('文件上传与配置'))
 
     // 顶栏的「书库」页签已经能回书库，处理段不再重复放一个返回按钮
     expect(findButton(/返回书库/)).toBeFalsy()
   })
 
-  it('WebDAV 未启用：没有书库段，处理段也不显示「返回书库」', () => {
+  it('WebDAV 未启用：没有书库段，处理段也不显示「返回书库」', async () => {
     m = mount(<ConfigStep {...props} book={emptyBook} webdavEnabled={false} section="library" />)
-    expect(m.container.textContent).toContain('文件上传与配置')
+    await waitFor(() => expect(m?.container.textContent).toContain('文件上传与配置'))
     expect(findButton(/返回书库/)).toBeFalsy()
   })
 })

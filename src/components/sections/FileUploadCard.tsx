@@ -12,11 +12,15 @@ import { FileDropZone } from './FileDropZone'
 import { ProcessingModePicker } from './ProcessingModePicker'
 import type { ProcessingMetadata } from '@/services/cloudCacheService'
 import { useConfigStore } from '@/stores/configStore'
+import type { PdfImportState } from '@/hooks/useBookFile'
+import { PdfImportStatus } from './PdfImportStatus'
 
 interface FileUploadCardProps {
   file: File | null
   processing: boolean
   extractingChapters: boolean
+  pdfImport?: PdfImportState | null
+  onCancelPdfImport?: () => void
   isCheckingCloudCache: boolean
   cloudCacheMetadata: ProcessingMetadata | null
   cloudCacheContent: string | null
@@ -38,6 +42,8 @@ export function FileUploadCard({
   file,
   processing,
   extractingChapters,
+  pdfImport,
+  onCancelPdfImport,
   isCheckingCloudCache,
   cloudCacheMetadata,
   cloudCacheContent,
@@ -52,7 +58,8 @@ export function FileUploadCard({
   onOpenWebDAVBrowser,
   onLoadFromCloudCache
 }: FileUploadCardProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const chinese = i18n?.language?.startsWith('zh')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const processingMode = useConfigStore((s) => s.processingOptions.processingMode)
   const setProcessingMode = useConfigStore((s) => s.setProcessingMode)
@@ -125,10 +132,17 @@ export function FileUploadCard({
               ) : (
                 <>
                   <List className="h-4 w-4" />
-                  {t('upload.extractChapters')}
+                  {pdfImport && (pdfImport.status === 'failed' || pdfImport.status === 'cancelled')
+                    ? (chinese ? '重新读取 PDF' : 'Read PDF again')
+                    : t('upload.extractChapters')}
                 </>
               )}
             </Button>
+            {pdfImport?.status === 'reading' && (
+              <Button type="button" variant="ghost" size="sm" onClick={onCancelPdfImport}>
+                {chinese ? '停止读取' : 'Stop reading'}
+              </Button>
+            )}
             <ConfigDialog processing={processing} file={file} />
           </div>
           <Button
@@ -143,6 +157,8 @@ export function FileUploadCard({
             {t('upload.clearCache')}
           </Button>
         </div>
+
+        {pdfImport && <PdfImportStatus state={pdfImport} chinese={chinese} />}
 
         {/* 云端缓存提示 */}
         <CloudCacheSection

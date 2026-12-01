@@ -410,6 +410,8 @@ export function useBookProcessing() {
     file,
     processing: run.processing,
     extractingChapters: book.extractingChapters,
+    pdfImport: book.pdfImport,
+    cancelPdfImport: book.cancelPdfImport,
     progress: run.progress,
     currentStep: run.currentStep,
     currentProcessingChapter: run.currentProcessingChapter,
