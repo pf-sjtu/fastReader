@@ -26,9 +26,12 @@ import { shelfBookIds } from '@/services/library/collectionsSafety'
 import { useCollectionsStore } from '@/stores/collections'
 import { CollectionsBar } from './CollectionsBar'
 import { ListView } from './ListView'
+import { ReviewDueBar } from './ReviewDueBar'
+import { CrossBookPanel, type OpenIndexedBook } from './CrossBookPanel'
 
 interface LibraryViewProps {
   onOpenBook: (entry: LibraryEntry) => void
+  onOpenIndexedBook?: OpenIndexedBook
   /** 正在打开的书（下载/解析中），卡片上显示转圈并禁用重复点击 */
   openingPath?: string | null
 }
@@ -45,7 +48,7 @@ const FILL_CONFIRM_BYTES = 200 * 1024 * 1024
 /** 「找不到」的书超过这个数、且占云端书目一半以上，就不提供整批删除（多半是目录配错） */
 const MASS_ORPHAN_MIN = 20
 
-export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps) {
+export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null }: LibraryViewProps) {
   const { t } = useTranslation()
   const { index, catalog, catalogLoaded, refreshing, fresh, scannedAt, error, unavailable, refresh, loadCatalog, loadMirror, fillProgress, fillMetadata, cancelFill } =
     useLibraryStore()
@@ -71,6 +74,8 @@ export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps
 
   // 书架 = WebDAV 书库索引 ∪ 云端书目（云端有而 WebDAV 暂无记录的书是「虚拟条目」）
   const shelf = useMemo(() => buildShelf(index, catalog), [index, catalog])
+  const processedSummaries = useMemo(() => Object.values(index.entries).flatMap((entry) =>
+    entry.status !== 'unprocessed' && entry.summaryFile ? [entry.summaryFile] : []), [index])
   // 用户标签与书单（共享状态分区 collections）：按云端书目 id 指书，虚拟条目一视同仁
   const collections = useCollectionsStore((s) => s.doc)
   const [tag, setTag] = useState<string | null>(null)
@@ -133,7 +138,7 @@ export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps
   }, [fresh, refreshing, scannedAt, index, shelf, catalog])
 
   // 没有 WebDAV、也没有云端书目 → 没什么可显示的，整块不渲染（和以前 WebDAV 未启用时一致）
-  if (unavailable && catalogLoaded && total === 0) return null
+  if (unavailable && catalogLoaded && total === 0 && !onOpenIndexedBook) return null
 
   const card = (e: LibraryEntry, caption?: string) => (
     <BookCard
@@ -160,6 +165,7 @@ export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps
           {t('library.title')}
           {total > 0 && <span className="ml-2 text-xs font-normal text-muted-foreground">{total}</span>}
         </h2>
+        {onOpenIndexedBook && <CrossBookPanel processed={processedSummaries} onOpenBook={onOpenIndexedBook} disabled={!!openingPath} />}
         {/* 补全书籍信息：要下载整本书，由用户触发，且可取消 */}
         {fillProgress ? (
           <span className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
@@ -235,6 +241,7 @@ export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps
         <ListView listId={listId} shelfById={shelfById} shelfIds={shelfIds} catalogReady={catalogReady} cleanupAllowed={cleanupAllowed} onBack={() => setListId(null)} onOpenBook={onOpenBook} disabled={!!openingPath} />
       ) : (
       <>
+      {browsing && <ReviewDueBar index={shelf} onOpenBook={onOpenBook} disabled={!!openingPath} />}
       {recent.length > 0 && (
         <div className="space-y-1.5" aria-label={t('library.recentRead')}>
           <SectionHeading role="label" title={t('library.recentRead')} />

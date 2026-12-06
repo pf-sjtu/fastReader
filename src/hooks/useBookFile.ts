@@ -178,7 +178,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
 
   const extractChapters = useCallback(
     /** forceVersion：用户在确认框里明确选择「按新规则重新提取」时才传 */
-    async (overrideFile?: File, forceVersion?: ExtractionVersion) => {
+    async (overrideFile?: File, forceVersion?: ExtractionVersion, cacheOnlyToc = false) => {
       const targetFile = overrideFile || file
       if (!targetFile) return
       const generation = generationRef.current.current
@@ -225,7 +225,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
           if (format === 'epub') {
             const epub = await createProcessor('epub')
             processor = epub
-            applyTocRestructure(epub, processingOptions.epubTocRestructure !== false)
+            applyTocRestructure(epub, processingOptions.epubTocRestructure !== false, undefined, cacheOnlyToc)
             applyExtractionVersion(epub, version)
             return epub.extractBookData(targetFile, ...extractionArgs(processingOptions))
           }
@@ -258,7 +258,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
             fallback: decided.version,
             current: result.chapters,
             extractOther: async (v) =>
-              extractChaptersFromData(targetFile.name, await targetFile.arrayBuffer(), { ...processingOptions, extractionVersion: v }),
+              extractChaptersFromData(targetFile.name, await targetFile.arrayBuffer(), { ...processingOptions, extractionVersion: v, cacheOnlyToc }),
           })
           if (picked !== decided.version && !isStale()) {
             releaseBookResources(processor, null)

@@ -31,6 +31,7 @@ import { useSourceFetch } from './useSourceFetch'
 import { useReadingPurposeStore } from '@/stores/readingPurposeStore'
 import { isReadingPurposeId } from '@/services/prompts/readingPurpose'
 import { CURRENT_EXTRACTION_VERSION } from '@/services/extraction/version'
+import { currentIndexScope, updateIndexedSummary } from '@/services/crossBook/updateLocal'
 
 // 类型已迁到 src/types/book.ts，这里保留导出兼容既有引用
 export type { Chapter, BookSummary, BookMindMap, ProcessingMode } from '@/types/book'
@@ -66,12 +67,14 @@ export function useBookProcessing() {
 
   const book = useBookFile(generationRef)
   const reader = useReaderPanel(book.extractedChapters)
-  const { file, cloud, cloudCacheKeyRef, getBookId } = book
+  const { file, cloud, cloudCacheKeyRef, getBookId, extractChapters: extractBookChapters } = book
+  const extractSource = useCallback((file: File, cacheOnlyToc?: boolean) =>
+    extractBookChapters(file, undefined, cacheOnlyToc), [extractBookChapters])
   // 原文可用性三态 + 后台补原文（失败分支各有原因，供原文页签 / 读原文 / 跳转退化）
   const source = useSourceFetch({
     generationRef,
     setFile: book.setFile,
-    extractChapters: book.extractChapters,
+    extractChapters: extractSource,
     extractWithOcr: book.extractWithOcr,
     hasChapters: !!book.extractedChapters?.length,
     extracting: book.extractingChapters,
@@ -114,6 +117,7 @@ export function useBookProcessing() {
     cloudCacheKeyRef,
     setBookSummary,
     setBookMindMap,
+    onSummaryComplete: updateIndexedSummary,
     clearResults,
   })
 
@@ -217,7 +221,7 @@ export function useBookProcessing() {
 
   /** 云 / 历史加载共用：写结果态、提示、本地落盘 */
   const applyLoadedBook = useCallback(
-    async (loaded: LoadedCloudBook, fileName: string | null, model: string) => {
+    async (loaded: LoadedCloudBook, fileName: string | null, model: string, indexScope: ReturnType<typeof currentIndexScope>) => {
       setBookSummary(loaded.summary)
       // 当前结果按哪个目的生成：以文件头为准，否则再同步会把上一本书的目的写到这本头上
       // 选章页的目的也恢复成同一个：否则「打开按某目的处理的结果 → 续跑 / 补章」时，本机键与云端指纹都对不上，整本重新付费
@@ -231,6 +235,7 @@ export function useBookProcessing() {
         fileName,
         mode: useConfigStore.getState().processingOptions.processingMode,
         fallbackModel: model,
+        indexScope,
       })
     },
     [t]
@@ -241,6 +246,7 @@ export function useBookProcessing() {
   const loadFromCloudCache = useCallback(async (): Promise<boolean> => {
     if (!cloud.content) return false
     const generation = generationRef.current.current
+    const indexScope = currentIndexScope()
     const isStale = () => !generationRef.current.isCurrent(generation)
     try {
       const key = file?.name || cloudCacheKeyRef.current || cloud.metadata?.fileName || null
@@ -261,7 +267,7 @@ export function useBookProcessing() {
         return false
       }
       toast.success(t(loaded.summary.charts ? 'cloudCache.loadedWithCharts' : 'cloudCache.loaded'))
-      await applyLoadedBook(loaded, key, useConfigStore.getState().aiConfig.model)
+      await applyLoadedBook(loaded, key, useConfigStore.getState().aiConfig.model, indexScope)
       return true
     } catch (e) {
       logger.error('加载云端缓存失败:', e)
@@ -282,7 +288,8 @@ export function useBookProcessing() {
       opts?: { idPrefix?: 'history' | 'cloud'; fallbackTitle?: string; onError?: (key: string) => void }
     ): Promise<boolean> => {
       const generation = generationRef.current.current
-      const isStale = () => !generationRef.current.isCurrent(generation)
+      const indexScope = currentIndexScope()
+      const isStale = () => !generationRef.current.isCurrent(generation) || indexScope?.scopeKey !== currentIndexScope()?.scopeKey
       const fail = (key: string) => {
         opts?.onError?.(key)
         return false
@@ -322,7 +329,7 @@ export function useBookProcessing() {
           chartsJson: loaded.chartsJson,
           chartsFileFound: loaded.chartsFileFound,
         })
-        await applyLoadedBook(loaded, fileName, 'unknown')
+        await applyLoadedBook(loaded, fileName, 'unknown', indexScope)
         return true
       } catch (error) {
         if (isStale()) return false

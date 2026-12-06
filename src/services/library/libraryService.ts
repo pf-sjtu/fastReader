@@ -18,8 +18,10 @@ import {
   patchEntry,
   setStatus,
 } from './libraryIndex'
-import type { BookStatus, LibraryEntry, LibraryIndex, ScannedFile } from './types'
+import type { BookStatus, LibraryEntry, LibraryIndex, ReviewSummary, ScannedFile } from './types'
+import { bookKeyOf } from '@/services/artifacts/envelope'
 import { buildNormIndex, isCloudCoverKey, matchCoverId, type CoverIndex } from './cloudCovers'
+import { reviewSummariesEqual } from './reviewSummary'
 
 export interface ListedFile {
   path: string
@@ -303,6 +305,19 @@ export function recordStudyFpByKey(io: LibraryIO, bookKey: string, fp: string) {
     for (const e of Object.values(idx.entries)) {
       if (`${e.title}|${e.author ?? ''}` !== bookKey || e.studyFp === fp) continue
       next = patchEntry(next, e.path, { studyFp: fp }, io.now())
+    }
+    return next
+  })
+}
+
+export function recordReviewSummary(io: LibraryIO, bookKey: string, summary: ReviewSummary) {
+  return mutate(io, (idx) => {
+    let next = idx
+    for (const entry of Object.values(idx.entries)) {
+      if (bookKeyOf(entry) !== bookKey) continue
+      const current = entry.reviewSummary
+      if (current && ((current.at ?? 0) > (summary.at ?? 0) || reviewSummariesEqual(current, summary))) continue
+      next = patchEntry(next, entry.path, { reviewSummary: summary }, io.now())
     }
     return next
   })

@@ -48,6 +48,7 @@ import { StudyKitPanel } from '@/components/study/StudyKitPanel'
 import { applyDepth } from '@/study/depth'
 import { studyKeyOf } from '@/study/persistence'
 import { useStudyStore } from '@/study/studyStore'
+import { useBookReview } from '@/study/review/useBookReview'
 import { useWorkspaceLinking } from './useWorkspaceLinking'
 import { useSummaryTraceback, type TraceSourceProps } from './useSummaryTraceback'
 import { NotesPanel } from '@/components/notes/NotesPanel'
@@ -68,6 +69,8 @@ import { useLibraryStore } from '@/services/library/libraryStore'
 import { bookKeyOf } from '@/services/artifacts'
 import { mergeAliasedEntities } from '@/charts/linking/entityMerge'
 import { useSelectionAskListener } from '@/study/selectionAskEvents'
+import { useCrossBookJump } from './useCrossBookJump'
+import type { CrossBookTarget } from '@/services/crossBook/match'
 
 const ResultsSection = lazy(() =>
   import('@/components/sections/ResultsSection').then((m) => ({ default: m.ResultsSection }))
@@ -109,6 +112,9 @@ export interface ReaderWorkspaceProps {
   trace?: TraceSourceProps
   /** 单章重生成 / 回退 / 只补跑失败章（不传则不显示这些入口） */
   regen?: ChapterRegeneration
+  indexedJump?: CrossBookTarget | null
+  onIndexedJumpDone?: () => void
+  skipAutoStudy?: boolean
 }
 
 /** 键盘快捷键不应在输入框里触发 */
@@ -148,6 +154,9 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     extractedChapters,
     trace,
     regen,
+    indexedJump,
+    onIndexedJumpDone,
+    skipAutoStudy,
   } = props
   const { t } = useTranslation()
   // 窄于约 1000px 的窗口（小平板、缩小的桌面窗口）硬挤三栏会把正文压成窄条：改用紧凑布局（抽屉）
@@ -234,13 +243,14 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     if (processing) return
     // 先等本地缓存加载完再自动补齐：否则 IndexedDB 里已有的速读 / 自测会被重复生成
     const { bind, autoGenerate } = useStudyStore.getState()
-    void bind(bookSummary).then(() => autoGenerate(bookSummary))
+    void bind(bookSummary).then(() => { if (!skipAutoStudy) return autoGenerate(bookSummary) })
     // 顺手把这本书「当前各章总结指纹」记进书库索引：书库索引本身不存章节总结，
     // 而「清理过时产物」要靠它判断信封里的速读 / 自测是不是按旧总结生成的
     useLibraryStore.getState().touchStudyFp(bookKeyOf(bookSummary), studyKey)
     // 只在指纹变化 / 开关变化时重新绑定
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studyKey, processing, studyAuto])
+  }, [studyKey, processing, studyAuto, skipAutoStudy])
+  useBookReview(bookKeyOf(bookSummary), !processing)
   const kit = useStudyStore((s) => s.data.kit)
   const depth = useStudyStore((s) => s.depth)
   // 阅读深度只改"显示用"的章节总结；实体索引/缓存/导出仍用全文
@@ -279,6 +289,12 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     [lockScrollSpy, onNavigateChapter]
   )
   const expandChapter = useCallback((id: string) => onChapterExpandChange(id, true), [onChapterExpandChange])
+  const showIndexedChapter = useCallback((id: string) => {
+    lockScrollSpy()
+    expandChapter(id)
+    onViewingChapterChange(id)
+  }, [expandChapter, lockScrollSpy, onViewingChapterChange])
+  useCrossBookJump({ target: indexedJump, book: bookSummary, container: bodyEl, showChapter: showIndexedChapter, trace, onDone: onIndexedJumpDone })
 
   // 联动：实体表、正文标注、章节条、图表入参、悬浮卡片、跳转历史
   // 同一实体被图表拆成两个节点（KKR / Kohlberg Kravis Roberts）时按各章旁路合并后再给图表和联动用

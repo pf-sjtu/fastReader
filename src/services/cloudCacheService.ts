@@ -472,6 +472,15 @@ export class CloudCacheService {
     return result.status === 'ok' ? result.names : new Set()
   }
 
+  /** 摘要和旁路的目录版本，供显式增量更新使用。保留列表失败状态。 */
+  async listSummaryFiles(syncPath: string) {
+    const result = await this.webdavService.getDirectoryContents(syncPath)
+    return {
+      ...result,
+      data: result.data?.filter((file) => file.type === 'file' && /-完整摘要\.(?:md|meta\.json)$/.test(file.basename)),
+    }
+  }
+
   /**
    * 获取云端缓存文件名集合（三态）：列目录失败返回 unknown，
    * 批量 skipProcessed 必须据此中止，不能把失败当成「云端没有缓存」而整库重跑覆盖。

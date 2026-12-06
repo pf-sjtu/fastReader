@@ -1,0 +1,243 @@
+{
+  "kit": {
+    "version": 1,
+    "chapters": [
+      {
+        "chapterId": "c1",
+        "chapterTitle": "认知革命",
+        "oneLiner": "认知革命",
+        "points": [
+          "本章要点"
+        ],
+        "terms": [
+          {
+            "term": "虚构故事",
+            "definition": "共同相信的叙事"
+          },
+          {
+            "term": "认知革命",
+            "definition": "智人的思维与沟通能力改变"
+          },
+          {
+            "term": "合作",
+            "definition": "个体共同参与的行动"
+          }
+        ]
+      },
+      {
+        "chapterId": "c2",
+        "chapterTitle": "农业革命",
+        "oneLiner": "农业革命",
+        "points": [
+          "本章要点"
+        ],
+        "terms": [
+          {
+            "term": "驯化",
+            "definition": "在人工选择下改变物种"
+          },
+          {
+            "term": "定居",
+            "definition": "长期居住在固定地点"
+          }
+        ]
+      },
+      {
+        "chapterId": "c3",
+        "chapterTitle": "科学革命",
+        "oneLiner": "科学革命",
+        "points": [
+          "本章要点"
+        ],
+        "terms": [
+          {
+            "term": "无知",
+            "definition": "承认知识的边界"
+          },
+          {
+            "term": "实证",
+            "definition": "用观察与实验检验认识"
+          }
+        ]
+      }
+    ]
+  },
+  "quiz": {
+    "version": 1,
+    "questions": [
+      {
+        "type": "choice",
+        "question": "哪种能力支持大规模协作？",
+        "options": [
+          "共同叙事",
+          "独居"
+        ],
+        "answerIndex": 0,
+        "explanation": "共同叙事让陌生人共享承诺。",
+        "id": "q1",
+        "chapterId": "c1",
+        "chapterTitle": "认知革命"
+      },
+      {
+        "type": "short",
+        "question": "为什么定居改变了社会？",
+        "answer": "人口与资源开始聚集。",
+        "explanation": "聚集提高了分工的可能性。",
+        "id": "q2",
+        "chapterId": "c2",
+        "chapterTitle": "农业革命"
+      },
+      {
+        "type": "short",
+        "question": "驯化指什么？",
+        "answer": "参考答案",
+        "explanation": "",
+        "id": "q3",
+        "chapterId": "c3",
+        "chapterTitle": "科学革命"
+      },
+      {
+        "type": "short",
+        "question": "什么是实证？",
+        "answer": "参考答案",
+        "explanation": "",
+        "id": "q4",
+        "chapterId": "c1",
+        "chapterTitle": "认知革命"
+      },
+      {
+        "type": "short",
+        "question": "协作如何发生？",
+        "answer": "参考答案",
+        "explanation": "",
+        "id": "q5",
+        "chapterId": "c2",
+        "chapterTitle": "农业革命"
+      },
+      {
+        "type": "short",
+        "question": "如何承认无知？",
+        "answer": "参考答案",
+        "explanation": "",
+        "id": "q6",
+        "chapterId": "c3",
+        "chapterTitle": "科学革命"
+      },
+      {
+        "type": "short",
+        "question": "什么是分工？",
+        "answer": "参考答案",
+        "explanation": "",
+        "id": "q7",
+        "chapterId": "c1",
+        "chapterTitle": "认知革命"
+      },
+      {
+        "type": "short",
+        "question": "农业有什么代价？",
+        "answer": "参考答案",
+        "explanation": "",
+        "id": "q8",
+        "chapterId": "c2",
+        "chapterTitle": "农业革命"
+      },
+      {
+        "type": "short",
+        "question": "研究需要什么？",
+        "answer": "参考答案",
+        "explanation": "",
+        "id": "q9",
+        "chapterId": "c3",
+        "chapterTitle": "科学革命"
+      },
+      {
+        "type": "short",
+        "question": "为什么形成聚落？",
+        "answer": "参考答案",
+        "explanation": "",
+        "id": "q10",
+        "chapterId": "c1",
+        "chapterTitle": "认知革命"
+      }
+    ]
+  },
+  "answers": {
+    "q1": {
+      "picked": 1,
+      "correct": false
+    },
+    "q2": {
+      "picked": null,
+      "correct": false
+    },
+    "q3": {
+      "picked": null,
+      "correct": true
+    },
+    "q4": {
+      "picked": null,
+      "correct": true
+    },
+    "q5": {
+      "picked": null,
+      "correct": true
+    }
+  },
+  "notes": [
+    {
+      "id": "annotation-1",
+      "comment": "这个例子说明共同叙事如何促成合作。",
+      "quote": "陌生人也能合作。",
+      "chapterId": "c1",
+      "chapterIndex": 0,
+      "chapterTitle": "认知革命",
+      "prefix": "",
+      "suffix": "",
+      "color": 1,
+      "createdAt": 100,
+      "updatedAt": 200
+    },
+    {
+      "id": "annotation-2",
+      "comment": "检查这个因果关系是否必然。",
+      "quote": "定居与分工相伴出现。",
+      "surface": "source",
+      "block": 0,
+      "chapterId": "c2",
+      "chapterIndex": 1,
+      "chapterTitle": "农业革命",
+      "prefix": "",
+      "suffix": "",
+      "color": 1,
+      "createdAt": 100,
+      "updatedAt": 200
+    },
+    {
+      "id": "deleted",
+      "comment": "这条批注已删除。",
+      "quote": "已删除的引文。",
+      "deleted": true,
+      "chapterId": "c3",
+      "chapterIndex": 2,
+      "chapterTitle": "科学革命",
+      "prefix": "",
+      "suffix": "",
+      "color": 1,
+      "createdAt": 100,
+      "updatedAt": 200
+    },
+    {
+      "id": "blank",
+      "comment": " \t ",
+      "quote": "无批注的引文。",
+      "chapterId": "c1",
+      "chapterIndex": 0,
+      "chapterTitle": "认知革命",
+      "prefix": "",
+      "suffix": "",
+      "color": 1,
+      "createdAt": 100,
+      "updatedAt": 200
+    }
+  ]
+}

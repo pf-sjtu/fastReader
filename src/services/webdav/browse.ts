@@ -56,7 +56,8 @@ export function getDirectoryContents(
       }))
       return { success: true, data: fileList }
     } catch (error) {
-      return { success: false, error: `获取目录内容失败: ${errMsg(error)}` }
+      const status = (error as { status?: unknown } | null)?.status
+      return { success: false, error: `获取目录内容失败: ${errMsg(error)}`, ...(typeof status === 'number' ? { status } : {}) }
     }
   })()
 }

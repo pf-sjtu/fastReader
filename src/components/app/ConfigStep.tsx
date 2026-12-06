@@ -18,6 +18,7 @@ export interface ConfigStepProps {
   webdavEnabled: boolean
   /** 书库里的一本书被打开（下载 + 走选文件流程） */
   onOpenBook: React.ComponentProps<typeof LibraryView>['onOpenBook']
+  onOpenIndexedBook?: React.ComponentProps<typeof LibraryView>['onOpenIndexedBook']
   openingPath: string | null
   /** 已精读的书正在自动进入工作台：显示骨架屏，不闪一下「文件上传与配置」卡 */
   autoOpening?: boolean
@@ -51,7 +52,7 @@ function OpeningSkeleton({ name }: { name: string }) {
   )
 }
 
-export function ConfigStep({ book, webdavEnabled, onOpenBook, openingPath, autoOpening = false, section = 'process', onLoadFromCloudCache, onStartProcessing, onSetSelection, preview }: ConfigStepProps) {
+export function ConfigStep({ book, webdavEnabled, onOpenBook, onOpenIndexedBook, openingPath, autoOpening = false, section = 'process', onLoadFromCloudCache, onStartProcessing, onSetSelection, preview }: ConfigStepProps) {
   const { file } = book
   if (autoOpening && file) {
     return (
@@ -66,7 +67,7 @@ export function ConfigStep({ book, webdavEnabled, onOpenBook, openingPath, autoO
     return (
       <div className="min-w-0">
         <Suspense fallback={<Skeleton variant="block" className="h-28" />}>
-          <Library onOpenBook={onOpenBook} openingPath={openingPath} />
+          <Library onOpenBook={onOpenBook} onOpenIndexedBook={onOpenIndexedBook} openingPath={openingPath} />
         </Suspense>
       </div>
     )

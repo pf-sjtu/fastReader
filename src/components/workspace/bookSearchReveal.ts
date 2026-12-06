@@ -90,11 +90,15 @@ export async function revealSummaryHit(hit: SearchHit): Promise<boolean> {
 }
 
 /** 笔记命中：优先跳到正文里的划线处；找不到返回 false，由调用方改开笔记页签 */
-export async function revealNoteMark(chapterId: string, noteId: string): Promise<boolean> {
+export async function revealNoteMark(chapterId: string, noteId: string, options?: { container: HTMLElement; isCurrent: () => boolean }): Promise<boolean> {
   const sel = `.note-mark[data-note-id="${noteId.replace(/"/g, '\\"')}"]`
-  const mark = await waitForElement(() => document.getElementById(`${CHAPTER_SUMMARY_ID_PREFIX}${chapterId}`)?.querySelector<HTMLElement>(sel) ?? null)
-  if (!mark) return false
-  scrollContainerToElement(mark, { offset: 140 })
+  const mark = await waitForElement(() => {
+    const chapter = document.getElementById(`${CHAPTER_SUMMARY_ID_PREFIX}${chapterId}`)
+    if (options && !options.container.contains(chapter)) return null
+    return chapter?.querySelector<HTMLElement>(sel) ?? null
+  })
+  if (!mark || (options && !options.isCurrent())) return false
+  scrollContainerToElement(mark, { offset: 140, container: options?.container })
   clearFlash?.()
   clearFlash = flashElement(mark)
   return true

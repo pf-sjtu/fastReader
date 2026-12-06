@@ -34,6 +34,9 @@ import { StageNav } from '@/components/app/StageNav'
 import { ResultTitle } from '@/components/sections/ResultTitle'
 import { ConfigStep } from '@/components/app/ConfigStep'
 import { dispatchFindSummary } from '@/services/traceback/events'
+import type { OpenIndexedBook } from '@/components/library/CrossBookPanel'
+import type { CrossBookTarget } from '@/services/crossBook/match'
+import { cloudCacheService } from '@/services/cloudCacheService'
 
 // 重型面板懒加载，降低首屏解析体积
 const WebDAVFileBrowser = lazy(() =>
@@ -82,6 +85,8 @@ function App() {
 
   // 页面步骤状态 (1: 配置, 2: 结果)
   const [currentStepIndex, setCurrentStepIndex] = useState(1)
+  const [indexedOpen, setIndexedOpen] = useState<{ target: CrossBookTarget | null } | null>(null)
+  useEffect(() => { if (currentStepIndex === 1) setIndexedOpen(null) }, [currentStepIndex])
   // 配置页内的两段：书库 / 处理。选中书后自动切到「处理」，顶栏分段可随时回书库
   const [configSection, setConfigSection] = useState<'library' | 'process'>('library')
   const [navSheetOpen, setNavSheetOpen] = useState(false)
@@ -223,6 +228,20 @@ function App() {
     [openBook]
   )
 
+  const { loadCloudCacheByFileName, fetchSource } = book
+  const handleOpenIndexedBook = useCallback<OpenIndexedBook>(async (indexed, target) => {
+    const cacheKey = cloudCacheService.getCacheFileName(indexed.fileName) === indexed.id
+      ? indexed.fileName : indexed.id.replace(/-完整摘要\.md$/, '.md')
+    const opened = await loadCloudCacheByFileName(cacheKey, { idPrefix: 'cloud', fallbackTitle: indexed.title })
+    if (!opened) return false
+    setIndexedOpen({ target })
+    setCurrentStepIndex(2)
+    const path = findPathByFileName(useLibraryStore.getState().index, indexed.fileName)
+    void fetchSource(path, true)
+    return true
+  }, [loadCloudCacheByFileName, fetchSource])
+  const clearIndexedJump = useCallback(() => setIndexedOpen((open) => open && { target: null }), [])
+
   // 文件就位（本地上传 / WebDAV / 书库打开）后自动切到「处理」段；清空后回书库。
   // 只在 file 变化时跑，所以用户手动点分段不会被抢回去。
   useEffect(() => {
@@ -241,7 +260,10 @@ function App() {
       // 历史记录只有文件名，要补 epub 得先在书库索引里找回它在 WebDAV 上的路径
       const path = findPathByFileName(useLibraryStore.getState().index, record.fileName)
       const success = await loadFromHistoryWithSource(record.fileName, { sourcePath: path })
-      if (success) setCurrentStepIndex(2)
+      if (success) {
+        setIndexedOpen(null)
+        setCurrentStepIndex(2)
+      }
       return success
     },
     [loadFromHistoryWithSource]
@@ -272,7 +294,7 @@ function App() {
   const mindmapNavChapters = useMemo(() => bookMindMap?.chapters || [], [bookMindMap])
   // 总结模式一旦有结果就进入阅读工作台（目录、scroll spy、对照栏都在工作台内部）；
   // 导图模式与"尚无结果"仍用经典布局
-  const workspaceMode = currentStepIndex === 2 && processingMode === 'summary' && !!bookSummary
+  const workspaceMode = currentStepIndex === 2 && (processingMode === 'summary' || !!indexedOpen) && !!bookSummary
   const showMindmapNav =
     currentStepIndex === 2 && processingMode !== 'summary' && (processing || mindmapNavChapters.length > 0)
   const showMobileNavTrigger = isMobile && showMindmapNav
@@ -466,6 +488,7 @@ function App() {
             book={book}
             webdavEnabled={webdavConfig.enabled}
             onOpenBook={handleOpenBook}
+            onOpenIndexedBook={handleOpenIndexedBook}
             openingPath={openingPath}
             autoOpening={autoOpening}
             section={webdavConfig.enabled ? configSection : 'process'}
@@ -509,6 +532,9 @@ function App() {
                   stepRunning={book.stepRunning}
                   trace={traceSource}
                   regen={book.regen}
+                  indexedJump={indexedOpen?.target}
+                  onIndexedJumpDone={clearIndexedJump}
+                  skipAutoStudy={!!indexedOpen}
                 />
               </Suspense>
             </ErrorBoundary>

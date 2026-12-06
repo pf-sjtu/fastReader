@@ -1,0 +1,127 @@
+{
+  "ratings": [
+    {
+      "name": "连续记得",
+      "initial": {
+        "box": 0,
+        "due": "2026-12-06",
+        "reviews": 0,
+        "lapses": 0
+      },
+      "steps": [
+        {
+          "today": "2026-12-06",
+          "rating": "remembered",
+          "expected": {
+            "box": 1,
+            "due": "2026-12-07",
+            "reviews": 1,
+            "lapses": 0
+          }
+        },
+        {
+          "today": "2026-12-07",
+          "rating": "remembered",
+          "expected": {
+            "box": 2,
+            "due": "2026-12-09",
+            "reviews": 2,
+            "lapses": 0
+          }
+        },
+        {
+          "today": "2026-12-09",
+          "rating": "remembered",
+          "expected": {
+            "box": 3,
+            "due": "2026-12-13",
+            "reviews": 3,
+            "lapses": 0
+          }
+        },
+        {
+          "today": "2026-12-13",
+          "rating": "remembered",
+          "expected": {
+            "box": 4,
+            "due": "2026-12-21",
+            "reviews": 4,
+            "lapses": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "忘了回到第一盒",
+      "initial": {
+        "box": 5,
+        "due": "2026-12-06",
+        "reviews": 5,
+        "lapses": 1
+      },
+      "steps": [
+        {
+          "today": "2026-12-06",
+          "rating": "forgot",
+          "expected": {
+            "box": 1,
+            "due": "2026-12-07",
+            "reviews": 6,
+            "lapses": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "顶格",
+      "initial": {
+        "box": 6,
+        "due": "2026-12-06",
+        "reviews": 6,
+        "lapses": 0
+      },
+      "steps": [
+        {
+          "today": "2026-12-06",
+          "rating": "remembered",
+          "expected": {
+            "box": 6,
+            "due": "2027-01-07",
+            "reviews": 7,
+            "lapses": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "逾期不追补",
+      "initial": {
+        "box": 2,
+        "due": "2026-11-20",
+        "reviews": 2,
+        "lapses": 0
+      },
+      "steps": [
+        {
+          "today": "2026-12-06",
+          "rating": "remembered",
+          "expected": {
+            "box": 3,
+            "due": "2026-12-10",
+            "reviews": 3,
+            "lapses": 0
+          }
+        }
+      ]
+    }
+  ],
+  "newCards": {
+    "count": 45,
+    "today": "2026-12-06",
+    "expected": {
+      "2026-12-06": 20,
+      "2026-12-07": 20,
+      "2026-12-08": 5
+    }
+  }
+}

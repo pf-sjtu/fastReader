@@ -17,6 +17,15 @@ export interface ReadProgress {
   at?: number
 }
 
+export interface ReviewSummary {
+  due: number
+  next: string | null
+  /** 各到期日的卡片数，供书库在跨天后仅用索引计算到期数。 */
+  byDay?: Record<string, number>
+  /** 复习信封更新时间，独立于条目的其它更新。 */
+  at?: number
+}
+
 export interface LibraryEntry {
   /** 源文件在 WebDAV 上的完整路径（主键） */
   path: string
@@ -41,6 +50,7 @@ export interface LibraryEntry {
    * 缺省 = 还没算过这一轮的指纹，此时**不判过时**（不认识就不动）。
    */
   studyFp?: string
+  reviewSummary?: ReviewSummary
   /** 元数据已过期（源文件变了），下次打开或空闲时重新提取 */
   stale: boolean
   /** 连续缺席的扫描次数；>0 说明上次扫描没看到源文件 */

@@ -103,6 +103,7 @@ export type StudySyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'newer'
 
 interface StudyState {
   bookKey: string | null
+  artifactBookKey: string | null
   data: StudyData
   depth: ReadingDepth
   running: { kit: boolean; quiz: boolean; ask: boolean }
@@ -329,6 +330,7 @@ export const useStudyStore = create<StudyState>()((set, get) => {
 
   return {
     bookKey: null,
+    artifactBookKey: null,
     data: emptyStudyData(),
     depth: readDepth(),
     running: { kit: false, quiz: false, ask: false },
@@ -401,6 +403,7 @@ export const useStudyStore = create<StudyState>()((set, get) => {
       // 先切换并清空，再异步加载：避免旧书数据短暂显示在新书上
       set({
         bookKey: key,
+        artifactBookKey: nextMeta.bookKey,
         data: emptyStudyData(),
         chat: [],
         askDraft: null,

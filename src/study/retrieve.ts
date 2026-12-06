@@ -21,6 +21,16 @@ export function tokenize(s: string): string[] {
   return queryTokens(s, true)
 }
 
+export function scoreRetrievalText(body: string, title: string, terms: ReadonlyMap<string, number>): number {
+  let score = 0
+  for (const [term, weight] of terms) {
+    let frequency = 0
+    for (let i = body.indexOf(term); i >= 0 && frequency < 3; i = body.indexOf(term, i + term.length)) frequency++
+    score += weight * (frequency + (title.includes(term) ? 3 : 0))
+  }
+  return score
+}
+
 /** 取最相关的 k 章（score>0）。没有任何命中返回空数组——调用方改用全书总结兜底 */
 export function retrieveChapters(question: string, chapters: readonly RetrievableChapter[], k = 4): RetrievedChapter[] {
   const q = [...new Set(tokenize(question))]
@@ -31,18 +41,8 @@ export function retrieveChapters(question: string, chapters: readonly Retrievabl
   const df = new Map<string, number>()
   for (const t of q) df.set(t, docs.filter((d) => d.body.includes(t) || d.title.includes(t)).length)
 
-  const scored = docs.map(({ c, body, title }) => {
-    let score = 0
-    for (const t of q) {
-      const n = df.get(t) ?? 0
-      if (!n) continue
-      const idf = Math.log(1 + N / n)
-      let tf = 0
-      for (let i = body.indexOf(t); i >= 0 && tf < 3; i = body.indexOf(t, i + t.length)) tf++
-      score += idf * (tf + (title.includes(t) ? 3 : 0))
-    }
-    return { ...c, score }
-  })
+  const weights = new Map([...df].filter(([, n]) => n > 0).map(([term, n]) => [term, Math.log(1 + N / n)]))
+  const scored = docs.map(({ c, body, title }) => ({ ...c, score: scoreRetrievalText(body, title, weights) }))
   return scored
     .filter((s) => s.score > 0)
     .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))

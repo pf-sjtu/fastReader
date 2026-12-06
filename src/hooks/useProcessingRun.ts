@@ -30,6 +30,7 @@ import { loadRunPins, stampRunResult } from '@/services/regeneration/runStamp'
 import { beginBookRun, createUsageHandler, endBookRun } from '@/services/usage/recorder'
 import { getPersistableExtractionVersion } from '@/services/extraction/version'
 import { writeLocalMark } from '@/services/extraction/localMark'
+import { currentIndexScope } from '@/services/crossBook/updateLocal'
 
 /** 重开时等待旧一轮退出的上限；超时后靠代际守卫丢弃旧结果 */
 const RESTART_WAIT_MS = 5000
@@ -61,6 +62,7 @@ export interface ProcessingRunDeps {
   cloudCacheKeyRef: MutableRefObject<string | null>
   setBookSummary: Dispatch<SetStateAction<BookSummary | null>>
   setBookMindMap: Dispatch<SetStateAction<BookMindMap | null>>
+  onSummaryComplete?: (fileName: string, summary: BookSummary, scope: ReturnType<typeof currentIndexScope>) => Promise<void>
   /** 重启前清空结果与阅读态 */
   clearResults: () => void
 }
@@ -84,7 +86,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
   const runPromiseRef = useRef<Promise<void> | null>(null)
 
   const { generationRef, file, extractedChapters, selectedChapters, bookData, customPrompt } = deps
-  const { getBookId, cloudCacheKeyRef, setBookSummary, setBookMindMap, clearResults } = deps
+  const { getBookId, cloudCacheKeyRef, setBookSummary, setBookMindMap, clearResults, onSummaryComplete } = deps
 
   /** 作废并中止进行中的一轮（换书时由组合入口调用，代数由调用方递增） */
   const resetRun = useCallback(() => {
@@ -99,6 +101,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
   const processBook = useCallback(async () => {
     if (!file || !extractedChapters || selectedChapters.size === 0) return
     const generation = generationRef.current.bump()
+    const indexScope = currentIndexScope()
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
@@ -256,6 +259,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
           configFp: localCache?.configFp,
         })
         if (!isCurrentRun()) return
+        if (result.stats.usable > 0) await onSummaryComplete?.(file.name, summary, indexScope)
         if (sync.mdFailed) toast.warning(t('progress.syncFailed'))
         if (sync.chartsError) toast.warning(`${t('progress.chartsCloudSaveFailed')}: ${sync.chartsError}`)
       } else {
@@ -331,7 +335,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
   }, [
     file, extractedChapters, selectedChapters, bookData, customPrompt, aiConfig, processingOptions,
     aiServiceOptions, resetTokenUsage, t, generationRef, getBookId, cloudCacheKeyRef,
-    setBookSummary, setBookMindMap,
+    setBookSummary, setBookMindMap, onSummaryComplete,
   ])
 
   // 中止处理：取消进行中的 AI 请求，并发池不再出队

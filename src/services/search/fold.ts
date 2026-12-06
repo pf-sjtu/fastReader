@@ -85,6 +85,15 @@ export function parseQuery(query: string, ignorePunct: boolean): ParsedQuery {
 /** 所有查询词都只含 CJK（≥2 字）：可以用原文索引的二元组预筛候选块 */
 export const isCjkTerms = (terms: readonly string[]): boolean => terms.length > 0 && terms.every((t) => /^[㐀-鿿]{2,}$/u.test(t))
 
+export function normalizeSearchText(text: string, ignorePunct = false): string {
+  const normalized = text.normalize('NFKC').toLowerCase()
+  return ignorePunct ? normalized.replace(/[\s\p{P}\p{S}]+/gu, '') : normalized.replace(/\s+/g, ' ')
+}
+
+export function hasSearchTerms(normalized: string, terms: readonly string[]): boolean {
+  return terms.length > 0 && terms.every((term) => normalized.includes(term))
+}
+
 /**
  * 在一块文本里匹配：全部词都出现才算命中（同一块内），返回原文坐标里合并后的命中区间；没命中返回 null。
  * 同一个词的多次出现逐个给出（不重叠），区间按起点排序、相邻重叠的合并。
@@ -92,9 +101,7 @@ export const isCjkTerms = (terms: readonly string[]): boolean => terms.length > 
 export function matchBlock(text: string, terms: readonly string[], ignorePunct: boolean): Range[] | null {
   if (!terms.length || !text) return null
   // 快速预筛：整串原生折叠（不带映射）比逐字符建映射快一个数量级，绝大多数块在这里就被排除
-  const quick = text.normalize('NFKC').toLowerCase()
-  const flat = ignorePunct ? quick.replace(/[\s\p{P}\p{S}]+/gu, '') : quick.replace(/\s+/g, ' ')
-  if (!terms.every((t) => flat.includes(t))) return null
+  if (!hasSearchTerms(normalizeSearchText(text, ignorePunct), terms)) return null
   const f = foldForSearch(text, ignorePunct)
   const found: Range[] = []
   for (const term of terms) {

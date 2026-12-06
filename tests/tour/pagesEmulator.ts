@@ -3,7 +3,7 @@
  * 把 functions/ 下的 onRequest 包成本机 http 端点：Node 请求 → Request → onRequest → Response。
  * 浏览器里前端请求同源 /api/dav、/api/ai；联调测试里用它承接，真实经过项目自己的代理代码。
  */
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { Readable } from 'node:stream'
 
 type Handler = (ctx: { request: Request; env: Record<string, string> }) => Promise<Response>
@@ -18,6 +18,23 @@ export interface EmulatorOptions {
   trace?: boolean
 }
 
+export function toWebRequest(req: IncomingMessage, url: URL): Request {
+  const method = req.method || 'GET'
+  const headers = new Headers()
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (Array.isArray(value)) value.forEach((item) => headers.append(key, item))
+    else if (value !== undefined) headers.set(key, value)
+  }
+  const hasBody = method !== 'GET' && method !== 'HEAD'
+  const init: RequestInit & { duplex: 'half' } = {
+    method,
+    headers,
+    body: hasBody ? (Readable.toWeb(req) as unknown as ReadableStream) : undefined,
+    duplex: 'half',
+  }
+  return new Request(url, init)
+}
+
 export async function startPagesEmulator(opts: EmulatorOptions): Promise<Server> {
   const server = createServer(async (req, res) => {
     try {
@@ -29,25 +46,11 @@ export async function startPagesEmulator(opts: EmulatorOptions): Promise<Server>
         return
       }
 
-      const method = req.method || 'GET'
-      const headers = new Headers()
-      for (const [k, v] of Object.entries(req.headers)) {
-        if (Array.isArray(v)) v.forEach((x) => headers.append(k, x))
-        else if (v !== undefined) headers.set(k, v)
-      }
-      const hasBody = method !== 'GET' && method !== 'HEAD'
-      const request = new Request(url, {
-        method,
-        headers,
-        body: hasBody ? (Readable.toWeb(req) as unknown as ReadableStream) : undefined,
-        // @ts-expect-error Node fetch 流式请求体需要 duplex
-        duplex: 'half',
-      })
-
+      const request = toWebRequest(req, url)
       const response = await opts.routes[route]({ request, env: { ALLOWED_ORIGINS: opts.origin } })
       if (opts.trace) {
-        const target = headers.get('x-webdav-path') ?? url.searchParams.get('path') ?? '-'
-        console.log(`[trace] ${method} ${route} ${target} -> ${response.status}`)
+        const target = request.headers.get('x-webdav-path') ?? url.searchParams.get('path') ?? '-'
+        console.log(`[trace] ${request.method} ${route} ${target} -> ${response.status}`)
       }
       const out: Record<string, string> = {}
       response.headers.forEach((v, k) => (out[k] = v))

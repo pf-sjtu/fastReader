@@ -217,7 +217,7 @@ export interface ChapterRef {
 }
 
 /** 笔记 → 当前书里的章节下标：先按标题（精确，再忽略空白标点），再按原序号且序号处标题兼容；找不到 -1 */
-export function resolveChapterIndex(note: Note, chapters: readonly ChapterRef[]): number {
+export function resolveChapterIndex(note: Pick<Note, 'chapterId' | 'chapterIndex' | 'chapterTitle'>, chapters: readonly ChapterRef[]): number {
   const byId = chapters.findIndex((c) => c.id === note.chapterId)
   if (byId >= 0) return byId
   const byTitle = findIndexByTitle(note.chapterTitle, chapters)

@@ -105,7 +105,7 @@ export async function extractChaptersFromData(
   try {
     if (format === 'epub') {
       const epub = processor as EpubProcessor
-      applyTocRestructure(epub, options.epubTocRestructure !== false)
+      applyTocRestructure(epub, options.epubTocRestructure !== false, undefined, options.cacheOnlyToc)
       applyExtractionVersion(epub, options.extractionVersion)
       return (await epub.extractBookData(file, ...args)).chapters
     }

@@ -24,7 +24,7 @@ interface Options {
   generationRef: GenerationRef
   setFile: (file: File) => void
   /** 返回 `{ scanned: true }` 表示这是整本无文字层的扫描版 PDF */
-  extractChapters: (file: File) => Promise<{ scanned?: boolean } | void>
+  extractChapters: (file: File, cacheOnlyToc?: boolean) => Promise<{ scanned?: boolean } | void>
   /** 带识别补丁重新提取（扫描件）；不传则扫描件只报原因 */
   extractWithOcr?: (pages: ReadonlyMap<number, string>, file: File) => Promise<unknown>
   /** 当前模型已识别全书时给出补丁（零调用），否则 null；可注入，缺省读本机缓存与云端 ocr 信封 */
@@ -41,10 +41,12 @@ const defaultLoadOcrPatch = async (file: File) => {
 export function useSourceFetch({ generationRef, setFile, extractChapters, extractWithOcr, loadOcrPatch = defaultLoadOcrPatch, hasChapters, extracting }: Options) {
   const [phase, setPhase] = useState<SourceFetchPhase>({ phase: 'idle' })
   const lastPath = useRef<string | null>(null)
+  const lastCacheOnly = useRef(false)
 
   const fetchSource = useCallback(
-    async (path: string | null | undefined): Promise<void> => {
+    async (path: string | null | undefined, cacheOnlyToc = false): Promise<void> => {
       lastPath.current = path || null
+      lastCacheOnly.current = cacheOnlyToc
       if (!path) {
         setPhase({ phase: 'failed', reason: 'no-source-path' })
         return
@@ -65,7 +67,7 @@ export function useSourceFetch({ generationRef, setFile, extractChapters, extrac
         if (stale()) return
         if (!r.success || !r.data) return fail('download-failed')
         setFile(r.data)
-        const outcome = await extractChapters(r.data)
+        const outcome = cacheOnlyToc ? await extractChapters(r.data, true) : await extractChapters(r.data)
         if (stale()) return
         // 扫描件：当前模型识别过全书就直接套用缓存（零调用）；没识别过不能在后台花钱，只报原因
         if (outcome && outcome.scanned) {
@@ -85,7 +87,7 @@ export function useSourceFetch({ generationRef, setFile, extractChapters, extrac
   )
 
   const retrySource = useCallback(() => {
-    if (lastPath.current) void fetchSource(lastPath.current)
+    if (lastPath.current) void fetchSource(lastPath.current, lastCacheOnly.current)
   }, [fetchSource])
 
   const resetSource = useCallback(() => {

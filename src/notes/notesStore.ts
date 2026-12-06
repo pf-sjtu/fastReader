@@ -15,6 +15,7 @@ import { createArtifactOutbox } from '@/services/artifacts/outbox'
 import { cloudCacheService } from '@/services/cloudCacheService'
 import { webdavService } from '@/services/webdavService'
 import { logger } from '@/lib/logger'
+import { currentIndexScope, updateIndexedNotes } from '@/services/crossBook/updateLocal'
 import {
   NOTES_MAX_VERSION,
   markDeleted,
@@ -218,6 +219,7 @@ interface NotesState {
 
 export const useNotesStore = create<NotesState>()((setState, getState) => {
   let generation = 0
+  let indexScope: ReturnType<typeof currentIndexScope> = null
   /** 本机立即写（spec：先写本机）。失败只 warn：离线是常态，不能打断编辑 */
   const persistLocal = (key: string, notes: Note[]) => {
     void notesDeps.backend
@@ -231,6 +233,9 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
     const key = getState().bookKey
     if (!key) return
     persistLocal(key, notes)
+    if (indexScope?.scopeKey === currentIndexScope()?.scopeKey) {
+      void updateIndexedNotes(bookKeyOfNotesKey(key), notes, indexScope)
+    }
     setState({ sync: 'pending' })
     outbox.enqueue(key, notes)
   }
@@ -245,6 +250,7 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
     bind: async (key) => {
       if (getState().bookKey === key) return
       const binding = ++generation
+      indexScope = currentIndexScope()
       setState({ bookKey: key, notes: [], allNotes: [], editingId: null, sync: 'idle' })
       outbox.schedule()
       if (!key) return

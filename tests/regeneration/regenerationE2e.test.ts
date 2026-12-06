@@ -89,7 +89,7 @@ describe('单章重生成：只为这一章付费', () => {
     const before1 = entriesOf(sources[0].id)
     const before3 = entriesOf(sources[2].id)
 
-    const second = countingAI()
+    const second = countingAI('重生成总结')
     const res = (await regenerateChapterAction(actionCtx(book, second.ai), sources[1].id))!
     expect(second.calls.map((c) => c.title)).toEqual([sources[1].title])
     expect(second.bookCalls).toEqual([])
@@ -148,7 +148,7 @@ describe('单章重生成：只为这一章付费', () => {
     const r1 = await fullRun(countingAI().ai)
     const book: BookSummary = { title: '合成书', author: '某人', chapters: r1.chapters, connections: '', overallSummary: '' }
     const res = (await regenerateChapterAction(actionCtx(book, countingAI().ai), sources[1].id, '更详细'))!
-    const other = countingAI()
+    const other = countingAI('替代模型总结')
     const pins = await loadRunPins(BOOK_KEY)
     const cache = await createLocalPipelineCache({ ...cacheCtx, modelId: 'openai:other-model', pins: pins.pins }, store)
     const r2 = await runBookPipeline({ chapters: sources, mode: 'summary', ai: other.ai, bookTitle: '合成书', bookType: 'non-fiction', outputLanguage: 'zh', cache, generateCharts: false })

@@ -11,6 +11,7 @@ import {
   type LibraryIndex,
   type ScannedFile,
 } from './types'
+import { readReviewSummary } from './reviewSummary'
 
 export const emptyIndex = (now = Date.now()): LibraryIndex => ({
   schemaVersion: LIBRARY_SCHEMA_VERSION,
@@ -53,7 +54,10 @@ function sanitizeEntry(raw: unknown): LibraryEntry | null {
   if (typeof r.path !== 'string' || !r.path) return null
   const num = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d)
   const progress = r.readProgress as Record<string, unknown> | undefined
+  const fields = { ...r }
+  for (const key of ['subjects', 'desc', 'publisher', 'year', 'lang', 'catalogId', 'catalogChanged', 'virtual']) delete fields[key]
   return {
+    ...fields,
     path: r.path,
     size: num(r.size),
     mtime: typeof r.mtime === 'string' ? r.mtime : '',
@@ -68,6 +72,7 @@ function sanitizeEntry(raw: unknown): LibraryEntry | null {
     summaryFile: typeof r.summaryFile === 'string' ? r.summaryFile : undefined,
     // 空串当「没有」：空指纹没法做比对，留着只会让人误以为算过
     studyFp: typeof r.studyFp === 'string' && r.studyFp ? r.studyFp : undefined,
+    reviewSummary: readReviewSummary(r.reviewSummary),
     stale: r.stale === true,
     missingScans: Math.max(0, Math.floor(num(r.missingScans))),
     lastOpenedAt: typeof r.lastOpenedAt === 'number' ? r.lastOpenedAt : undefined,
@@ -109,7 +114,15 @@ export function mergeIndexes(a: LibraryIndex, b: LibraryIndex): LibraryIndex {
   const entries: Record<string, LibraryEntry> = { ...a.entries }
   for (const [path, e] of Object.entries(b.entries)) {
     const cur = entries[path]
-    if (!cur || e.updatedAt > cur.updatedAt) entries[path] = e
+    if (!cur) {
+      entries[path] = e
+      continue
+    }
+    const [winner, other] = e.updatedAt > cur.updatedAt ? [e, cur] : [cur, e]
+    const summary = (other.reviewSummary && (!winner.reviewSummary ||
+      (other.reviewSummary.at ?? 0) > (winner.reviewSummary.at ?? 0)))
+      ? other.reviewSummary : winner.reviewSummary
+    entries[path] = { ...other, ...winner, ...(summary ? { reviewSummary: summary } : {}) }
   }
   return { schemaVersion: LIBRARY_SCHEMA_VERSION, updatedAt: Math.max(a.updatedAt, b.updatedAt), entries }
 }

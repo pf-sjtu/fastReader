@@ -24,13 +24,14 @@
 | 「只看错题」按 `correct === false` 筛 | `src/components/study/QuizPanel.tsx:139` |
 | 笔记含引文、批注、章节信息、`updatedAt` 与墓碑 | `src/notes/notes.ts:19-34` |
 | 笔记合并按 id 取 `updatedAt` 较新者 | `src/notes/notes.ts:134-142` |
-| 产物种类只有 `study / quiz / notes`；信封含 `schema / bookKey / inputsFp / updatedAt` | `src/services/artifacts/envelope.ts:18-43` |
+| 共用信封含 `schema / bookKey / inputsFp / updatedAt`，复习使用同一套读写和路径 | `src/services/artifacts/envelope.ts`、`src/services/artifacts/io.ts` |
 | 绝不覆盖云端的三种情形与笔记墓碑 30 天 | `docs/artifact-store.md:40-41` |
 | 对照栏已有 `study`、`quiz`、`notes` 页签 | `src/components/workspace/ReaderWorkspace.tsx:351-353` |
 | 书库索引条目可携带按书的附加字段（如 `studyFp`） | `src/services/library/types.ts:39-43` |
-| 代码中没有复习调度 | 在 `src/study/`、`src/notes/`、`src/services/artifacts/` 下搜索 `review|schedule|leitner`，只命中同步防抖 `scheduleSync`（`src/study/studyStore.ts:254`） |
 
-推断 / 未验证：书库索引条目新增可选字段能随现有合并逻辑跨设备同步、且旧客户端读到未知字段不丢弃，这一点按 `studyFp` 的先例推断，未逐行核对索引合并代码（任务 4.1 先核实）。简答题的 `correct` 来自用户自评，作为错题来源时同样采信。
+已核实，旧版 `migrateIndex` 通过白名单重建条目，会丢弃未知可选字段。`mergeIndexes` 原先用更新时间较新的整条记录覆盖较旧条目，也会丢掉只出现在较旧条目上的字段。本次让索引读写及合并保留未知附加字段，已知字段仍按原规则清洗，云端书目叠加字段仍不写入索引。复习摘要按信封更新时间独立选新，后续的阅读进度等更新也能保留它。`tests/library/libraryIndex.test.ts` 覆盖读入、合并和序列化往返。仍运行旧代码的客户端在重写索引时可能丢弃这些字段。
+
+`reviewSummary` 保留 `{ due, next }`，附带各到期日的张数 `byDay` 和信封更新时间 `at`。日期变化后，书库可以从同一个字段算出实际到期数。简答题的 `correct` 来自用户自评，作为错题来源时同样采信。
 
 ## Impact
 

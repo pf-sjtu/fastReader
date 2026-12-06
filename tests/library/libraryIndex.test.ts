@@ -158,6 +158,21 @@ describe('migrateIndex：版本与脏数据', () => {
 })
 
 describe('mergeIndexes：条目级 updatedAt 取新', () => {
+  it('读写与合并保留未知附加字段，复习摘要按自身版本更新', () => {
+    const path = '/p/复习.epub'
+    const summary = { due: 2, next: '2026-12-06', byDay: { '2026-12-06': 2 }, at: 20 }
+    const old = { path, title: '原书名', reviewSummary: summary, updatedAt: 20, futureField: { flag: true }, virtual: true }
+    const newEdit = { path, title: '新书名', updatedAt: 30, reviewSummary: { due: 4, next: '2026-12-06', at: 10 } }
+    const read = (entry: unknown) => migrateIndex({ ...emptyIndex(0), entries: { [path]: entry } })!
+    const merged = mergeIndexes(read(old), read(newEdit))
+    expect(merged.entries[path]).toMatchObject({ title: '新书名', reviewSummary: summary, futureField: { flag: true } })
+    expect(merged.entries[path].virtual).toBeUndefined()
+    expect(migrateIndex(JSON.parse(JSON.stringify(merged)))?.entries[path]).toMatchObject({
+      reviewSummary: summary, futureField: { flag: true },
+    })
+    expect(read({ ...old, reviewSummary: { due: -2, next: 'x' } }).entries[path].reviewSummary).toBeUndefined()
+  })
+
   it('同一条目取更新者；两边独有的条目都保留', () => {
     const mk = (path: string, updatedAt: number, title: string): LibraryIndex => ({
       schemaVersion: 1,

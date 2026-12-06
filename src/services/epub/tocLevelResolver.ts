@@ -31,7 +31,7 @@ async function cacheKeyFor(model: string, labels: string[]): Promise<string | nu
 }
 
 /** 用当前 AI 配置判层级；没有可用服务商返回 null（表示「不用 LLM」） */
-export function createTocLevelResolver(): TocRestructureOptions['resolveLevels'] | undefined {
+export function createTocLevelResolver(cacheOnly = false): TocRestructureOptions['resolveLevels'] | undefined {
   const { aiConfig } = useConfigStore.getState()
   if (!aiConfig.model || aiConfig.hasCredentials === false) return undefined
 
@@ -43,6 +43,7 @@ export function createTocLevelResolver(): TocRestructureOptions['resolveLevels']
       const hit = await cacheService.get<number[]>(key)
       if (Array.isArray(hit) && hit.length === labels.length) return hit
     }
+    if (cacheOnly) return null
 
     const ai = new AIService(
       { ...cfg },
@@ -60,11 +61,11 @@ export function createTocLevelResolver(): TocRestructureOptions['resolveLevels']
  * 按处理选项给处理器配好目录还原；非 EPUB 处理器直接忽略。
  * enabled=false 时恢复旧行为（扁平目录逐条成章）。
  */
-export function applyTocRestructure(processor: unknown, enabled: boolean, signal?: AbortSignal): void {
+export function applyTocRestructure(processor: unknown, enabled: boolean, signal?: AbortSignal, cacheOnly = false): void {
   if (!hasTocRestructure(processor)) return
   processor.configureTocRestructure({
     enabled,
-    resolveLevels: enabled ? createTocLevelResolver() : undefined,
+    resolveLevels: enabled ? createTocLevelResolver(cacheOnly) : undefined,
     signal,
   })
 }

@@ -72,7 +72,7 @@ const SIDECAR = /-完整摘要\.meta\.json$/
 /** 旧版思维导图导出：{名}_chapter_N_mindmap.json / {名}_combined_mindmap.json（后者在书名目录里） */
 const LEGACY_MINDMAP = /(_chapter_\d+_mindmap|_combined_mindmap)\.json$/i
 /** 信封包内允许存在的文件名（service 用它认 kind）：多出别的文件就整包不动，免得删整包连带删掉看不懂的东西 */
-export const ENVELOPE_FILE = /^(study|quiz|notes|revisions|ocr)\.json\.gz$/
+export const ENVELOPE_FILE = /^(study|quiz|notes|revisions|ocr|review)\.json\.gz$/
 
 /** 上游指纹的算法前缀（`study:` / `study2:`）；没有前缀返回空串 */
 const fpScheme = (fp: string) => fp.slice(0, Math.max(0, fp.indexOf(':')))
@@ -231,9 +231,8 @@ export function classifyStalePackages({ packages, liveBooks }: PackageClassifyIn
     for (const f of known) {
       // 指纹只认精确 bookKey：同书名不同作者的书各算各的
       const book = exact(f.parsed.env)
-      // 笔记是用户亲手写的、没有上游指纹，永不判过时；revisions（上一版）同样没有上游，书在就不列；
-      // ocr 的上游是原文件内容指纹而不是总结，总结重新生成不会让它过时
-      if (!book || f.kind === 'notes' || f.kind === 'revisions' || f.kind === 'ocr') continue
+      // 只有速读与自测的上游是总结。
+      if (!book || (f.kind !== 'study' && f.kind !== 'quiz')) continue
       if (!isInputsStale(f.parsed.env.inputsFp, book.studyFp ?? '')) continue
       // 指纹算法升级过（`study:` → `study2:`）：两种算法的指纹不可比，不能据此判过时；用户打开这本书后信封会换成新指纹
       if (fpScheme(f.parsed.env.inputsFp) !== fpScheme(book.studyFp ?? '')) continue

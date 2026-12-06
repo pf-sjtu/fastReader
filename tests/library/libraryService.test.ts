@@ -7,6 +7,7 @@ import {
   recordOpened,
   recordProgress,
   recordProgressByFileName,
+  recordReviewSummary,
   recordStatusByFileName,
   refreshLibrary,
   splitListing,
@@ -59,6 +60,23 @@ function memoryIO(initial: { files?: ListedFile[]; remote?: string | null; mirro
   }
   return { io, state }
 }
+
+it('复习摘要按书身份写入索引，仅更新匹配的条目，无变化或更旧时无需再写', async () => {
+  const { io, state } = memoryIO({ files: [f('甲 - 作者.epub'), f('甲 - 另一作者.epub')] })
+  await refreshLibrary(io)
+  const before = state.remoteWrites
+  const summary = { due: 3, next: '2026-12-06', byDay: { '2026-12-06': 3 }, at: 10 }
+  const name = `${SYNC}/甲 - 作者.epub`
+  await recordReviewSummary(io, '甲|作者', summary)
+  expect(state.remoteWrites).toBe(before + 1)
+  const saved = migrateIndex(JSON.parse(state.remote!))
+  expect(saved?.entries[name].reviewSummary).toEqual(summary)
+  expect(saved?.entries[`${SYNC}/甲 - 另一作者.epub`].reviewSummary).toBeUndefined()
+  expect(migrateIndex(state.mirror)?.entries[name].reviewSummary).toEqual(summary)
+  await recordReviewSummary(io, '甲|作者', summary)
+  await recordReviewSummary(io, '甲|作者', { due: 0, next: null, at: 9 })
+  expect(state.remoteWrites).toBe(before + 1)
+})
 
 describe('splitListing', () => {
   it('摘要与内部目录不当作书', () => {

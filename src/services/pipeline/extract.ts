@@ -20,6 +20,8 @@ export interface ExtractionOptions {
   epubTocDepth: number
   /** 扁平目录还原；缺省视为开启（与 processingOptions 默认一致） */
   epubTocRestructure?: boolean
+  /** 后台查阅原文只复用已缓存的目录层级。 */
+  cacheOnlyToc?: boolean
   /** 正文提取规则版本（PDF / EPUB）；缺省为规则变更前的 1，见 services/extraction/version.ts */
   extractionVersion?: ExtractionVersion
 }

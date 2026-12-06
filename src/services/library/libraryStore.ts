@@ -10,13 +10,13 @@ import { logger } from '@/lib/logger'
 import { webdavService } from '@/services/webdavService'
 import { createLibraryIO, readLibraryMirror } from './libraryIO'
 import { useConfigStore } from '@/stores/configStore'
-import { adoptCloudCovers, persistIndex, rebuildLibrary, recordMetadataBatch, recordOpened, recordProgressByFileName, recordStatusByFileName, recordStudyFp, recordStudyFpByKey, refreshLibrary } from './libraryService'
-import { emptyIndex, migrateIndex, patchEntry } from './libraryIndex'
+import { adoptCloudCovers, persistIndex, rebuildLibrary, recordMetadataBatch, recordOpened, recordProgressByFileName, recordReviewSummary, recordStatusByFileName, recordStudyFp, recordStudyFpByKey, refreshLibrary } from './libraryService'
+import { emptyIndex, mergeIndexes, migrateIndex, patchEntry } from './libraryIndex'
 import { fillLibraryMetadata, inspectBook, type FillResult } from './libraryFill'
 import { bookIdOf, bookIdOfEntry } from './bookId'
 import { buildCatalogMeta, buildShelf, findRealEntry, isCatalogFile } from './cloudCatalog'
 import { deleteCovers, fetchCoverIndex, isCloudCoverKey, uploadCover, type CoverIndex, type CoverItem } from './cloudCovers'
-import type { BookStatus, LibraryEntry, LibraryIndex } from './types'
+import type { BookStatus, LibraryEntry, LibraryIndex, ReviewSummary } from './types'
 
 /** 点开一本书前先解析它在 WebDAV 上的真实条目 */
 export type Resolved =
@@ -342,6 +342,15 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       .catch((e) => logger.warn('[library] 记录章节总结指纹失败', e))
   },
 }))
+
+export async function syncLibraryReviewSummary(bookKey: string, summary: ReviewSummary) {
+  const io = createLibraryIO()
+  if (!io) return
+  const next = await recordReviewSummary(io, bookKey, summary)
+  if (next && createLibraryIO()?.scopeKey === io.scopeKey) {
+    useLibraryStore.setState(({ index }) => ({ index: mergeIndexes(next, index) }))
+  }
+}
 
 /**
  * 处理完成/清缓存时同步书库状态。尽力而为：书库没启用、条目不存在、网络失败都静默跳过

@@ -13,7 +13,7 @@ const store = () => (kv ??= createStore('juhua-library', 'index'))
 type DavCfg = ReturnType<typeof useConfigStore.getState>['webdavConfig']
 
 /** 同步目录 / 书目录 / 镜像分区键：镜像按它分开，换账号或换目录不串书 */
-function scopeOf(cfg: DavCfg) {
+export function libraryScopeOf(cfg: DavCfg) {
   const syncPath = cfg.syncPath || '/fastReader'
   // 书放在浏览根（如 /EBook），摘要写在同步目录；没配或是根目录就退回同步目录
   const browse = (cfg.browsePath || '').replace(/\/+$/, '')
@@ -29,14 +29,14 @@ function scopeOf(cfg: DavCfg) {
 export async function readLibraryMirror(): Promise<unknown | null> {
   const cfg = useConfigStore.getState().webdavConfig
   if (!cfg.enabled) return null
-  return (await get(scopeOf(cfg).scopeKey, store())) ?? null
+  return (await get(libraryScopeOf(cfg).scopeKey, store())) ?? null
 }
 
 /** 无可用 WebDAV 时返回 null：书库本身依赖云端目录 */
 export function createLibraryIO(): LibraryIO | null {
   const cfg = useConfigStore.getState().webdavConfig
   if (!cfg.enabled || !webdavService.isInitialized()) return null
-  const { syncPath, booksPath, scopeKey } = scopeOf(cfg)
+  const { syncPath, booksPath, scopeKey } = libraryScopeOf(cfg)
   const path = libraryIndexPath(syncPath)
   const legacyPath = legacyLibraryIndexPath(syncPath)
 

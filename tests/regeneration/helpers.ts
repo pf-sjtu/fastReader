@@ -44,8 +44,8 @@ export async function buildThreeChapterEpub(): Promise<File> {
   } as File
 }
 
-/** 计数的假 AI：每次章节调用产出一份不同的总结；记录每次收到的附加说明 */
-export function countingAI() {
+/** 计数的假 AI：用标签区分不同实例的输出；记录每次收到的附加说明 */
+export function countingAI(summaryLabel = '总结') {
   const calls: Array<{ title: string; extra?: string }> = []
   const bookCalls: string[] = []
   let n = 0
@@ -53,7 +53,7 @@ export function countingAI() {
     summarizeChapter: async (title, _content, _type, _lang, extra) => {
       calls.push({ title, extra })
       n++
-      return `「${title}」第 ${n} 次总结。` + '要点展开。'.repeat(30)
+      return `「${title}」第 ${n} 次${summaryLabel}。` + '要点展开。'.repeat(30)
     },
     analyzeConnections: async () => {
       bookCalls.push('connections')

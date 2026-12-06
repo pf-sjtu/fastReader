@@ -9,6 +9,7 @@ import { isUsableText } from '@/utils/resultStatus'
 import { logger } from '@/lib/logger'
 import { readChartsArtifact, recordHistory, saveChartsArtifact } from './persistence'
 import { applyMetaSidecar, parseMetaSidecar, type MetaSidecar } from './metaSidecar'
+import { currentIndexScope, updateIndexedSummary } from '@/services/crossBook/updateLocal'
 
 export interface CloudSnapshot {
   content: string
@@ -135,9 +136,10 @@ export async function buildCloudBook(
 /** 加载后的本地落盘：图表副本 + 处理历史（移到最顶部） */
 export async function persistLoadedBook(
   loaded: LoadedCloudBook,
-  ctx: { fileName: string | null; mode: ProcessingMode; fallbackModel: string }
+  ctx: { fileName: string | null; mode: ProcessingMode; fallbackModel: string; indexScope?: ReturnType<typeof currentIndexScope> }
 ): Promise<void> {
   if (!ctx.fileName) return
+  await updateIndexedSummary(ctx.fileName, loaded.summary, ctx.indexScope)
   try {
     await saveChartsArtifact(ctx.fileName, loaded.summary.charts)
   } catch (e) {

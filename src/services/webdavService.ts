@@ -139,7 +139,7 @@ export class WebDAVService {
    * 初始化WebDAV客户端
    * @param config WebDAV配置
    */
-  async initialize(config: WebDAVConfig): Promise<WebDAVOperationResult<boolean>> {
+  async initialize(config: WebDAVConfig, options?: { readOnly?: boolean }): Promise<WebDAVOperationResult<boolean>> {
     try {
       if (!config.serverUrl || !config.username || !config.password?.hasSecret) {
         return { success: false, error: 'WebDAV_CONFIG_INCOMPLETE' }
@@ -170,6 +170,9 @@ export class WebDAVService {
 
       // 凭据由 /api/dav 注入：这里不把 username/password 交给 webdav 客户端
       this.client = createClient(getProcessedUrl(config.serverUrl), { headers })
+
+      // 跨书索引直接以首次目录读取确认可用性。连接探测会创建同步目录，读索引不需要这一副作用。
+      if (options?.readOnly) return { success: true, data: true }
 
       const testResult = await this.testConnection()
       if (!testResult.success) {

@@ -14,6 +14,7 @@ import { ARTIFACT_DIR, parseEnvelopeText, type ArtifactKind as EnvelopeKind } fr
 import { createArtifactIO, type ArtifactIO } from '@/services/artifacts/io'
 import { webdavService } from '@/services/webdavService'
 import { logger } from '@/lib/logger'
+import { readReviewData } from '@/study/review/data'
 import {
   ENVELOPE_FILE,
   classifyStaleArtifacts,
@@ -96,7 +97,9 @@ async function scanPackages(pkg: ArtifactPackageIO, syncPath: string): Promise<S
       const kind = e.basename.split('.')[0] as EnvelopeKind
       try {
         const text = await pkg.read(e.path)
-        files.push({ ...base, kind, parsed: text == null ? null : parseEnvelopeText(text, kind) })
+        const parsed = text == null ? null : parseEnvelopeText(text, kind)
+        const badReview = kind === 'review' && parsed?.status === 'ok' && !readReviewData(parsed.env.data)
+        files.push({ ...base, kind, parsed: badReview ? { status: 'bad', reason: 'bad-review-data' } : parsed })
       } catch (err) {
         // 读失败：这份当读不懂（分类时整包跳过），记一笔便于排查
         logger.warn('[library] 读取产物信封失败，该包跳过', e.path, err)

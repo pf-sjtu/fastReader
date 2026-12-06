@@ -12,6 +12,8 @@ import { DepthSwitch } from './DepthSwitch'
 import { RunEstimateLine } from './RunEstimateLine'
 import { SyncNote } from './SyncNote'
 import { Hint } from '@/components/ui/hint'
+import { bookKeyOf } from '@/services/artifacts/envelope'
+import { ReviewEntry } from './ReviewEntry'
 
 interface Props {
   bookSummary: BookSummary
@@ -26,9 +28,11 @@ export function StudyKitPanel({ bookSummary, onJumpChapter }: Props) {
   const usable = useMemo(() => usableSummaryChapters(bookSummary.chapters), [bookSummary.chapters])
   const estimate = useMemo(() => estimateRun(usable.map((c) => c.summary ?? ''), model), [usable, model])
   const kit = data.kit
+  const bookKey = bookKeyOf(bookSummary)
 
   return (
     <div className="space-y-3">
+      <ReviewEntry key={bookKey} bookKey={bookKey} />
       <AutoStudyToggle />
       <SyncNote part="kit" />
       <div className="flex flex-wrap items-center justify-between gap-2">
