@@ -1,0 +1,1 @@
+完成时 2026-12-06 22:04 +08:00：第二波（preflight / traceback / reading-purpose）+ 第一波复核修复。验证：typecheck、lint、vitest 202 文件 2763 项全过、build、check:functions、pytest 679 过、openspec validate 68 项过。一次全量曾见 metaSidecar/notes 失败，未复现（疑为当时 traceback 代理仍在改 chapterMatch）。未做：浏览器实测与 390px、reading-purpose 2.4 真模型评测（需付费）、批量 PDF 逐页报告。
