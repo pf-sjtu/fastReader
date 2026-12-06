@@ -1,0 +1,1 @@
+2026-12-06 +08:00 完成：差距评估→归档 6 个 change（规格逐条对照代码订正）、新增 31 个规划 change 与 docs/roadmap.md；顺带修复漏配密码时的会话伪造（ec1e716）。验证：openspec validate --all --strict 68/68，pnpm test 2521 通过，lint/typecheck/check:functions 通过。
