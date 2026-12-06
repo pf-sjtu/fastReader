@@ -37,7 +37,8 @@ export function isRetryableFailure(message: string | undefined): boolean {
 /** 实际累计（完成书 + 失败尝试）超过上限且还有待处理项：暂停，不再开始下一本；已暂停则不重复提示 */
 function pauseIfOverrun(limit: CostLimit | undefined) {
   const s = useBatchQueueStore.getState()
-  if (s.costPause || !hasPending()) return
+  // 用户已停止：不再弹「费用上限暂停」，也不留横幅
+  if (!s.isProcessing || s.costPause || !hasPending()) return
   const overrun = actualCheck(limit, spentFromQueue(s.queue))
   if (!overrun) return
   s.setCostPause(overrun)

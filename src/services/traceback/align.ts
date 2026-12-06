@@ -10,7 +10,7 @@
  * 纯函数、同步；长章节的分批与缓存在调用方（`traceStore.ts`）。
  */
 import { foldText } from '@/notes/anchor'
-import { emphasisAnchor, entityAnchors, locatePhrase, numberAnchors, type SourceIndex } from './anchors'
+import { emphasisAnchor, entityAnchors, numberAnchors, type SourceIndex } from './anchors'
 import type { SummaryUnit } from './units'
 
 export type AlignBasis = 'quote' | 'anchor' | 'similarity'
@@ -197,8 +197,8 @@ export function alignChapter({ units, source, entities = [], params }: AlignInpu
       emphasis.push({ unit: ui, text: phrase, block: hit.block, quote: hit.text })
     }
     if (u.kind === 'quote') {
-      // 引文：严格命中就是确定的位置，不再靠相似度
-      const hit = locatePhrase(source, u.text, true)
+      // 引文：严格命中且全章唯一才是确定的位置（同一句出现在多处时不知道指哪处，宁可不给链接）
+      const hit = emphasisAnchor(source, u.text)
       quotes[ui] = hit ? { block: hit.block, text: hit.text } : undefined
       return hit ? [{ start: hit.block, end: hit.block, score: 1 + p.anchorBonus, anchored: true }] : []
     }

@@ -80,6 +80,22 @@ describe('总结溯源 · 对齐夹具', () => {
     expect(quote.quote?.text).toContain('深睡负责保存')
   })
 
+  it('引文在原文里出现不止一处：不给引文回链（不知道指哪处，复核回归）', () => {
+    const source = indexSource(
+      splitBlocks(
+        [
+          '父亲站在门口，压低声音说：「我们必须走。」母亲没有回答，只是把包袱又紧了紧。',
+          '那一夜雨下得很大，院子里的积水漫过了台阶，鸡笼被冲到墙角。',
+          '天亮时他又说了一遍：「我们必须走。」这次没有人反对，大家默默收拾。',
+        ].join('\n')
+      )
+    )
+    const units = summaryUnits('> 「我们必须走。」')
+    const p = alignChapter({ units, source }).paras[0]
+    expect(p.basis).not.toBe('quote')
+    expect(p.quote).toBeUndefined()
+  })
+
   it('斜体短语唯一命中时给出精确回链', () => {
     const c = cases.find((x) => x.id === 'nonfiction-market-town')!
     const { out } = run(c)

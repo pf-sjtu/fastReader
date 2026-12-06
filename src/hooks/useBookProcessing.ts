@@ -128,7 +128,9 @@ export function useBookProcessing() {
     setBookSummary(null)
     setBookMindMap(null)
     setCustomPrompt('')
+    // 换书：两个目的都回到「不指定」，上一本的选择不能悄悄影响这一本（会让已处理的章对不上缓存键）
     useReadingPurposeStore.getState().setActivePurpose('none')
+    useReadingPurposeStore.getState().setPurpose('none')
     resetTokenUsage()
   }, [resetRun, resetCharts, resetFile, resetSource, resetPanel, resetTokenUsage])
 
@@ -195,8 +197,11 @@ export function useBookProcessing() {
     async (loaded: LoadedCloudBook, fileName: string | null, model: string) => {
       setBookSummary(loaded.summary)
       // 当前结果按哪个目的生成：以文件头为准，否则再同步会把上一本书的目的写到这本头上
-      const purpose = loaded.metadata?.readingPurpose
-      useReadingPurposeStore.getState().setActivePurpose(isReadingPurposeId(purpose) ? purpose : 'none')
+      // 选章页的目的也恢复成同一个：否则「打开按某目的处理的结果 → 续跑 / 补章」时，本机键与云端指纹都对不上，整本重新付费
+      const raw = loaded.metadata?.readingPurpose
+      const purpose = isReadingPurposeId(raw) ? raw : 'none'
+      useReadingPurposeStore.getState().setActivePurpose(purpose)
+      useReadingPurposeStore.getState().setPurpose(purpose)
       if (loaded.notices.includes('chartsParseFailed')) toast.warning(t('cloudCache.chartsParseFailed'))
       if (loaded.notices.includes('partial')) toast.warning(t('cloudCache.partialLoaded'))
       await persistLoadedBook(loaded, {
