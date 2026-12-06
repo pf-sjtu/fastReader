@@ -8,6 +8,8 @@ import type { ChapterData, BookData, PdfProcessor } from '@/services/pdfProcesso
 import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next'
 import { useIsDarkMode } from './useTheme'
+import { resolvePageLocator } from '@/services/source/locator'
+import type { SourceJumpTarget } from '@/services/source/jumpDom'
 
 // pdfjs 体积大：动态 import，避免进入首屏 modulepreload
 let pdfProcessorPromise: Promise<PdfProcessor> | null = null
@@ -22,6 +24,8 @@ interface PdfReaderProps {
   onClose: () => void
   className?: string
   showHeader?: boolean
+  /** 「跳到原文位置」目标；只在 chapterId 与当前章一致时生效 */
+  jumpTarget?: SourceJumpTarget
 }
 
 interface PageContent {
@@ -117,11 +121,13 @@ function PdfPager({ current, total, pdfPage, onPrevious, onNext, compact = false
   )
 }
 
-export function PdfReader({ chapter, bookData, onClose, className, showHeader = true }: PdfReaderProps) {
+export function PdfReader({ chapter, bookData, onClose, className, showHeader = true, jumpTarget }: PdfReaderProps) {
   const { t } = useTranslation()
   const [chapterPages, setChapterPages] = useState<PageContent[]>([])
   const [currentPageIndex, setCurrentPageIndex] = useState(0)
   const [isLoadingPages, setIsLoadingPages] = useState(false)
+  // chapterPages 属于哪一章：换章期间旧页面还在，跳转必须等新章的页面到位
+  const [pagesOf, setPagesOf] = useState('')
   const canvasContainerRef = useRef<HTMLDivElement>(null)
   const lastCanvasRef = useRef<HTMLCanvasElement | null>(null)
   // 订阅主题：切换明暗后重新应用 canvas 边框 / 背景
@@ -142,6 +148,7 @@ export function PdfReader({ chapter, bookData, onClose, className, showHeader = 
         const pages = await processor.getChapterPages(bookData.pdfDocument, chapter)
         if (cancelled) return
         setChapterPages(pages)
+        setPagesOf(chapter.id)
         setCurrentPageIndex(0)
       } catch (error) {
         if (cancelled) return
@@ -186,6 +193,15 @@ export function PdfReader({ chapter, bookData, onClose, className, showHeader = 
   }, [currentPageIndex, chapterPages, isDarkMode, isLoadingPages])
 
   const totalPages = chapterPages.length
+
+  // 「跳到原文位置」：页面加载完后翻到目标页（块序号即章内页序号；页数不够退回章首）
+  const handledJump = useRef(0)
+  useEffect(() => {
+    if (!jumpTarget || jumpTarget.chapterId !== chapter.id || pagesOf !== chapter.id || !totalPages) return
+    if (handledJump.current === jumpTarget.nonce) return
+    handledJump.current = jumpTarget.nonce
+    setCurrentPageIndex(resolvePageLocator(jumpTarget.locator, totalPages).block)
+  }, [jumpTarget, chapter.id, pagesOf, totalPages])
 
   const goToPreviousPage = () => {
     if (currentPageIndex > 0) {

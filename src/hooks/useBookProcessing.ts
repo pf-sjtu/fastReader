@@ -21,12 +21,12 @@ import {
   type LoadedCloudBook,
 } from '@/services/pipeline/cloudLoad'
 import { clearBookEntries, clearChapterEntries, clearKindEntries } from '@/services/pipeline/persistence'
-import { baseName } from '@/services/library/libraryIndex'
 import { useBookFile } from './useBookFile'
 import { useKeyCharts } from './useKeyCharts'
 import { useBookSteps } from './useBookSteps'
 import { useProcessingRun } from './useProcessingRun'
 import { useReaderPanel } from './useReaderPanel'
+import { useSourceFetch } from './useSourceFetch'
 
 // 类型已迁到 src/types/book.ts，这里保留导出兼容既有引用
 export type { Chapter, BookSummary, BookMindMap, ProcessingMode } from '@/types/book'
@@ -63,6 +63,15 @@ export function useBookProcessing() {
   const book = useBookFile(generationRef)
   const reader = useReaderPanel(book.extractedChapters)
   const { file, cloud, cloudCacheKeyRef, getBookId } = book
+  // 原文可用性三态 + 后台补原文（失败分支各有原因，供原文页签 / 读原文 / 跳转退化）
+  const source = useSourceFetch({
+    generationRef,
+    setFile: book.setFile,
+    extractChapters: book.extractChapters,
+    hasChapters: !!book.extractedChapters?.length,
+    extracting: book.extractingChapters,
+  })
+  const { resetSource, fetchSource } = source
 
   /** 云端键候选：显式 > 本地文件名 > 云端/历史键 > 元数据文件名 */
   const resolveUploadKey = useCallback(
@@ -112,12 +121,13 @@ export function useBookProcessing() {
     resetRun()
     resetCharts()
     resetFile()
+    resetSource()
     resetPanel()
     setBookSummary(null)
     setBookMindMap(null)
     setCustomPrompt('')
     resetTokenUsage()
-  }, [resetRun, resetCharts, resetFile, resetPanel, resetTokenUsage])
+  }, [resetRun, resetCharts, resetFile, resetSource, resetPanel, resetTokenUsage])
 
   const { setFile, checkCloudCache, extractChapters } = book
   // 设置文件后检查云缓存并提取章节（有缓存时仍取章，用户可选择直接用缓存）
@@ -318,25 +328,11 @@ export function useBookProcessing() {
         onError: opts?.onError ?? ((key) => toast.error(t(key))),
       })
       if (!ok) return false
-      // 后台补 epub：失败不影响已经显示的结果
-      const path = opts?.sourcePath
-      if (!path) return true
-      void (async () => {
-        try {
-          const name = baseName(path)
-          // 下载开始时记下代数：下载期间用户可能已经换书，回来时必须丢弃
-          const generation = captureGeneration()
-          const r = await webdavService.downloadFileAsFile(path, name)
-          if (!r.success || !r.data) return
-          if (!isGenerationCurrent(generation)) return
-          await attachSourceInBackground(r.data, generation)
-        } catch (e) {
-          logger.warn('后台补原文失败:', e)
-        }
-      })()
+      // 后台补 epub：失败不影响已经显示的结果，原因落到 sourceState
+      void fetchSource(opts?.sourcePath)
       return true
     },
-    [t, loadCloudCacheByFileName, attachSourceInBackground, captureGeneration, isGenerationCurrent]
+    [t, loadCloudCacheByFileName, fetchSource]
   )
 
   const cacheFileNames = useCallback(
@@ -470,6 +466,9 @@ export function useBookProcessing() {
     loadFromHistoryWithSource,
     loadCloudCacheByFileName,
     attachSourceInBackground,
+    sourceState: source.sourceState,
+    fetchSource: source.fetchSource,
+    retrySource: source.retrySource,
     captureGeneration,
     isGenerationCurrent,
 

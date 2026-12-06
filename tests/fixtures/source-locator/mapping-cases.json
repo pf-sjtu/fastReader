@@ -1,0 +1,94 @@
+[
+  {
+    "name": "同形：云端打开，标题逐章相同，id 前缀不同",
+    "results": [
+      { "id": "history-0", "title": "序言" },
+      { "id": "history-1", "title": "第一章 起点" },
+      { "id": "history-2", "title": "第二章 转折" }
+    ],
+    "sources": [
+      { "id": "chapter-1", "title": "序言", "content": "序言正文" },
+      { "id": "chapter-2", "title": "第一章 起点", "content": "第一章正文" },
+      { "id": "chapter-3", "title": "第二章 转折", "content": "第二章正文" }
+    ],
+    "expected": [
+      { "resultId": "history-0", "sourceId": "chapter-1", "level": "title" },
+      { "resultId": "history-1", "sourceId": "chapter-2", "level": "title" },
+      { "resultId": "history-2", "sourceId": "chapter-3", "level": "title" }
+    ]
+  },
+  {
+    "name": "部分处理：结果只有原文 6 章里的 2 章，序号不对应，按标题映射且不按序号错配",
+    "results": [
+      { "id": "cloud-0", "title": "第四章 风暴" },
+      { "id": "cloud-1", "title": "第六章 尾声" }
+    ],
+    "sources": [
+      { "id": "chapter-1", "title": "第一章 开端", "content": "一" },
+      { "id": "chapter-2", "title": "第二章 发展", "content": "二" },
+      { "id": "chapter-3", "title": "第三章 高潮", "content": "三" },
+      { "id": "chapter-4", "title": "第四章 风暴", "content": "四" },
+      { "id": "chapter-5", "title": "第五章 余波", "content": "五" },
+      { "id": "chapter-6", "title": "第六章 尾声", "content": "六" }
+    ],
+    "expected": [
+      { "resultId": "cloud-0", "sourceId": "chapter-4", "level": "title" },
+      { "resultId": "cloud-1", "sourceId": "chapter-6", "level": "title" }
+    ]
+  },
+  {
+    "name": "标题重复：两个「第一章」没有旁路哈希，标题一级不采信，序号且标题兼容才命中",
+    "results": [
+      { "id": "history-0", "title": "第一章" },
+      { "id": "history-1", "title": "第一章" },
+      { "id": "history-2", "title": "第一章" }
+    ],
+    "sources": [
+      { "id": "chapter-1", "title": "第一章", "content": "上卷一" },
+      { "id": "chapter-2", "title": "第一章", "content": "下卷一" }
+    ],
+    "expected": [
+      { "resultId": "history-0", "sourceId": "chapter-1", "level": "index" },
+      { "resultId": "history-1", "sourceId": "chapter-2", "level": "index" },
+      { "resultId": "history-2", "sourceId": null, "level": "none" }
+    ]
+  },
+  {
+    "name": "切章不一致：章数与标题都对不上，一律未映射，不显示其它章",
+    "results": [
+      { "id": "history-0", "title": "Part A" },
+      { "id": "history-1", "title": "Part B" }
+    ],
+    "sources": [
+      { "id": "chapter-1", "title": "第一章 起点", "content": "一" },
+      { "id": "chapter-2", "title": "第二章 转折", "content": "二" },
+      { "id": "chapter-3", "title": "第三章 尾声", "content": "三" }
+    ],
+    "expected": [
+      { "resultId": "history-0", "sourceId": null, "level": "none" },
+      { "resultId": "history-1", "sourceId": null, "level": "none" }
+    ]
+  },
+  {
+    "name": "旁路哈希命中：标题被改过也能认出原文章",
+    "results": [
+      { "id": "history-0", "title": "旧标题", "source": { "id": "chapter-9", "hashOf": { "title": "第二章 转折", "content": "第二章正文" } } }
+    ],
+    "sources": [
+      { "id": "chapter-1", "title": "序言", "content": "序言正文" },
+      { "id": "chapter-2", "title": "第二章 转折", "content": "第二章正文" }
+    ],
+    "expected": [{ "resultId": "history-0", "sourceId": "chapter-2", "level": "hash" }]
+  },
+  {
+    "name": "原文变更：旁路哈希与任何原文章都不同，哈希一级不命中，回退到标题",
+    "results": [
+      { "id": "history-0", "title": "第二章 转折", "source": { "id": "chapter-2", "hashOf": { "title": "第二章 转折", "content": "旧版正文" } } }
+    ],
+    "sources": [
+      { "id": "chapter-1", "title": "序言", "content": "序言正文" },
+      { "id": "chapter-2", "title": "第二章 转折", "content": "改版后的正文" }
+    ],
+    "expected": [{ "resultId": "history-0", "sourceId": "chapter-2", "level": "title" }]
+  }
+]

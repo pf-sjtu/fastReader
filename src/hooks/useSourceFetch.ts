@@ -1,0 +1,80 @@
+/**
+ * 后台补原文 + 原文可用性三态。
+ *
+ * 云端 / 历史打开已精读的书时，总结先上屏，原书随后从 WebDAV 下载并提取。这里统一那段后台流程，
+ * 并把每个失败分支落到明确的原因（没有路径 / WebDAV 不可达 / 下载失败 / 提取失败），
+ * 供「原文」页签与「读原文」「跳到原文位置」按三态退化，而不是静默无反应。
+ */
+import { useCallback, useRef, useState } from 'react'
+import { logger } from '@/lib/logger'
+import { baseName } from '@/services/library/libraryIndex'
+import {
+  deriveSourceState,
+  type SourceFetchPhase,
+  type SourceState,
+  type SourceUnavailableReason,
+} from '@/services/source/availability'
+import { webdavService } from '@/services/webdavService'
+import { useConfigStore } from '@/stores/configStore'
+import type { createGenerationCounter } from '@/utils/runGuard'
+
+type GenerationRef = { current: ReturnType<typeof createGenerationCounter> }
+
+interface Options {
+  generationRef: GenerationRef
+  setFile: (file: File) => void
+  extractChapters: (file: File) => Promise<void>
+  hasChapters: boolean
+  extracting: boolean
+}
+
+export function useSourceFetch({ generationRef, setFile, extractChapters, hasChapters, extracting }: Options) {
+  const [phase, setPhase] = useState<SourceFetchPhase>({ phase: 'idle' })
+  const lastPath = useRef<string | null>(null)
+
+  const fetchSource = useCallback(
+    async (path: string | null | undefined): Promise<void> => {
+      lastPath.current = path || null
+      if (!path) {
+        setPhase({ phase: 'failed', reason: 'no-source-path' })
+        return
+      }
+      // 代数在下载开始时捕获：下载期间用户可能已换书，回来时必须丢弃这一份
+      const generation = generationRef.current.current
+      const stale = () => !generationRef.current.isCurrent(generation)
+      const fail = (reason: SourceUnavailableReason) => {
+        if (!stale()) setPhase({ phase: 'failed', reason })
+      }
+      setPhase({ phase: 'fetching' })
+      try {
+        if (!webdavService.isInitialized()) {
+          const init = await webdavService.initialize(useConfigStore.getState().webdavConfig)
+          if (!init.success) return fail('webdav-unreachable')
+        }
+        const r = await webdavService.downloadFileAsFile(path, baseName(path))
+        if (stale()) return
+        if (!r.success || !r.data) return fail('download-failed')
+        setFile(r.data)
+        await extractChapters(r.data)
+        // 提取结果由 extractedChapters 体现；提取不出章节时 deriveSourceState 落到 extract-failed
+        if (!stale()) setPhase({ phase: 'attached' })
+      } catch (e) {
+        logger.warn('后台补原文失败:', e)
+        fail('webdav-unreachable')
+      }
+    },
+    [generationRef, setFile, extractChapters]
+  )
+
+  const retrySource = useCallback(() => {
+    if (lastPath.current) void fetchSource(lastPath.current)
+  }, [fetchSource])
+
+  const resetSource = useCallback(() => {
+    lastPath.current = null
+    setPhase({ phase: 'idle' })
+  }, [])
+
+  const sourceState: SourceState = deriveSourceState({ hasChapters, extracting, fetch: phase })
+  return { sourceState, fetchSource, retrySource, resetSource }
+}

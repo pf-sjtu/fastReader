@@ -51,20 +51,33 @@ describe('autoSyncService.syncSummary', () => {
     expect(useConfigStore.getState().webdavConfig.lastSyncTime).not.toBeNull()
   })
 
-  it('章节带 v3 旁路 → 另写 .meta.json（序号 + 章节总数）；无旁路不写；旁路失败不影响 MD 成功', async () => {
+  it('.meta.json：已处理章写原文标识、带旁路章写 meta（序号 + 章节总数）；都没有不写；旁路失败不影响 MD 成功', async () => {
     vi.spyOn(webdavService, 'uploadFile').mockResolvedValue(ok)
     const metaUp = vi.spyOn(cloudCacheService, 'uploadMetaJson').mockResolvedValue({ success: true })
+    type Sidecar = { count: number; chapters: { index: number; meta?: unknown; source?: { id: string } }[] }
+
+    // 无旁路：只给已处理的第 0 章写 source（原文章 id + 哈希），未处理章不写
     expect(await autoSyncService.syncSummary(book, 'b.epub')).toBe(true)
-    expect(metaUp).not.toHaveBeenCalled()
+    expect(metaUp).toHaveBeenCalledOnce()
+    const [, plain] = metaUp.mock.calls[0] as [string, Sidecar]
+    expect(plain.chapters.map((c) => c.index)).toEqual([0])
+    expect(plain.chapters[0].source?.id).toBe('1')
+    expect(plain.chapters[0]).not.toHaveProperty('meta')
 
     const meta = { oneLine: 'x', takeaways: [], entities: [{ name: 'KKR', aliases: ['K'] }], terms: [] }
     const withMeta = { ...book, chapters: [book.chapters[0], { ...book.chapters[1], meta }] }
     expect(await autoSyncService.syncSummary(withMeta, 'b.epub')).toBe(true)
-    expect(metaUp).toHaveBeenCalledOnce()
-    const [fileName, sidecar] = metaUp.mock.calls[0] as [string, { count: number; chapters: { index: number }[] }]
+    expect(metaUp).toHaveBeenCalledTimes(2)
+    const [fileName, sidecar] = metaUp.mock.calls[1] as [string, Sidecar]
     expect(fileName).toBe('b.epub')
     expect(sidecar.count).toBe(2)
-    expect(sidecar.chapters.map((c) => c.index)).toEqual([1])
+    expect(sidecar.chapters.map((c) => c.index)).toEqual([0, 1])
+    expect(sidecar.chapters[1].meta).toEqual(meta)
+
+    // 加载来的书（cloud-N id）既无 source 也无 meta → 不写空文件
+    const loaded = { ...book, chapters: book.chapters.map((c, i) => ({ ...c, id: `cloud-${i}` })) }
+    expect(await autoSyncService.syncSummary(loaded, 'b.epub')).toBe(true)
+    expect(metaUp).toHaveBeenCalledTimes(2)
 
     metaUp.mockResolvedValue({ success: false, error: 'x' })
     expect(await autoSyncService.syncSummary(withMeta, 'b.epub')).toBe(true)
@@ -78,6 +91,8 @@ describe('autoSyncService.syncSummary', () => {
 
   it('未启用 / 关闭 autoSync（非 force）→ false；force 时忽略 autoSync', async () => {
     const up = vi.spyOn(webdavService, 'uploadFile').mockResolvedValue(ok)
+    // 旁路 .meta.json 另走 uploadMetaJson，这里只数 MD 上传
+    vi.spyOn(cloudCacheService, 'uploadMetaJson').mockResolvedValue({ success: true })
     useWebDAVStore.getState().setWebDAVAutoSync(false)
     expect(await autoSyncService.syncSummary(book, 'b.epub')).toBe(false)
     expect(await autoSyncService.syncSummary(book, 'b.epub', 'auto', { force: true })).toBe(true)

@@ -1,0 +1,25 @@
+{
+  "chapterText": "第一段，讲的是开头的故事。\n\n第二段，主人公离开了家乡。\n第三段：他在路上遇到了一位老人，老人给了他一把钥匙。\n第四段，故事在山顶结束。",
+  "cases": [
+    {
+      "name": "块序号命中：引文在该块内，精度精确",
+      "locator": { "chapter": "chapter-1", "block": 2, "quote": "老人给了他一把钥匙", "prefix": "遇到了一位老人，", "suffix": "。" },
+      "expected": { "block": 2, "precision": "exact" }
+    },
+    {
+      "name": "块序号漂移：重新提取后目标引文换了块，凭引文重定位",
+      "locator": { "chapter": "chapter-1", "block": 0, "quote": "老人给了他一把钥匙", "prefix": "", "suffix": "" },
+      "expected": { "block": 2, "precision": "exact" }
+    },
+    {
+      "name": "块序号漂移且引文带标点差异：容错命中",
+      "locator": { "chapter": "chapter-1", "block": 3, "quote": "主人公，离开了家乡", "prefix": "", "suffix": "" },
+      "expected": { "block": 1, "precision": "tolerant" }
+    },
+    {
+      "name": "引文找不到：退化为章首，只定位到章",
+      "locator": { "chapter": "chapter-1", "block": 2, "quote": "完全不存在于这一章的一句话 xyz", "prefix": "", "suffix": "" },
+      "expected": { "block": 0, "precision": "chapter" }
+    }
+  ]
+}

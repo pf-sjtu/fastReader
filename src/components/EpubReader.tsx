@@ -9,6 +9,8 @@ import { sanitizeBookHtml } from '@/utils/sanitizeHtml'
 import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next'
 import { useIsDarkMode } from './useTheme'
+import { useEpubSourceJump } from './epub/useEpubSourceJump'
+import type { SourceJumpTarget } from '@/services/source/jumpDom'
 
 // 旧版 Safari / IE 的带前缀全屏 API
 type VendorFullscreenElement = HTMLElement & {
@@ -36,9 +38,11 @@ interface EpubReaderProps {
   externalFontSize?: number
   externalFullscreen?: boolean
   onToggleFullscreen?: () => void
+  /** 「跳到原文位置」目标；只在 chapterId 与当前章一致时生效 */
+  jumpTarget?: SourceJumpTarget
 }
 
-export function EpubReader({ 
+export function EpubReader({
   chapter, 
   bookData, 
   onClose, 
@@ -46,7 +50,8 @@ export function EpubReader({
   showHeader = true, 
   externalFontSize, 
   externalFullscreen, 
-  onToggleFullscreen 
+  onToggleFullscreen,
+  jumpTarget
 }: EpubReaderProps) {
   const { t } = useTranslation()
   const [chapterHtmlContent, setChapterHtmlContent] = useState<string>('')
@@ -344,6 +349,9 @@ export function EpubReader({
     
     // isLoadingHtml：加载结束后宿主 div 会重新挂载，需重新写入；字号走 CSS 变量，不在依赖中
   }, [chapterHtmlContent, chapter.content, isDarkMode, isLoadingHtml])
+
+  // 「跳到原文位置」：内容写入后滚到目标块并高亮（逻辑在 useEpubSourceJump）
+  useEpubSourceJump(shadowRef, chapter.id, jumpTarget, !isLoadingHtml && !!(chapterHtmlContent || chapter.content))
 
   // 字号通过宿主上的 CSS 变量传入 Shadow DOM（自定义属性可穿透继承），不重建 DOM、不丢滚动位置
   useEffect(() => {

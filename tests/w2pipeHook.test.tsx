@@ -112,6 +112,8 @@ const S1_KEYS = [
   'handleChapterSummaryNavigation', 'handleChapterNavigation', 'loadFromHistoryRecord',
   // 本轮新增：按文件名从云缓存恢复结果 / 后台补 epub（先进结果、原文随后可用）
   'loadCloudCacheByFileName', 'loadFromHistoryWithSource', 'attachSourceInBackground',
+  // add-source-locator：原文可用性三态与补原文 / 重试
+  'sourceState', 'fetchSource', 'retrySource',
   'captureGeneration', 'isGenerationCurrent',
   'pdfImport', 'cancelPdfImport',
   'setCustomPrompt', 'setSelectedChapters', 'setIsWebDAVBrowserOpen', 'setBookSummary',

@@ -3,15 +3,17 @@ import i18n from '../src/i18n'
 import { mount, click, findButton, flush, waitFor, type Mounted } from './uiTestUtils'
 
 // 网络边界：WebDAV / 云缓存；toast
-const { existsStatus, uploadFile, uploadChartsJson, toastFn } = vi.hoisted(() => ({
+const { existsStatus, uploadFile, uploadChartsJson, uploadMetaJson, toastFn } = vi.hoisted(() => ({
   existsStatus: vi.fn(),
   uploadFile: vi.fn(),
   uploadChartsJson: vi.fn(),
+  // 已处理章带原文标识 → 总会写 .meta.json
+  uploadMetaJson: vi.fn(async () => ({ success: true })),
   toastFn: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
 }))
 vi.mock('../src/services/webdavService', () => ({ webdavService: { existsStatus, uploadFile } }))
 vi.mock('../src/services/cloudCacheService', () => ({
-  cloudCacheService: { getCacheFileName: (n: string) => `${n.replace(/\.[^/.]+$/, '')}-完整摘要.md`, uploadChartsJson },
+  cloudCacheService: { getCacheFileName: (n: string) => `${n.replace(/\.[^/.]+$/, '')}-完整摘要.md`, uploadChartsJson, uploadMetaJson },
 }))
 vi.mock('sonner', () => ({ toast: toastFn }))
 

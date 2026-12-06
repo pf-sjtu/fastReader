@@ -11,8 +11,9 @@ import { scrollToTop } from '@/utils/index'
 import { useConfigStore } from '@/stores/configStore'
 import { useBookProcessing } from '@/hooks/useBookProcessing'
 import { useLibraryOpen } from '@/hooks/useLibraryOpen'
-import { findPathByFileName, baseName } from '@/services/library/libraryIndex'
-import { webdavService } from '@/services/webdavService'
+import { useSourceReader } from '@/hooks/useSourceReader'
+import { SourceStatusPanel } from '@/components/source/SourceStatusPanel'
+import { findPathByFileName } from '@/services/library/libraryIndex'
 import { useLibraryStore } from '@/services/library/libraryStore'
 import { useAppExports } from '@/hooks/useAppExports'
 import { useBackToTop, useReadingFontAttr, useWebDAVAutoConnect } from '@/hooks/useAppShell'
@@ -133,13 +134,15 @@ function App() {
     [setSelectedChapters]
   )
 
-  const handleReadChapter = useCallback(
-    (chapterId: string) => {
-      const chapter = extractedChapters?.find((ch) => ch.id === chapterId)
-      if (chapter) handleViewChapterContent(chapter)
-    },
-    [extractedChapters, handleViewChapterContent]
-  )
+  // 读原文：总结章 → 原文章经映射解析（云端 / 历史加载的章 id 与原文章 id 不同），并按原文三态退化
+  const sourceResults = useMemo(() => bookSummary?.chapters ?? bookMindMap?.chapters ?? [], [bookSummary, bookMindMap])
+  const sourceReader = useSourceReader({
+    results: sourceResults,
+    extractedChapters,
+    sourceState: book.sourceState,
+    openChapter: handleViewChapterContent,
+  })
+  const handleReadChapter = sourceReader.readChapter
 
   const handleCloseWebDAVBrowser = useCallback(() => setIsWebDAVBrowserOpen(false), [setIsWebDAVBrowserOpen])
 
@@ -165,20 +168,8 @@ function App() {
       })
       if (!ok) return false
       setCurrentStepIndex(2)
-      // 后台补 epub：失败不影响已经显示的结果
-      void (async () => {
-        try {
-          const name = baseName(opts.sourcePath)
-          // 下载开始时记下代数：下载期间用户可能已经打开别的书，回来时必须丢弃这一份
-          const generation = book.captureGeneration()
-          const r = await webdavService.downloadFileAsFile(opts.sourcePath, name)
-          if (!r.success || !r.data) return
-          if (!book.isGenerationCurrent(generation)) return
-          await book.attachSourceInBackground(r.data, generation)
-        } catch (e) {
-          console.warn('[App] 后台补原文失败:', e)
-        }
-      })()
+      // 后台补 epub：失败不影响已经显示的结果，原因落到 sourceState（原文页签据此显示）
+      void book.fetchSource(opts.sourcePath)
       return true
     },
     [book]
@@ -276,12 +267,24 @@ function App() {
           onDecreaseFontSize={book.decreasePreviewFontSize}
           onToggleFullscreen={book.togglePreviewFullscreen}
           variant={variant}
+          jumpTarget={sourceReader.jumpTarget}
         />
       </Suspense>
     ) : null
 
+  // 对照栏「原文」页签：有未决的提示（加载中 / 不可用 / 未映射）或还没选章而原文未就绪时，显示三态说明
+  const sourceStatus =
+    sourceReader.notice ?? (!rightPanelContent && book.sourceState.status !== 'ready' ? book.sourceState.status : null)
+  const dockStatus = sourceStatus && (
+    <SourceStatusPanel
+      kind={sourceStatus}
+      reason={book.sourceState.status === 'unavailable' ? book.sourceState.reason : undefined}
+      onRetry={book.retrySource}
+    />
+  )
+
   const desktopPreview = !isMobile && !workspaceMode ? previewPanel('sidebar') : null
-  const dockPreview = !isMobile && workspaceMode ? previewPanel('dock') : null
+  const dockPreview = !isMobile && workspaceMode ? (dockStatus || previewPanel('dock')) : null
 
   // 工作台顶栏的书名 + 作者：压成单行 + 省略号，宽度不够时先藏作者/章数，书名最后才让位
   const workspaceTitle =
@@ -445,7 +448,9 @@ function App() {
                   expandedChapters={expandedChapters}
                   chartsGenerating={chartsGenerating}
                   source={dockPreview}
-                  sourceKey={rightPanelContent?.chapter.id}
+                  sourceKey={
+                    sourceReader.requestNonce ? `${rightPanelContent?.chapter.id ?? 'status'}#${sourceReader.requestNonce}` : rightPanelContent?.chapter.id
+                  }
                   topNav={workspaceTopNav}
                   topStatus={workspaceTopStatus}
                   onNavigateChapter={book.handleChapterSummaryNavigation}

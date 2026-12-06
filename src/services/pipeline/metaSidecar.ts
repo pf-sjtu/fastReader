@@ -6,30 +6,56 @@
  * 纯函数，不依赖 WebDAV / React；读写在 cloudCacheService。
  */
 import { coerceMeta, type ChapterMeta } from '@/services/prompts/chapterMeta'
+import { chapterHash } from '@/services/source/chapterHash'
+import { titlesCompatible } from '@/services/source/chapterMatch'
+import type { SourceRef } from '@/services/source/mapping'
 import type { Chapter } from '@/types/book'
 
 export const META_SIDECAR_VERSION = 1
+
+/**
+ * 旁路条目：`meta` 与 `source` 都可选，至少有一个。
+ * `source`（原文章 id + 内容哈希）是向后兼容的新增字段，版本号不变：
+ * 旧客户端对没有合法 `meta` 的条目整条跳过、对多出的字段忽略。
+ */
+export interface MetaSidecarEntry {
+  index: number
+  title: string
+  meta?: ChapterMeta
+  source?: SourceRef
+}
 
 export interface MetaSidecar {
   version: number
   /** 写入时 MD 里的章节总数：加载时章节数相同则可按序号对位，不再依赖标题 */
   count: number
-  chapters: Array<{ index: number; title: string; meta: ChapterMeta }>
+  chapters: MetaSidecarEntry[]
 }
 
-/** 没有任何章节带旁路时返回 null（调用方据此跳过上传，不写空文件） */
-export function buildMetaSidecar(chapters: ReadonlyArray<Pick<Chapter, 'title' | 'meta'>>): MetaSidecar | null {
-  const withMeta = chapters.flatMap((c, index) => (c.meta ? [{ index, title: c.title, meta: c.meta }] : []))
-  if (!withMeta.length) return null
-  return { version: META_SIDECAR_VERSION, count: chapters.length, chapters: withMeta }
+type SidecarChapter = Pick<Chapter, 'title'> & Partial<Pick<Chapter, 'id' | 'meta' | 'content' | 'processed'>>
+
+/** 刚处理完的章 id 是原文章 id（`chapter-N`）且带正文；云端 / 历史加载的章没有，不写 source */
+function sourceOf(c: SidecarChapter): SourceRef | undefined {
+  if (!c.id || !c.content || c.processed === false || /^(cloud|history)-\d+$/.test(c.id)) return undefined
+  return { id: c.id, hash: chapterHash(c.title, c.content) }
 }
 
-const normTitle = (s: string) => s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
+/** 所有章都写条目（有旁路带 meta，有原文章标识带 source）；一条都没有时返回 null（调用方据此跳过上传，不写空文件） */
+export function buildMetaSidecar(chapters: ReadonlyArray<SidecarChapter>): MetaSidecar | null {
+  const entries = chapters.flatMap((c, index): MetaSidecarEntry[] => {
+    const source = sourceOf(c)
+    if (!c.meta && !source) return []
+    return [{ index, title: c.title, ...(c.meta ? { meta: c.meta } : {}), ...(source ? { source } : {}) }]
+  })
+  if (!entries.length) return null
+  return { version: META_SIDECAR_VERSION, count: chapters.length, chapters: entries }
+}
 
-function titleCompatible(a: string, b: string): boolean {
-  const x = normTitle(a)
-  const y = normTitle(b)
-  return !!x && !!y && (x.includes(y) || y.includes(x))
+function coerceSource(raw: unknown): SourceRef | undefined {
+  const r = raw as Partial<SourceRef> | null | undefined
+  return r && typeof r.id === 'string' && r.id && typeof r.hash === 'string' && r.hash
+    ? { id: r.id, hash: r.hash }
+    : undefined
 }
 
 /** 解析云端 JSON；损坏 / 版本不认识 / 结构不对一律返回 null（旁路是锦上添花，不得拖垮加载） */
@@ -41,9 +67,10 @@ export function parseMetaSidecar(text: string | null | undefined): MetaSidecar |
       return null
     }
     const chapters = raw.chapters.flatMap((c) => {
-      const meta = coerceMeta(c?.meta)
-      return meta && Number.isInteger(c.index) && c.index >= 0
-        ? [{ index: c.index, title: typeof c.title === 'string' ? c.title : '', meta }]
+      const meta = coerceMeta(c?.meta) ?? undefined
+      const source = coerceSource((c as { source?: unknown } | null)?.source)
+      return (meta || source) && Number.isInteger(c.index) && c.index >= 0
+        ? [{ index: c.index, title: typeof c.title === 'string' ? c.title : '', ...(meta ? { meta } : {}), ...(source ? { source } : {}) }]
         : []
     })
     return { version: META_SIDECAR_VERSION, count: Number.isInteger(raw.count) ? (raw.count as number) : -1, chapters }
@@ -55,18 +82,20 @@ export function parseMetaSidecar(text: string | null | undefined): MetaSidecar |
 /**
  * 把旁路按序号挂回章节。章节数与写入时一致 → 按序号对位；
  * 不一致（云端 MD 被改过 / 部分重跑）→ 序号对上且标题兼容才挂，宁缺毋错。
+ * 除 `meta` 外还挂上 `source`（原文章标识），供 `resolveSourceChapters` 的哈希一级使用。
  */
 export function applyMetaSidecar<T extends Pick<Chapter, 'title' | 'meta'>>(
   chapters: readonly T[],
   sidecar: MetaSidecar | null
-): T[] {
+): Array<T & { source?: SourceRef }> {
   if (!sidecar) return [...chapters]
   const sameShape = sidecar.count === chapters.length
   const byIndex = new Map(sidecar.chapters.map((c) => [c.index, c]))
   return chapters.map((ch, index) => {
     const hit = byIndex.get(index)
-    if (!hit || ch.meta) return ch
-    if (!sameShape && !titleCompatible(hit.title, ch.title)) return ch
-    return { ...ch, meta: hit.meta }
+    if (!hit) return ch
+    if (!sameShape && !titlesCompatible(hit.title, ch.title)) return ch
+    const withMeta = hit.meta && !ch.meta ? { ...ch, meta: hit.meta } : ch
+    return hit.source ? { ...withMeta, source: hit.source } : withMeta
   })
 }

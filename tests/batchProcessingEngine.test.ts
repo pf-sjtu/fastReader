@@ -63,6 +63,7 @@ const {
     getCacheFilePath: vi.fn(),
     getChartsCacheFilePath: vi.fn(),
     uploadChartsJson: vi.fn(),
+    uploadMetaJson: vi.fn(),
     readCacheMetadata: vi.fn(),
     readMindMapManifest: vi.fn(),
     getMindMapManifestPath: vi.fn(),
@@ -217,6 +218,7 @@ describe('BatchProcessingEngine 行为测试', () => {
     cloudCacheServiceMock.isCachedByFileName.mockReturnValue(false)
     cloudCacheServiceMock.getCacheFilePath.mockReturnValue('/cache/book-完整摘要.md')
     cloudCacheServiceMock.uploadChartsJson.mockResolvedValue({ success: true, path: '/x.json' })
+    cloudCacheServiceMock.uploadMetaJson.mockResolvedValue({ success: true, path: '/x.meta.json' })
     cloudCacheServiceMock.readCacheMetadata.mockResolvedValue({ status: 'ok', metadata: { isPartial: false } })
     cloudCacheServiceMock.readMindMapManifest.mockResolvedValue({ status: 'missing' })
     cloudCacheServiceMock.getMindMapManifestPath.mockReturnValue('/cache/book/book_mindmap_manifest.json')

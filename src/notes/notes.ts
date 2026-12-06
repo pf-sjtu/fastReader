@@ -7,6 +7,8 @@
  * 版本 2 起：每条带 `updatedAt`（条目级合并的裁决依据），删除改成墓碑 `deleted: true`——
  * 只在本机把条目抹掉的话，另一台设备的旧副本会在下次同步时把它「复活」。
  */
+import { findIndexAt, findIndexByTitle } from '@/services/source/chapterMatch'
+
 export const NOTES_VERSION = 2
 export const MAX_QUOTE = 500
 export const MAX_COMMENT = 2000
@@ -177,15 +179,11 @@ export interface ChapterRef {
 
 /** 笔记 → 当前书里的章节下标：先按标题（精确，再忽略空白标点），再按原序号且序号处标题兼容；找不到 -1 */
 export function resolveChapterIndex(note: Note, chapters: readonly ChapterRef[]): number {
-  const loose = (s: string) => s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
   const byId = chapters.findIndex((c) => c.id === note.chapterId)
   if (byId >= 0) return byId
-  const byTitle = chapters.findIndex((c) => loose(c.title) !== '' && loose(c.title) === loose(note.chapterTitle))
+  const byTitle = findIndexByTitle(note.chapterTitle, chapters)
   if (byTitle >= 0) return byTitle
-  const at = note.chapterIndex
-  const t = chapters[at]
-  if (t && loose(note.chapterTitle) && (loose(t.title).includes(loose(note.chapterTitle)) || loose(note.chapterTitle).includes(loose(t.title)))) return at
-  return -1
+  return findIndexAt(note.chapterTitle, note.chapterIndex, chapters)
 }
 
 export interface NoteGroup {

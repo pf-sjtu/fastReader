@@ -10,6 +10,7 @@ import type { ChapterData } from '@/services/epubProcessor'
 import type { EpubBookData } from '@/types/chapter'
 import type { BookData as PdfBookData } from '@/services/pdfProcessor'
 import type { AnyBookData } from '@/services/pipeline/extract'
+import type { SourceJumpTarget } from '@/services/source/jumpDom'
 
 interface PreviewPanelProps {
   chapter: ChapterData
@@ -25,6 +26,8 @@ interface PreviewPanelProps {
   /** sidebar: 桌面 sticky 侧栏；sheet: 移动端抽屉全高；dock: 嵌在对照栏页签内（全高、无边框、不带关闭钮） */
   variant?: 'sidebar' | 'sheet' | 'dock'
   className?: string
+  /** 「跳到原文位置」目标，传给阅读器滚动 / 翻页并高亮 */
+  jumpTarget?: SourceJumpTarget
 }
 
 export function PreviewPanel({
@@ -39,7 +42,8 @@ export function PreviewPanel({
   onDecreaseFontSize,
   onToggleFullscreen,
   variant = 'sidebar',
-  className
+  className,
+  jumpTarget
 }: PreviewPanelProps) {
   const { t } = useTranslation()
   const cardRef = useRef<HTMLDivElement>(null)
@@ -138,6 +142,7 @@ export function PreviewPanel({
               externalFontSize={fontSize}
               externalFullscreen={isFullscreen}
               onToggleFullscreen={onToggleFullscreen}
+              jumpTarget={jumpTarget}
             />
           ) : (
             <PdfReader
@@ -145,6 +150,7 @@ export function PreviewPanel({
               bookData={bookData as PdfBookData}
               onClose={onClose}
               showHeader={false}
+              jumpTarget={jumpTarget}
             />
           )}
         </div>
