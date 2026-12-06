@@ -10,6 +10,9 @@ import { useShallow } from 'zustand/react/shallow'
 import { scrollToTop } from '@/utils/index'
 import { useConfigStore } from '@/stores/configStore'
 import { useBookProcessing } from '@/hooks/useBookProcessing'
+import { useExtractionChoice } from '@/hooks/useExtractionChoice'
+import { ExtractionVersionDialog } from '@/components/sections/ExtractionVersionDialog'
+import { detectBookFormat } from '@/utils/file'
 import { useLibraryOpen } from '@/hooks/useLibraryOpen'
 import { useSourceReader } from '@/hooks/useSourceReader'
 import { SourceStatusPanel } from '@/components/source/SourceStatusPanel'
@@ -72,6 +75,7 @@ function App() {
   const { t } = useTranslation()
   // selector 订阅：tokenUsage 等高频字段变化不触发 App 重渲染
   const webdavConfig = useConfigStore(useShallow((s) => s.webdavConfig))
+  const aiModel = useConfigStore((s) => s.aiConfig.model)
   const isMobile = useIsMobile()
 
   // 页面步骤状态 (1: 配置, 2: 结果)
@@ -113,10 +117,18 @@ function App() {
 
   // 开始处理并切换到结果页
   const { processBook, cancelProcessing, restartProcessing, loadFromCloudCache, loadFromHistoryWithSource } = book
-  const handleStartProcessing = useCallback(async () => {
+  const proceedProcessing = useCallback(async () => {
     setCurrentStepIndex(2)
     await processBook()
   }, [processBook])
+  // 旧规则提取的书（有处理记录）开始前先确认：默认沿用，不让已处理的章节重新计费
+  const extractionChoice = useExtractionChoice({
+    file,
+    extractionVersion: book.extractionVersion,
+    proceed: proceedProcessing,
+    reextract: book.reextractWithCurrentRules,
+  })
+  const handleStartProcessing = extractionChoice.start
 
   // 中止后返回配置改设置
   const handleAbortToConfig = useCallback(() => {
@@ -429,6 +441,12 @@ function App() {
           </div>
         )}
 
+        <ExtractionVersionDialog
+          {...extractionChoice.dialog}
+          format={file ? detectBookFormat(file) : null}
+          contents={extractionChoice.dialog.open ? (extractedChapters ?? []).filter((c) => selectedChapters.has(c.id)).map((c) => c.content ?? '') : []}
+          model={aiModel}
+        />
         {currentStepIndex === 1 ? (
           <ConfigStep
             book={book}
@@ -473,9 +491,10 @@ function App() {
                   onDownloadAllMarkdown={downloadAllMarkdown}
                   onRegenerateKeyCharts={book.regenerateKeyCharts}
                   onCancelKeyCharts={book.cancelKeyCharts}
-                  onRetryStep={book.retryBookStep}
+                  onRetryStep={book.regen.requestStep}
                   stepRunning={book.stepRunning}
                   trace={traceSource}
+                  regen={book.regen}
                 />
               </Suspense>
             </ErrorBoundary>

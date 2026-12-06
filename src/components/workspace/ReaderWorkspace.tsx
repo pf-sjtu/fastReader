@@ -41,6 +41,7 @@ import { GraphOptions } from './GraphOptions'
 import { ResizeHandle } from './ResizeHandle'
 import { NavRail } from './NavRail'
 import { AskPanel } from '@/components/study/AskPanel'
+import { useBookTextIndex } from '@/hooks/useBookTextIndex'
 import { ResultActions } from '@/components/sections/ResultTopBar'
 import { QuizPanel } from '@/components/study/QuizPanel'
 import { StudyKitPanel } from '@/components/study/StudyKitPanel'
@@ -53,6 +54,12 @@ import { NotesPanel } from '@/components/notes/NotesPanel'
 import { SelectionToolbar } from '@/components/notes/SelectionToolbar'
 import { useReadingCommands } from './useReadingCommands'
 import { StepRetryNote } from '@/components/sections/StepRetryNote'
+import { ChapterRegenSlot } from '@/components/regeneration/ChapterRegenSlot'
+import { RegenerationBar } from '@/components/regeneration/RegenerationBar'
+import { RegenerationDialogs } from '@/components/regeneration/RegenerationDialogs'
+import { RegenContext } from '@/components/regeneration/regenContext'
+import type { ChapterRegeneration } from '@/hooks/useChapterRegeneration'
+import { staleSteps } from '@/services/regeneration/fingerprint'
 import type { BookStepKind } from '@/hooks/useBookSteps'
 import { notesKeyOf, useNotesStore } from '@/notes/notesStore'
 import { useLibraryStore } from '@/services/library/libraryStore'
@@ -97,6 +104,8 @@ export interface ReaderWorkspaceProps {
   extractedChapters?: ReadonlyArray<{ id: string; title: string }>
   /** 总结溯源所需的原文能力（三态、原文章、映射、跳到原文位置）；不传则不做溯源 */
   trace?: TraceSourceProps
+  /** 单章重生成 / 回退 / 只补跑失败章（不传则不显示这些入口） */
+  regen?: ChapterRegeneration
 }
 
 /** 键盘快捷键不应在输入框里触发 */
@@ -135,6 +144,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     topStatus,
     extractedChapters,
     trace,
+    regen,
   } = props
   const { t } = useTranslation()
   // 窄于约 1000px 的窗口（小平板、缩小的桌面窗口）硬挤三栏会把正文压成窄条：改用紧凑布局（抽屉）
@@ -214,6 +224,8 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
 
   // 学习数据按书的内容指纹绑定；处理中章节还在变，等结果稳定再绑定
   const studyKey = studyKeyOf(bookSummary)
+  // 原文块词法索引（问书检索原文；书内 / 跨书搜索复用）：跟随原文三态，只在本机构建
+  const textIndex = useBookTextIndex(bookKeyOf(bookSummary), trace?.sourceState, trace?.sources)
   const studyAuto = useStudyStore((s) => s.auto)
   useEffect(() => {
     if (processing) return
@@ -286,6 +298,18 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     trace,
     base: link.chapterExtras,
   })
+  // 章节卡上追加「重新生成本章 / 对比上一版」：入口经 context 取状态，扩展对象保持稳定
+  const hasRegen = !!regen
+  const regenExtras = useMemo(
+    () =>
+      hasRegen
+        ? { ...chapterExtras, renderStrip: (id: string) => <>{chapterExtras?.renderStrip?.(id)}<ChapterRegenSlot chapterId={id} /></> }
+        : chapterExtras,
+    [chapterExtras, hasRegen]
+  )
+  const regenCtx = useMemo(() => (regen ? { regen, chapters: bookSummary.chapters, processing } : null), [regen, bookSummary.chapters, processing])
+  // 书级产物是否「基于旧版章节」（按原始总结算，不按阅读深度裁过的显示版）
+  const stale = useMemo(() => staleSteps(bookSummary), [bookSummary])
 
   // 点「读原文」后：桌面端自动展开对照栏并切到原文页签
   useEffect(() => {
@@ -329,14 +353,19 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
           onClearCache={clearCharts}
           onRegenerate={onRegenerateKeyCharts}
           onCancel={onCancelKeyCharts}
-          estimateSlot={<RunEstimateLine tokens={chartsEstimate.inputTokens + chartsEstimate.outputTokens} costRMB={chartsEstimate.costRMB} />}
+          estimateSlot={
+            <>
+              {stale.charts && <p className="text-xs text-warning" data-testid="charts-stale">{t('regen.staleStep')}</p>}
+              <RunEstimateLine tokens={chartsEstimate.inputTokens + chartsEstimate.outputTokens} costRMB={chartsEstimate.costRMB} />
+            </>
+          }
           canRegenerate={canRegenerate}
           onlyPlugin={plugin}
           pluginProps={link.pluginProps}
         />
       </ErrorBoundary>
     ),
-    [t, mergedCharts, bookSummary.chartsError, chartsGenerating, clearCharts, onRegenerateKeyCharts, onCancelKeyCharts, chartsEstimate, canRegenerate, link.pluginProps]
+    [t, mergedCharts, bookSummary.chartsError, chartsGenerating, clearCharts, onRegenerateKeyCharts, onCancelKeyCharts, chartsEstimate, canRegenerate, link.pluginProps, stale.charts]
   )
 
   // 选中正文 → 划线 / 批注；点「批注」后打开对照栏的笔记页签（紧凑布局里是抽屉）
@@ -364,13 +393,13 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
       { id: 'study', label: t('study.tabs.study'), content: <StudyKitPanel bookSummary={bookSummary} onJumpChapter={handleNavClick} /> },
       { id: 'quiz', label: t('study.tabs.quiz'), content: <QuizPanel bookSummary={bookSummary} currentChapterId={currentViewingChapter} onJumpChapter={handleNavClick} /> },
       { id: 'notes', label: t('notes.tab'), content: <NotesPanel bookTitle={bookSummary.title} chapters={bookSummary.chapters} onJumpChapter={handleNavClick} /> },
-      { id: 'ask', label: t('study.tabs.ask'), content: <AskPanel bookSummary={bookSummary} onJumpChapter={handleNavClick} /> },
+      { id: 'ask', label: t('study.tabs.ask'), content: <AskPanel bookSummary={bookSummary} onJumpChapter={handleNavClick} trace={trace} textIndex={textIndex} /> },
       {
         id: 'overall',
         label: t('results.tabs.overallSummary'),
         content: (
           <>
-            <StepRetryNote kind="overall" text={bookSummary.overallSummary} running={stepRunning} onRetry={onRetryStep} />
+            <StepRetryNote kind="overall" text={bookSummary.overallSummary} running={stepRunning} onRetry={onRetryStep} stale={stale.overall} />
             <MarkdownCard
               id="overall"
               title={t('results.tabs.overallSummary')}
@@ -401,7 +430,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
       })
     }
     return list
-  }, [t, chartPanel, bookSummary, clearOverall, onRetryStep, stepRunning, isMobile, source, link.linking, link.openEntity, currentViewingChapter, handleNavClick])
+  }, [t, chartPanel, bookSummary, clearOverall, onRetryStep, stepRunning, isMobile, source, link.linking, link.openEntity, currentViewingChapter, handleNavClick, trace, textIndex, stale.overall])
 
   // 命令面板（Ctrl/⌘+K）、j/k [ ] ? 快捷键、断点续读
   const openTab = useCallback(
@@ -428,7 +457,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
   })
 
   const body = (
-    <>
+    <RegenContext.Provider value={regenCtx}>
       {/* 顶部一行：左边是三阶段导航与处理进度，右边是字号 / MD / 学习包 / 上传云端。
           原来这些挤在结果卡头部，正文列一窄就被截断（书名、作者都显示不全）。
           「全文 / 要点 / 一句话」只留在右侧速读面板——两处控制的是同一个全局档位，重复摆没有意义 */}
@@ -447,6 +476,8 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
       </div>
       {/* 处理进度单独一条（紧凑单行）：和导航、操作区挤在一行会把操作区顶到第二行 */}
       {processing && topStatus && <div className="mb-2">{topStatus}</div>}
+      {regen && <RegenerationBar regen={regen} processing={processing} />}
+      {regen && <RegenerationDialogs regen={regen} bookSummary={bookSummary} />}
     <Suspense
       fallback={<div className="py-12 text-center text-muted-foreground">{t('progress.loading')}</div>}
     >
@@ -465,10 +496,11 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
         onReadChapter={onReadChapter}
         onDownloadAllMarkdown={onDownloadAllMarkdown}
         totalChapters={totalChapters}
-        chapterExtras={chapterExtras}
+        chapterExtras={regenExtras}
+        connectionsStale={stale.connections}
       />
     </Suspense>
-    </>
+    </RegenContext.Provider>
   )
 
   // "返回上一位置"：跳转会打断阅读，这里给一条随时可回的退路

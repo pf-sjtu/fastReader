@@ -56,6 +56,8 @@ export interface ProcessResultInfo {
   aiResponseInfo?: AIResponseInfo
   /** 阅读目的预设 id；不指定（'none' / 缺省）时不写入 */
   readingPurpose?: string
+  /** 正文提取规则版本（PDF / EPUB）；纯文本或未知时不写入（读到缺省按版本 1） */
+  extractionVersion?: number
 }
 
 
@@ -200,6 +202,10 @@ export function generateMetadata(result: ProcessResultInfo): ProcessingMetadata 
     metadata.readingPurpose = result.readingPurpose
   }
 
+  if (typeof result.extractionVersion === 'number') {
+    metadata.extractionVersion = result.extractionVersion
+  }
+
 
   return metadata
 }
@@ -248,6 +254,11 @@ export function formatAsHTMLComment(metadata: ProcessingMetadata): string {
   // 同理：只在选了阅读目的时才写，未指定的文件头与以前逐字一致
   if (metadata.readingPurpose) {
     lines.push(`readingPurpose: ${metadata.readingPurpose}`)
+  }
+
+  // 提取版本：只在有记录时写；没有这一行的旧文件按版本 1（规则变更前）读
+  if (typeof metadata.extractionVersion === 'number') {
+    lines.push(`extractionVersion: ${metadata.extractionVersion}`)
   }
 
 
@@ -353,6 +364,8 @@ export function parseMetadataFromContent(content: string): ProcessingMetadata | 
       metadata.isPartial = value === 'true'
     } else if (key === 'readingPurpose') {
       metadata.readingPurpose = value || undefined
+    } else if (key === 'extractionVersion') {
+      metadata.extractionVersion = parseInt(value, 10) || undefined
     } else if (key === 'epubTocDepth') {
       metadata.epubTocDepth = value === 'N/A' ? undefined : parseInt(value, 10) || undefined
     }

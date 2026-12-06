@@ -145,11 +145,18 @@ export const sharedApi = {
     return await response.json()
   },
 
-  async appendSection<T>(section: string, patch: unknown, operationId?: string): Promise<SectionSnapshot<T>> {
+  async appendSection<T>(
+    section: string,
+    patch: unknown,
+    operationId?: string,
+    opts?: { keepalive?: boolean }
+  ): Promise<SectionSnapshot<T>> {
     const response = await request(`/api/state/${section}/append`, {
       method: 'POST',
       headers: JSON_HEADERS,
       body: JSON.stringify({ patch, operationId }),
+      // 页面隐藏时的提交：keepalive 让请求在页面卸载后仍能发出
+      ...(opts?.keepalive ? { keepalive: true } : {}),
     })
     return (await response.json()) as SectionSnapshot<T>
   },

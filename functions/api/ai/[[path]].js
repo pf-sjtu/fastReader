@@ -11,6 +11,7 @@ import {
   corsHeaders,
   withCors,
 } from '../../_lib/origin.js'
+import { checkProxyRate } from '../../_lib/rateLimit.js'
 import { authHeadersForProtocol, resolveProvider } from '../../_lib/upstream.js'
 
 const ALLOWED_METHODS = ['OPTIONS', 'POST', 'GET']
@@ -96,6 +97,9 @@ export async function onRequest(context) {
   if (origin && !isAllowedOrigin(origin, requestOrigin, allowedOrigins) && !isSameOriginRequest(request, origin)) {
     return errorResponse('Origin not allowed', 403, cors)
   }
+
+  const limited = checkProxyRate(request, env, 'ai', 'RATE_LIMIT_AI_PER_MIN', cors)
+  if (limited) return limited
 
   const url = new URL(request.url)
   const providerId = request.headers.get('X-Provider-Id') || ''

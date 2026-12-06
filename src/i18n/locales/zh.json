@@ -1,4 +1,23 @@
 {
+  "extractionVersion": {
+    "title": "正文提取规则已更新",
+    "body": "这本书有处理记录（或暂时无法确认云端记录），当前沿用原来的规则提取正文，已处理的章节会直接命中缓存、不再计费。",
+    "keep": "沿用原提取（已处理章节不再计费）",
+    "upgrade": "按新规则重新提取（重新处理会重新计费）",
+    "upgradeTitle": "如果按新规则重新提取",
+    "pdfRules": "新规则：重建行与段落、去掉页眉页脚与页码、理顺双栏顺序、合并断行、脚注移到章末。",
+    "epubRules": "新规则：表格转为表格、保留图片说明与图题、公式保留文本。不含这些内容的章节正文不变，仍命中缓存。",
+    "estimatePdf": "约 {{chapters}} 章正文会变化并重新处理，预估 {{tokens}} tokens，{{cost}}（按当前所选章节估算）。",
+    "estimateEpub": "最多 {{chapters}} 章会重新处理，预估最多 {{tokens}} tokens，{{cost}}（按当前所选章节估算）。",
+    "costUnknown": "费用未知（查不到模型价格）",
+    "reselectHint": "重新提取后章节列表可能变化，请确认选章后再开始处理。",
+    "reextracted": "已按新规则重新提取，请确认章节后再开始处理"
+  },
+  "askGrounding": {
+    "summaryOnly": "仅依据总结",
+    "building": "原文索引构建中（{{covered}}/{{total}} 章）",
+    "sourceChip": "〔原{{n}}〕{{title}}"
+  },
   "fontSize": {
     "title": "字体大小控制",
     "description": "调节预览内容的字体大小",
@@ -558,6 +577,32 @@
       "step1": "1. 请访问 https://mind-elixir.com/ 下载并安装 Mind Elixir Desktop",
       "step2": "2. 安装后请确保应用程序正在运行",
       "step3": "3. 再次点击\"在 Mind Elixir 中打开\"按钮"
+    }
+  },
+  "usage": {
+    "entry": "用量与费用",
+    "title": "用量与费用",
+    "description": "按书、按模型、按天查看 token 与费用。费用在调用时按当时的价格计算，仅供参考，以服务商账单为准。",
+    "tabs": { "book": "按书", "model": "按模型", "day": "按天" },
+    "input": "输入 {{tokens}}",
+    "output": "输出 {{tokens}}",
+    "calls": "{{n}} 次调用",
+    "unpriced": "未计价 {{tokens}} tokens",
+    "blind": "仅有总数 {{tokens}}（未拆分输入 / 输出）",
+    "unattributed": "未归属到书",
+    "legacy": "上线前用量 {{tokens}} tokens，未按书 / 按天记录，费用未知",
+    "untracked": "旧版本客户端记录 {{tokens}} tokens，未分维度",
+    "empty": "还没有按书 / 按天记录的用量。之后每次处理的用量会出现在这里。",
+    "noteDay": "日期按各设备的本地时区记录，跨午夜的调用在不同时区的设备上可能落在不同日期。",
+    "noteModel": "按模型汇总的是最近 400 天内的分项记录。",
+    "noteBook": "只保留最近使用的 500 本书。",
+    "compare": {
+      "title": "上一轮：预估 / 实际",
+      "tokens": "token 预估 {{est}} / 实际 {{act}}",
+      "cost": "金额 预估 {{est}} / 实际 {{act}}",
+      "costUnpriced": "金额 未计价",
+      "actualOnly": "token 实际 {{act}}（开跑前没有预估）",
+      "cached": "命中缓存 {{cached}} / {{total}} 章"
     }
   },
   "statusBar": {
@@ -1208,6 +1253,7 @@
         "priceUnknown": "上限按金额设置，但当前模型查不到价格，无法预估下一本；请改用 token 上限或更换模型（已花费 {{spent}}）"
       }
     },
+    "stemConflict": "这些书的主干名相同（{{names}}），会写入同一个云端摘要文件，后处理的会覆盖先处理的",
     "cacheUnknown": "无法确认云端缓存状态",
     "cacheUnknownNotStarted": "无法确认云端缓存状态，未开始批量处理",
     "noPending": "没有待处理的文件",
@@ -1581,7 +1627,7 @@
       "source": "出处：{{chapter}}"
     },
     "ask": {
-      "hint": "只依据本书的章节总结回答；每次提问调用一次模型。",
+      "hint": "依据本书的原文片段与章节总结回答（原文不可用时只依据总结）；每次提问调用一次模型。",
       "empty": "试着问：这本书的核心观点是什么？某个概念指什么？",
       "clear": "清空",
       "thinking": "思考中…",
@@ -1686,5 +1732,50 @@
     "unavailableToast": "原文不可用：{{reason}}",
     "unmappedToast": "找不到这一章对应的原文章。",
     "chapterOnly": "只定位到章：原文里找不到这段引文。"
+  },
+  "regen": {
+    "running": "正在重新生成…",
+    "nothing": "没有可做的：找不到对应原文章、没有上一版或没有失败章。",
+    "failed": "重新生成失败，原来的版本保留不变",
+    "done": "已完成",
+    "cancelled": "已取消",
+    "localOnly": "这次只保存在本机：云端摘要读不到版本号或刚被别处改过，没有覆盖云端。",
+    "lostNotes": "{{count}} 条划线已失去定位（笔记仍保留，可在笔记页签查看）",
+    "provenance": "模型 {{model}}",
+    "provenanceInstruction": "指示：{{text}}",
+    "provenanceUnknown": "来源未记录",
+    "button": "重新生成本章",
+    "compare": "对比上一版",
+    "compareTitle": "「{{title}}」当前版与上一版",
+    "current": "当前版",
+    "previous": "上一版",
+    "rollback": "回退到上一版",
+    "dialog": {
+      "title": "重新生成「{{title}}」",
+      "instruction": "附一句指示（可选）",
+      "instructionPlaceholder": "如：更详细；侧重论证",
+      "instructionHint": "{{n}}/{{max}} 字。只影响这一章，不改提示词模板",
+      "notes": "本章已有 {{count}} 条划线；重新生成后定位不到的会保留并标为「已失去定位」",
+      "confirm": "确认并生成",
+      "cancel": "取消"
+    },
+    "block": {
+      "processing": "整书处理中，结束后再重新生成",
+      "busy": "另一项重新生成正在进行",
+      "loading": "原文加载中，加载完成后即可确认",
+      "unavailable": "原文不可用：{{reason}}",
+      "unmapped": "找不到对应的原文章"
+    },
+    "failedBar": "有 {{count}} 章失败",
+    "retryFailed": "只补跑失败章",
+    "failedTitle": "只补跑 {{count}} 章失败章",
+    "failedBody": "只把失败章送去模型，已成功的章不动；关联、综述等书级步骤不会自动重跑，会标为「基于旧版章节」。",
+    "stepTitle": {
+      "connections": "重新生成章节关联分析",
+      "overall": "重新生成全书总结"
+    },
+    "stepBody": "只调用这一步，章节总结不动。",
+    "staleStep": "基于旧版章节：章节总结已变化",
+    "staleRetry": "按新章节重新生成"
   }
 }

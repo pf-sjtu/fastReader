@@ -4,6 +4,7 @@
 import { appendSection, isSection, readAllSections, readSection, writeSection } from '../../_lib/kv.js'
 import { maskSecrets, mergeSecrets } from '../../_lib/secrets.js'
 import { jsonResponse } from '../../_lib/origin.js'
+import { mergeUsage } from '../../_lib/usageMerge.js'
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024 // 配置体积上限；KV 单值 25MiB，这里留足余量但也防滥用
 
@@ -24,26 +25,8 @@ const APPEND_MERGERS = {
     }
     return { records: out.slice(0, 200) }
   },
-  /** usage: { tokenUsage, totalCostUSD, byModel: {model: {tokens, cost}} } */
-  usage: (current, patch) => {
-    const out = {
-      tokenUsage: Number(current?.tokenUsage) || 0,
-      totalCostUSD: Number(current?.totalCostUSD) || 0,
-      byModel: { ...(current?.byModel ?? {}) },
-    }
-    out.tokenUsage += Number(patch?.tokenUsage) || 0
-    out.totalCostUSD += Number(patch?.totalCostUSD) || 0
-
-    const patchByModel = patch?.byModel && typeof patch.byModel === 'object' ? patch.byModel : {}
-    for (const [model, value] of Object.entries(patchByModel)) {
-      const prev = out.byModel[model] ?? { tokens: 0, costUSD: 0 }
-      out.byModel[model] = {
-        tokens: (Number(prev.tokens) || 0) + (Number(value?.tokens) || 0),
-        costUSD: (Number(prev.costUSD) || 0) + (Number(value?.costUSD) || 0),
-      }
-    }
-    return out
-  },
+  /** usage: 旧三项 + 按天 / 按书 / since / legacy（规则与夹具见 _lib/usageMerge.js） */
+  usage: (current, patch) => mergeUsage(current, patch),
 }
 
 /** modelQuirks 单表最多保留的模型数（防滥用；正常远小于此） */

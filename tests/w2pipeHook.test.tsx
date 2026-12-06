@@ -114,12 +114,16 @@ const S1_KEYS = [
   'loadCloudCacheByFileName', 'loadFromHistoryWithSource', 'attachSourceInBackground',
   // add-source-locator：原文可用性三态与补原文 / 重试
   'sourceState', 'fetchSource', 'retrySource',
+  // add-chapter-regeneration：单章重生成 / 回退 / 只补跑失败章 / 书级步骤确认
+  'regen',
   'captureGeneration', 'isGenerationCurrent',
   'pdfImport', 'cancelPdfImport',
   // add-extraction-preflight：提取预检结论
   'preflight',
   'setCustomPrompt', 'setSelectedChapters', 'setIsWebDAVBrowserOpen', 'setBookSummary',
   'setBookMindMap', 'setCurrentViewingChapterSummary', 'fullBookData',
+  // update-pdf-extraction-quality / update-extraction-fidelity：提取版本与「按新规则重新提取」
+  'extractionVersion', 'reextractWithCurrentRules',
 ]
 
 const flush = () => act(async () => {

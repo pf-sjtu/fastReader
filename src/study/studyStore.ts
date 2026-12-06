@@ -8,11 +8,14 @@ import { create } from 'zustand'
 import { AIService } from '@/services/ai'
 import { useConfigStore } from '@/stores/configStore'
 import { usableSummaryChapters, promptChapters } from '@/utils/chapterResults'
-import { isUsableText } from '@/utils/resultStatus'
 import { logger } from '@/lib/logger'
+import { createUsageHandler } from '@/services/usage/recorder'
 import type { BookSummary } from '@/types/book'
-import { retrieveChapters, extractCitations } from './retrieve'
-import { idbBackend, emptyStudyData, isPartStale, isStudyStale, mergeStudyData, sanitizeStudyData, staleParts as stalePartsOf, studyEnvelopeFp, studyKeyOf, type StudyBackend, type StudyData, type StudyPart } from './persistence'
+import { extractCitations } from './retrieve'
+import { buildAskMaterials, type AskBasis, type AskGrounding } from './askMaterials'
+import type { AskSnippet } from './askSnippets'
+import { askMaterialsInput } from './askInput'
+import { idbBackend, emptyStudyData, isPartStale, isStudyStale, legacyStudyKeyOf, mergeStudyData, migrateLegacyFp, sanitizeStudyData, staleParts as stalePartsOf, studyEnvelopeFp, studyKeyOf, type StudyBackend, type StudyData, type StudyPart } from './persistence'
 import {
   bookKeyOf,
   buildEnvelope,
@@ -29,8 +32,7 @@ import {
 import { createArtifactOutbox } from '@/services/artifacts/outbox'
 import type { ReadingDepth } from './depth'
 
-export const ASK_RETRIEVE_K = 4
-export const ASK_HISTORY_TURNS = 3
+export { ASK_RETRIEVE_K, ASK_HISTORY_TURNS } from './askInput'
 export const QUIZ_DEFAULT_COUNT = 10
 const DEPTH_STORAGE_KEY = 'juhua.study.depth'
 const AUTO_STORAGE_KEY = 'juhua.study.auto'
@@ -57,7 +59,8 @@ export const studyDeps: { createAI: () => AIService; backend: StudyBackend; arti
     const { aiConfig, aiServiceOptions } = useConfigStore.getState()
     return new AIService(aiConfig, () => useConfigStore.getState().promptConfig, {
       ...aiServiceOptions,
-      onTokenUsage: (n: number) => useConfigStore.getState().addTokenUsage(n),
+      // 速读 / 自测 / 问书都属于当前绑定的书
+      onUsage: createUsageHandler(() => bookMeta),
     })
   },
   backend: idbBackend,
@@ -73,6 +76,10 @@ export interface AskTurn {
   /** 回答里引用的章节 id（已映射到真实章节） */
   citations: string[]
   pending: boolean
+  /** 本轮材料里的原文片段（〔原n〕→ 定位符）：只在内存，换书即清空 */
+  snippets?: AskSnippet[]
+  /** 本轮依据：仅依据总结 / 原文索引构建中 */
+  basis?: AskBasis
 }
 
 type Book = Pick<BookSummary, 'title' | 'chapters' | 'overallSummary'> & { author?: string }
@@ -109,7 +116,8 @@ interface StudyState {
   generateQuiz: (book: Book, count?: number, scopeChapterId?: string | null) => Promise<void>
   recordAnswer: (questionId: string, picked: number | null, correct: boolean) => void
   resetAnswers: () => void
-  ask: (book: Book, question: string) => Promise<void>
+  /** grounding：原文检索能力（原文可用时由工作台传入）；不传即只依据总结 */
+  ask: (book: Book, question: string, grounding?: AskGrounding | null) => Promise<void>
   clearChat: () => void
   setDepth: (depth: ReadingDepth) => void
   /** 中止全部生成（速读 / 自测 / 问书） */
@@ -152,7 +160,7 @@ const autoTried = new Set<string>()
 export const resetAutoTried = () => autoTried.clear()
 
 /** 当前绑定书的身份：写信封要 bookKey / title / author / 章节数，bind 时记下 */
-interface StudyMeta { bookKey: string; title: string; author?: string; fp: string; chapterCount: number }
+interface StudyMeta { bookKey: string; title: string; author?: string; fp: string; chapterCount: number; legacyFp?: string }
 let bookMeta: StudyMeta | null = null
 let generation = 0
 let resetOutbox = () => {}
@@ -173,13 +181,16 @@ const language = () => useConfigStore.getState().processingOptions.outputLanguag
 
 function mergeEnvelope(local: StudyData, env: ArtifactEnvelope<StudyData>, key: string, forUpload = false) {
   const sanitized = sanitizeStudyData(env.data)
-  const remote: StudyData = {
+  // 升级前写的信封用旧算法指纹：与当前总结的旧算法指纹相同就认作当前（见 migrateLegacyFp）
+  const legacy = bookMeta?.fp === key ? bookMeta.legacyFp : undefined
+  const inputsFp = legacy && env.inputsFp === legacy ? key : env.inputsFp
+  const remote: StudyData = migrateLegacyFp({
     ...sanitized,
-    ...(sanitized.kit && !sanitized.kitFp ? { kitFp: env.inputsFp || key } : {}),
-    ...(sanitized.quiz && !sanitized.quizFp ? { quizFp: env.inputsFp || key } : {}),
+    ...(sanitized.kit && !sanitized.kitFp ? { kitFp: inputsFp || key } : {}),
+    ...(sanitized.quiz && !sanitized.quizFp ? { quizFp: inputsFp || key } : {}),
     ...(env.updatedAt && !sanitized.updatedAt ? { updatedAt: env.updatedAt } : {}),
-  }
-  return mergeStudyData(local, remote, { remoteStale: isInputsStale(env.inputsFp, key), newestParts: forUpload })
+  }, legacy ?? '', key)
+  return mergeStudyData(local, remote, { remoteStale: isInputsStale(inputsFp, key), newestParts: forUpload })
 }
 
 export const useStudyStore = create<StudyState>()((set, get) => {
@@ -356,6 +367,7 @@ export const useStudyStore = create<StudyState>()((set, get) => {
         author: book.author,
         fp: key,
         chapterCount: book.chapters.length,
+        legacyFp: legacyStudyKeyOf(book),
       }
       const meta = bookMeta
       // 身份先记住：云端读写要靠它，同一本书重复 bind 也要保证它是最新的
@@ -380,9 +392,19 @@ export const useStudyStore = create<StudyState>()((set, get) => {
       // 记下这次加载：同一本书再次 bind（StrictMode / 组件重挂载）会直接早退，
       // 但调用方的 `.then(autoGenerate)` 必须等到本机数据读完——否则它看到的是空数据，会重复生成并清掉答题记录
       const run = (async () => {
-        const loaded = await studyDeps.backend.load(key).catch(() => null)
+        let loaded = await studyDeps.backend.load(key).catch(() => null)
+        // 升级迁移：本机数据还存在旧算法键下（指纹算法改成按内容），读出来换到新键，旧键不删
+        let migrated = false
+        if (!loaded && nextMeta.legacyFp !== key) {
+          const old = await studyDeps.backend.load(nextMeta.legacyFp).catch(() => null)
+          if (old) {
+            loaded = migrateLegacyFp(sanitizeStudyData(old), nextMeta.legacyFp, key)
+            migrated = true
+          }
+        }
         if (binding !== generation) return
         const local: StudyData = loaded ? { ...sanitizeStudyData(loaded) } : emptyStudyData()
+        if (migrated) void studyDeps.backend.save(key, local).catch((e) => logger.warn('[study] 迁移保存失败', e))
         if (loaded) {
           // 本机这份就是按当前指纹存的：哪一份没写指纹（旧数据）就给哪一份补当前指纹，别把它误判成「按旧总结生成」
           if (local.kit && !local.kitFp) local.kitFp = key
@@ -452,30 +474,22 @@ export const useStudyStore = create<StudyState>()((set, get) => {
       if (key) commit(key, { answers: {} })
     },
 
-    ask: async (book, question) => {
+    ask: async (book, question, grounding) => {
       const key = get().bookKey
       const q = question.trim()
       if (!key || !q || get().running.ask) return
       const id = ++turnSeq
       const chapters = promptChapters(book.chapters)
       const refs = chapters.map((c) => ({ id: c.id, title: c.title }))
-      const hits = retrieveChapters(q, chapters.map((c) => ({ id: c.id, title: c.title, summary: c.summary ?? '' })), ASK_RETRIEVE_K)
-      const context = hits.map((h) => `【${h.title}】\n${h.summary}`).join('\n\n')
-      const history = get()
-        .chat.filter((t) => t.answer && !t.error)
-        .slice(-ASK_HISTORY_TURNS)
-        .map((t) => `Q: ${t.question}\nA: ${t.answer}`)
-        .join('\n\n')
+      const m = buildAskMaterials(askMaterialsInput(book, q, get().chat, grounding))
 
       const signal = begin('ask')
       set({ chat: [...get().chat, { id, question: q, citations: [], pending: true }], running: { ...get().running, ask: true } })
       const patchTurn = (p: Partial<AskTurn>) =>
         get().bookKey === key && set({ chat: get().chat.map((t) => (t.id === id ? { ...t, ...p, pending: false } : t)) })
       try {
-        const answer = await studyDeps
-          .createAI()
-          .askBook(book.title || '', isUsableText(book.overallSummary) ? book.overallSummary : '', context, history, q, language(), { signal })
-        patchTurn({ answer, citations: extractCitations(answer, refs) })
+        const answer = await studyDeps.createAI().askBook(book.title || '', m.overall, m.context, m.history, q, language(), { signal }, m.excerpts)
+        patchTurn({ answer, citations: extractCitations(answer, refs), snippets: m.snippets, basis: m.basis })
       } catch (e) {
         patchTurn({ error: signal.aborted ? 'aborted' : e instanceof Error ? e.message : String(e) })
       } finally {

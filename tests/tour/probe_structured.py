@@ -1,16 +1,20 @@
 """真实网关的结构化输出探测：json_schema(strict) → json_object → 无约束，各发一次，看网关接不接受、返回能否解析成符合 schema 的 JSON。
-对应 src/services/ai/structured.ts 的降级阶梯（noJsonSchema / noStructured）。凭据读 .env，只读不打印。
-用法：python tests/tour/probe_structured.py
+对应 src/services/ai/structured.ts 的降级阶梯（noJsonSchema / noStructured）。凭据只读进程环境，不打印。
+用法：envctl run -- uv run python tests/tour/probe_structured.py
 """
 from __future__ import annotations
 
 import json
 import re
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from eval_core.env import MissingEnv, gateway  # noqa: E402
+
 SCHEMA = json.loads((ROOT / "src/services/prompts/config/rich-repair.schema.json").read_text(encoding="utf-8-sig"))
 PROMPT = (
     "下面是一个坏掉的 genui 块，请修复，只返回修复结果。\n"
@@ -19,12 +23,12 @@ PROMPT = (
 
 
 def env() -> dict:
-    out = {}
-    for ln in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
-        if "=" in ln and not ln.lstrip().startswith("#"):
-            k, v = ln.split("=", 1)
-            out[k.strip()] = v.strip().strip('"').strip("'")
-    return out
+    """网关只读进程环境（EVAL_GEN_*，旧键 VITE_TEST_LLM_* 仍可用），由 envctl 注入；缺变量时报出变量名"""
+    try:
+        gw = gateway("gen")
+    except MissingEnv as e:
+        raise SystemExit(str(e)) from None
+    return {"VITE_TEST_LLM_MODEL": gw.model, "VITE_TEST_LLM_BASE_URL": gw.base_url, "VITE_TEST_LLM_API_KEY": gw.api_key}
 
 
 def call(e: dict, fmt: dict | None) -> str:

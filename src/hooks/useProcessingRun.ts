@@ -23,6 +23,12 @@ import {
   syncSummaryResult,
 } from '@/services/pipeline/persistence'
 import { loadCloudResume, withCloudResume } from '@/services/pipeline/cloudResume'
+import { bookKeyOf } from '@/services/artifacts/envelope'
+import { pipelineModelId, summaryPromptFp } from '@/services/regeneration/regenerate'
+import { loadRunPins, stampRunResult } from '@/services/regeneration/runStamp'
+import { beginBookRun, createUsageHandler, endBookRun } from '@/services/usage/recorder'
+import { getActiveExtractionVersion } from '@/services/extraction/version'
+import { writeLocalMark } from '@/services/extraction/localMark'
 
 /** 重开时等待旧一轮退出的上限；超时后靠代际守卫丢弃旧结果 */
 const RESTART_WAIT_MS = 5000
@@ -60,12 +66,11 @@ export interface ProcessingRunDeps {
 
 export function useProcessingRun(deps: ProcessingRunDeps) {
   const { t } = useTranslation()
-  const { aiConfig, processingOptions, aiServiceOptions, addTokenUsage, resetTokenUsage } = useConfigStore(
+  const { aiConfig, processingOptions, aiServiceOptions, resetTokenUsage } = useConfigStore(
     useShallow((s) => ({
       aiConfig: s.aiConfig,
       processingOptions: s.processingOptions,
       aiServiceOptions: s.aiServiceOptions,
-      addTokenUsage: s.addTokenUsage,
       resetTokenUsage: s.resetTokenUsage,
     }))
   )
@@ -110,30 +115,35 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
     setProcessing(true)
     setProgress(0)
     setCurrentStep(t('progress.startProcessing'))
+    const usageBook = { title, author }
+    let usageRunKey: string | null = null
 
     try {
       resetTokenUsage()
       const ai = new AIService(aiConfig, () => useConfigStore.getState().promptConfig, {
         ...aiServiceOptions,
-        // 被取代的旧一轮仍可能回报 token：只记当前代
-        onTokenUsage: (n: number) => {
-          if (generationRef.current.isCurrent(generation)) addTokenUsage(n)
-        },
+        // 被取代的旧一轮仍可能回报用量：只记当前代；分项 + 书身份记进用量账本
+        onUsage: createUsageHandler(() => usageBook, () => generationRef.current.isCurrent(generation)),
       })
       const chapters = extractedChapters.filter((ch) => selectedChapters.has(ch.id))
       const total = chapters.length
+      usageRunKey = beginBookRun(usageBook, chapters.map((c) => c.content), aiConfig.model)
       const bookId = (await getBookId()) ?? ''
+      // 先记下本次提取版本（早于任何章节缓存写入），下次打开这本书沿用同一版本、命中同一批缓存
+      const extractionVersion = getActiveExtractionVersion()
+      if (extractionVersion) await writeLocalMark(bookId || null, extractionVersion)
+      // 单章重生成 / 回退后用户采用的版本：整书重跑时优先于默认键（不回退、不付费）
+      const runPins = mode === 'summary' ? await loadRunPins(bookKeyOf({ title, author })) : null
       const localCache = await createLocalPipelineCache({
         bookId,
         // 思考强度会改变输出：auto 之外的取值进入缓存键，切换后不会命中旧结果
-        modelId: `${aiConfig.provider}:${aiConfig.model}${
-          aiConfig.reasoningEffort && aiConfig.reasoningEffort !== 'auto' ? `@${aiConfig.reasoningEffort}` : ''
-        }`,
+        modelId: pipelineModelId(aiConfig),
         outputLanguage: processingOptions.outputLanguage,
         bookType: processingOptions.bookType,
         promptConfig: useConfigStore.getState().promptConfig,
         customPrompt,
         readingPurpose,
+        pins: runPins?.pins,
       }).catch((e) => {
         logger.warn('[processBook] 本地缓存不可用:', e)
         return null
@@ -202,6 +212,12 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         },
       })
       if (!isCurrentRun()) return
+      // 本书处理结束：写入「预估 / 实际 / 命中缓存」并立即提交用量
+      // 先读本轮累计再结束：结束会触发提交，提交返回后本地视图会换成全局累计值
+      const used = useConfigStore.getState().tokenUsage
+      endBookRun(usageRunKey, { cached: result.stats.cached, total: result.stats.total })
+      // 跑完再刷新一次提取版本标记：开跑时写的标记比本书章节条目都旧，LRU 会先淘汰它
+      if (extractionVersion) void writeLocalMark(bookId || null, extractionVersion)
       setCurrentProcessingChapter('')
       result.warnings.forEach((w) => {
         const key = WARNING_KEY[w]
@@ -210,7 +226,14 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
 
       const davOn = useConfigStore.getState().webdavConfig.enabled
       if (mode === 'summary') {
-        const summary: BookSummary = {
+        const promptFp = await summaryPromptFp({
+          promptConfig: useConfigStore.getState().promptConfig,
+          bookType: processingOptions.bookType,
+          readingPurpose,
+          customPrompt,
+        }).catch(() => '')
+        // 逐章来源 + 生成模型 + 书级产物的章节指纹（下游过期判断用）
+        const summary: BookSummary = stampRunResult({
           title,
           author,
           chapters: result.chapters,
@@ -218,7 +241,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
           overallSummary: result.overall,
           charts: result.charts ?? null,
           chartsError: result.chartsError ?? null,
-        }
+        }, { model: aiConfig.model, promptFp, now: Date.now(), hits: runPins?.hits })
         setBookSummary(summary)
         if (summary.charts) cloudCacheKeyRef.current = file.name
         const sync = await syncSummaryResult(summary, file.name, processingOptions.chapterNamingMode, {
@@ -272,7 +295,6 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         chapterCount: total,
       })
       // 账单：本次运行已清零后累计的 token（费用拿不到输入/输出拆分，不估金额）
-      const used = useConfigStore.getState().tokenUsage
       const doneText = result.warnings.length > 0 ? t('progress.completedWithWarnings') : t('progress.processingCompleted')
       if (used > 0) toast.success(doneText, { description: t('progress.usedTokens', { tokens: formatCount(used) }) })
       else toast.success(doneText)
@@ -291,6 +313,8 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         if (processingOptions.enableNotification) await notificationService.sendErrorNotification(msg)
       }
     } finally {
+      // 中止 / 失败时也要把已花的用量提交（成功路径已结束，这里是空操作）
+      if (generationRef.current.isCurrent(generation)) endBookRun(usageRunKey)
       if (generationRef.current.isCurrent(generation)) {
         if (abortRef.current === controller) abortRef.current = null
         setProcessing(false)
@@ -300,7 +324,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
     }
   }, [
     file, extractedChapters, selectedChapters, bookData, customPrompt, aiConfig, processingOptions,
-    aiServiceOptions, addTokenUsage, resetTokenUsage, t, generationRef, getBookId, cloudCacheKeyRef,
+    aiServiceOptions, resetTokenUsage, t, generationRef, getBookId, cloudCacheKeyRef,
     setBookSummary, setBookMindMap,
   ])
 

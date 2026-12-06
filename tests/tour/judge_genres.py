@@ -1,14 +1,13 @@
-"""换模型评判：用另一个模型（默认 ~/.pi/agent/models.json 的 minimax / MiniMax-M3.1-Flash，Anthropic Messages 协议）
-给 eval_v3_genres.py 产出的章节总结打分，补「生成者自己评自己」的盲区。
-注意：与生成者同属 MiniMax 厂商，只能抵消「同一个模型偏爱自己的措辞」，不是真正的跨厂商评判；有别家密钥时改 --provider。
-凭据只在运行时从 pi 配置读入内存，不打印、不落盘。
-用法：python tests/tour/judge_genres.py [--dir .tmp/eval-genres2] [--provider minimax] [--model MiniMax-M3.1-Flash]
+"""换模型评判：用另一个模型给 eval_v3_genres.py 产出的章节总结打分，补「生成者自己评自己」的盲区。
+评判模型的厂商家族必须与生成模型不同（统一入口 eval_run.py 会强制；这里用 --gen-model 声明生成者以便同样拒绝同族）。
+凭据只读进程环境（envctl 注入）：EVAL_JUDGE_MODEL 必填，EVAL_JUDGE_BASE_URL / EVAL_JUDGE_API_KEY 缺省沿用 EVAL_GEN_*，
+EVAL_JUDGE_API 选协议（openai-chat | anthropic-messages | openai-responses）。脚本不读任何文件、不打印密钥。
+用法：envctl run -- uv run python tests/tour/judge_genres.py --gen-model <生成者> [--dir .tmp/eval-genres2] [--model <评判模型>]
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 import urllib.error
@@ -19,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from eval_core.env import MissingEnv, gateway  # noqa: E402
+from eval_core.families import FamilyError, ensure_cross_family  # noqa: E402
 from eval_v3_genres import SAMPLES  # noqa: E402
 from src.cli.chapter_meta import split_chapter_meta  # noqa: E402
 
@@ -33,16 +34,22 @@ RUBRIC = """你是严格的评审。下面是一章原文和一份中文章节�
 只输出一个 JSON：{"faithful":n,"coverage":n,"language":n,"clean":n,"fabricated":["..."]}，不要其他文字。"""
 
 
-def load_provider(name: str) -> dict:
-    path = Path(os.environ.get("PI_MODELS_JSON") or Path.home() / ".pi" / "agent" / "models.json")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return (data.get("providers") or data)[name]
+def load_provider(model: str | None) -> dict:
+    """从进程环境取评判网关（缺变量时 MissingEnv 报出变量名）"""
+    gw = gateway("judge", model)
+    return {"apiKey": gw.api_key, "baseUrl": gw.base_url, "api": gw.api, "model": gw.model}
 
 
 def ask(prov: dict, model: str, prompt: str) -> str:
-    """按 pi 配置里的 api 字段选协议：anthropic-messages / openai-responses。思考块会占 token，上限给足（Flash 类模型 1500 不够）。"""
+    """按 api 字段选协议：openai-chat / anthropic-messages / openai-responses。思考块会占 token，上限给足（Flash 类模型 1500 不够）。"""
     key = prov["apiKey"]
     base = prov["baseUrl"].rstrip("/")
+    if prov.get("api") == "openai-chat":
+        url, payload = base + "/chat/completions", {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0}
+        headers = {"authorization": "Bearer " + key, "content-type": "application/json"}
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
+        with urllib.request.urlopen(req, timeout=300) as r:
+            return re.sub(r"<think>[\s\S]*?</think>", "", json.loads(r.read().decode())["choices"][0]["message"].get("content") or "").strip()
     if prov.get("api") == "openai-responses":
         url, payload = base + "/responses", {"model": model, "input": prompt, "max_output_tokens": 8000}
         headers = {"authorization": "Bearer " + key, "content-type": "application/json"}
@@ -69,10 +76,18 @@ def parse(text: str) -> dict | None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default=".tmp/eval-genres2")
-    ap.add_argument("--provider", default="minimax")
-    ap.add_argument("--model", default="MiniMax-M3.1-Flash")
+    ap.add_argument("--model", default=None, help="评判模型（缺省取 EVAL_JUDGE_MODEL）")
+    ap.add_argument("--gen-model", required=True, help="生成这批总结的模型；与评判模型同家族时拒绝运行")
+    ap.add_argument("--gen-family", default=None)
+    ap.add_argument("--judge-family", default=None)
     args = ap.parse_args()
-    prov = load_provider(args.provider)
+    try:
+        prov = load_provider(args.model)
+        args.model = prov["model"]
+        ensure_cross_family(args.gen_model, args.model, args.gen_family, args.judge_family)
+    except (MissingEnv, FamilyError) as e:
+        raise SystemExit(f"[拒绝运行] {e}") from None
+    args.provider = "judge"  # 仅用于输出文件名
     src = {label: text for label, _t, text, _title in SAMPLES}
     rows = []
     for f in sorted(Path(args.dir).glob("*.md")):

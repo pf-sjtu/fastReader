@@ -23,6 +23,8 @@ vi.mock('../src/services/cloudCacheService', () => ({
     fetchCacheFileNamesStatus: fetchStatus,
     getCacheFileName: (n: string) => `${n.replace(/\.[^/.]+$/, '')}-完整摘要.md`,
     isCachedByFileName: (n: string, set: Set<string>) => set.has(`${n.replace(/\.[^/.]+$/, '')}-完整摘要.md`),
+    // 批量选择的同名冲突检测（stemConflicts）用到；与真实实现同规则
+    sanitizeFileName: (n: string) => n.replace(/\.[^/.]+$/, '').replace(/[<>:"/\\|?*]/g, '').replace(/\s+/g, ' ').trim(),
   },
 }))
 vi.mock('../src/services/batchProcessingEngine', () => ({

@@ -1,0 +1,46 @@
+/**
+ * 整书处理与钉选表 / 来源 / 下游指纹的接线（useProcessingRun 只调这里，逻辑不进 hook）。
+ */
+import type { BookSummary, ChapterProvenance } from '@/types/book'
+import { isUsableText } from '@/utils/resultStatus'
+import { logger } from '@/lib/logger'
+import type { PinLookup } from '@/services/pipeline/persistence'
+import { stampSteps, type BookStep } from './fingerprint'
+import { pinLookupOf, revisionDeps, type ChapterVersion } from './revisionStore'
+
+export interface RunPins {
+  pins?: PinLookup
+  /** 本轮命中钉选的章（章节 id → 采用的版本），用来沿用它自己的来源 */
+  hits: Map<string, ChapterVersion>
+}
+
+/** 读这本书的钉选表；读失败当没有（只影响「是否沿用采用版本」，不影响正常处理） */
+export async function loadRunPins(bookKey: string): Promise<RunPins> {
+  const hits = new Map<string, ChapterVersion>()
+  try {
+    const book = await revisionDeps.backend.load(bookKey)
+    return { pins: pinLookupOf(book, (id, v) => hits.set(id, v)), hits }
+  } catch (e) {
+    logger.warn('[regeneration] 读取钉选表失败，按默认缓存处理', e)
+    return { hits }
+  }
+}
+
+/**
+ * 给整书结果盖章：逐章来源（钉选命中的沿用版本自己的来源）、生成模型、各书级产物的章节指纹。
+ * 缓存命中的章同样记当前模型与提示词——缓存键含二者，命中即同一配置的结果；时间记这一轮。
+ */
+export function stampRunResult(
+  summary: BookSummary,
+  ctx: { model: string; promptFp: string; now: number; hits?: ReadonlyMap<string, ChapterVersion> }
+): BookSummary {
+  const base: ChapterProvenance = { model: ctx.model, promptFp: ctx.promptFp, at: ctx.now }
+  const chapters = summary.chapters.map((c) =>
+    c.processed && isUsableText(c.summary) ? { ...c, provenance: ctx.hits?.get(c.id)?.provenance ?? base } : c
+  )
+  const steps: BookStep[] = []
+  if (isUsableText(summary.connections)) steps.push('connections')
+  if (isUsableText(summary.overallSummary)) steps.push('overall')
+  if (summary.charts) steps.push('charts')
+  return { ...summary, chapters, model: ctx.model, stepsFp: stampSteps(undefined, chapters, steps) }
+}

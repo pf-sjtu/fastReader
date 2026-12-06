@@ -168,6 +168,18 @@ git push -u origin HEAD
 - 结果缓存在独立 IndexedDB 库 `juhua-traceback`（不占结果缓存配额、不上云），键 = `TRACE_VERSION` + 总结哈希 + 原文章哈希 + 实体哈希；**改算法口径要加版本号**。原文非就绪 / 处理中 / 章未映射时不出入口。
 - 反查（原文选区 →「看这段的总结」）经窗口事件 `juhua:trace-find-summary`，目前只接 EPUB 阅读器；PDF 只在页数对得上时按页对齐。
 
+## 提取版本 / 单章重生成 / 问书检索 / 用量
+- **提取版本**（`src/services/extraction/`，PDF 与 EPUB 共用 `extractionVersion`：1 = 规则变更前，2 = 当前）：`resolveExtractionVersion` 云端明确记录 > 本机标记 > 云端有结果没记 / 状态不明 / 本机有旧缓存 → 1 > 新书 → 2。**批量从不升级旧书**；单书只有用户在 `ExtractionVersionDialog` 选「按新规则重新提取」才升级。解析器缺省版本 1，漏传不会悄悄重付费；元数据头只在有版本时写 `extractionVersion:`。回归锁 `tests/extractionVersion.test.ts`。
+  PDF 版本 2：`pdf/textLayout.ts`（行、双栏）→ `pdf/paragraphs.ts`（全书去页眉页脚、脚注外移、分段断词）→ `pdf/chapters.ts`，`pdfProcessor.ts` 只接线、版本 1 分支原样保留。EPUB 版本 2 只改送模型的纯文本（表格转 GFM `epub/tableText.ts`、`[图：alt]`、MathML 留 TeX），`getChapterHTML` 与切片区间不变。CLI 不镜像。
+- **单章重生成**（`src/services/regeneration/`，`useChapterRegeneration`）：只把选中的章送进章节阶段（`runBookPipeline({ chaptersOnly: true })`），其它章键与结果不动（锁 `tests/regeneration/regenerationE2e.test.ts`）。指示（≤200 字）与阅读目的同一拼法接在附加说明后；**指示为空时缓存键逐字不变**（`cacheKeyCompat.test.ts`）。
+  上一版与用户采用版存独立库 `juhua-revisions`（不进 LRU），按 `书名|作者` + 原文章哈希分章；`LocalCacheContext.pins` 让整书重跑优先取采用版，回退不发请求；清单章缓存同时取消钉选。单章写云端走 `cloudWriteback.ts`（ETag + `If-Match`，412 重读合并最多 3 轮，拿不到 ETag 就只存本机）；**整书同步仍整文件覆盖**。速读 / 自测指纹改 `study2:`（标题 + 总结哈希），旧 `study:` 按旧算法比对后迁移。
+- **原文词法索引**（`src/services/textIndex/`）：CJK 二元组 + 拉丁词（截 8 字），与问书总结检索共用分词；只存「排序后的词项 → 块号 + 词频」，**不存正文与位置**（按出现顺序存会被拼回正文）。改分词或格式就把 `TOKENIZER_VERSION` 加一（整本重建，零成本）。独立库 `juhua-text-index`（64MB 按书 LRU、单书 >16MB 只留内存），Worker 构建、无 Worker 退主线程。书内 / 跨书搜索复用 `queryBookIndex`。
+  问书材料（`study/askMaterials.ts`）按原文片段 50% / 总结 30% / 综述 15% / 历史 5% 分配；回答里「〔原n〕」点击走 `jumpToSource`，无片段时标「仅依据总结」。问书不走章节缓存，改 `ask-book.md` 不会让旧书重新付费。
+- **用量**：服务商经 `onUsage(UsageReport)` 上报真实输入 / 输出（`services/ai/usageReport.ts`；Anthropic 输入含提示缓存读写），只有总数的整笔记 `blindTokens` 不拆分；调用点用 `services/usage/recorder.ts#createUsageHandler`，不要再用只带总数的 `onTokenUsage` 记账。`usage` 分区合并规则 `functions/_lib/usageMerge.js` ↔ `services/usage/ledger.ts`（契约 `tests/fixtures/usage-insights/merge-cases.json`）。价格未知只记 token，不估价、不回填历史；写入本地累加、120 秒或一本书结束时提交。
+- **批量纯文本**：与单书同一份 `BOOK_EXTENSIONS` 和 `decodePlainText` / `splitPlainText`；主干名相同的书写同一个云端摘要，只提示不改名（改名会让缓存失联）。
+- **评测**（`tests/tour/eval_run.py`，见 `docs/eval/README.md`）：公版样本下载到 `.tmp/eval-corpus/`（不入库）；真实运行有费用、不进 CI、须用户批准，`--mock` 零成本验证管线。凭据只读进程环境（`envctl run -- ...`，`EVAL_GEN_*` / `EVAL_JUDGE_*`），脚本不得解析 `.env`；生成与评判模型必须不同厂商。
+- **代理限速与响应头**：`/api/ai`、`/api/dav` 按 IP 60 秒窗口计数（`functions/_lib/rateLimit.js`，只用 isolate 内存、软上限，默认 3000 次/分，`RATE_LIMIT_*_PER_MIN` 覆盖、`0` 关闭），超限 429 + `Retry-After`。HSTS 与 Permissions-Policy 在 `public/_headers` 与 `_middleware.js` 两处，`tests/securityHeaders.test.ts` 守一致。
+
 ## Library Covers (Cloudflare KV)
 - 书库封面与元数据放 KV（`/api/covers`，实现 `functions/_lib/covers.js`）：`id = bookIdOf(书名主干)`，前端 `bookId.ts` ↔ 脚本 `scripts/covers_prepare.py` 同一算法，契约 `tests/fixtures/book-id-cases.json`
 - **云端书目是书架的主数据**：书架 = `buildShelf(WebDAV 书库索引, 云端目录)`（`cloudCatalog.ts`，仅内存叠加，不写 library.json）；云端有而 WebDAV 暂无记录的书是**虚拟条目**（`cloud://<id>/<文件名>`）。进入书库只读云端目录 + 本地镜像，**不扫描 WebDAV**；WebDAV 只在打开书 / 处理 / 手动刷新时才访问

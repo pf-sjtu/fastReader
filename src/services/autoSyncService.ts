@@ -4,8 +4,10 @@ import { metadataFormatter, type ProcessResultInfo } from './metadataFormatter'
 import { cloudCacheService } from './cloudCacheService'
 import { logger } from '../lib/logger'
 import { useReadingPurposeStore } from '../stores/readingPurposeStore'
+import { getActiveExtractionVersion } from './extraction/version'
 import { buildMetaSidecar } from './pipeline/metaSidecar'
 import type { ChapterMeta } from './prompts/chapterMeta'
+import type { BookStepsFp, ChapterProvenance } from '../types/book'
 
 // 定义本地类型（避免循环依赖）
 interface BookSummary {
@@ -18,10 +20,14 @@ interface BookSummary {
     summary?: string
     processed: boolean
     meta?: ChapterMeta
+    provenance?: ChapterProvenance
   }>
   connections: string
   overallSummary: string
   charts?: unknown
+  /** 生成这份结果的模型；有就写它，而不是同步那一刻的配置 */
+  model?: string
+  stepsFp?: BookStepsFp
 }
 
 interface BookMindMap {
@@ -120,7 +126,7 @@ export class AutoSyncService {
       }
 
       // v3 章节旁路（别名等）：MD 里没有，单独存同名 .meta.json；没有旁路不写、失败不影响主流程
-      const sidecar = buildMetaSidecar(bookSummary.chapters)
+      const sidecar = buildMetaSidecar(bookSummary.chapters, bookSummary.stepsFp)
       if (sidecar) {
         const metaUp = await cloudCacheService.uploadMetaJson(fileName, sidecar)
         if (!metaUp.success) console.warn('章节旁路同步失败:', metaUp.error)
@@ -307,14 +313,17 @@ export class AutoSyncService {
     const metadataInput: ProcessResultInfo = {
       fileName: fileName,
       bookTitle: bookSummary.title,
-      model: aiConfig.model || 'unknown',
+      // 生成时的模型优先（路线图已知缺陷 9：同步时取当前配置会把单步重试 / 换模型后的同步写错）
+      model: bookSummary.model || aiConfig.model || 'unknown',
       chapterDetectionMode: processingOptions?.chapterDetectionMode || 'normal',
       epubTocDepth: processingOptions?.epubTocDepth,
       selectedChapters: selectedChapters,
       chapterCount: bookSummary.chapters.length,
       originalCharCount: originalCharCount,
       processedCharCount: processedCharCount,
-      readingPurpose: useReadingPurposeStore.getState().activePurpose
+      readingPurpose: useReadingPurposeStore.getState().activePurpose,
+      // 本书实际用的提取版本：下次续跑据此沿用，已处理的章节不重新付费
+      extractionVersion: getActiveExtractionVersion() ?? undefined
     }
 
     const metadata = metadataFormatter.generate(metadataInput)

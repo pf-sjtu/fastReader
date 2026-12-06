@@ -1,9 +1,12 @@
 """
 v2 / v3 提示词真实模型评测（长期保留，默认不跑；需要真实 API）。
 
+注意：样本来自本机 EPUB 目录（--epubs），属历史对照脚本；版权干净的样本、跨家族评判与回归门槛见统一入口 tests/tour/eval_run.py。
+
 运行：
-  uv run --no-sync python tests/tour/eval_prompts.py --epubs "<epub 目录>" --model MiniMax-M3.1-Flash
-凭据：读 .env 里的 VITE_TEST_LLM_BASE_URL / VITE_TEST_LLM_API_KEY（只读，不打印）。
+  envctl run -- uv run --no-sync python tests/tour/eval_prompts.py --epubs "<epub 目录>" --model MiniMax-M3.1-Flash
+凭据：只读进程环境 EVAL_GEN_BASE_URL / EVAL_GEN_API_KEY（评判模型默认沿用同一网关；旧键 VITE_TEST_LLM_* 仍可用），
+由 envctl 注入；脚本不读任何文件、不打印密钥。
 
 做什么：
 1. 从若干本书里按固定种子抽章节；每章分别用 v2 / v3 提示词各生成一次章节总结（v3 再拆旁路、清理）
@@ -27,27 +30,17 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 from src.cli.chapter_extractor import EPUBExtractor, matches_skip_title  # noqa: E402
-from src.cli.chapter_meta import META_MARK, sanitize_summary, split_chapter_meta  # noqa: E402
+from src.cli.chapter_meta import sanitize_summary, split_chapter_meta  # noqa: E402
 from src.cli.prompts import PromptTemplates, get_language_instruction  # noqa: E402
 from src.cli.config import PromptConfig  # noqa: E402
+from eval_core.env import MissingEnv, gateway  # noqa: E402
+from eval_core.metrics import raw_metrics, violations  # noqa: E402  机器指标与统一入口共用同一份定义
 
 MIN_CHARS, MAX_CHARS = 2500, 9000
-BOLD_RE = re.compile(r"(?<!\*)\*\*(?!\*)([^*\n]+?)(?<!\*)\*\*(?!\*)")
-GREETING_RE = re.compile(r"^\s*(?:好的|当然|没问题|收到|以下是|下面是)")
-
-
-def read_env(path: str) -> dict:
-    """极简 .env 解析（只读；不引入 python-dotenv，避免在缺依赖的环境里跑不起来）"""
-    out: dict = {}
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            out[k.strip()] = v.strip().strip('"').strip("'")
-    return out
 
 
 def strip_thinking(text: str) -> str:
@@ -130,26 +123,6 @@ def pick_chapters(epub_dir: Path, n_books: int, per_book: int, seed: int):
     return picked
 
 
-def raw_metrics(raw: str) -> dict:
-    body, meta = split_chapter_meta(raw)
-    return {
-        "chars": len(body),
-        "has_heading": bool(re.search(r"^[ \t]{0,3}#{1,6}[ \t]+", body, re.M)),
-        "has_hr": bool(re.search(r"^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$", body, re.M)),
-        "has_triple_star": "***" in body,
-        "bold": len(BOLD_RE.findall(body)),
-        "greeting": bool(GREETING_RE.match(body)),
-        "meta_mark": META_MARK in raw,
-        "meta_ok": meta is not None,
-        "entities": len(meta["entities"]) if meta else 0,
-        "aliases": sum(len(e["aliases"]) for e in meta["entities"]) if meta else 0,
-    }
-
-
-def violations(m: dict) -> int:
-    return sum([m["has_heading"], m["has_hr"], m["has_triple_star"], m["bold"] > 6, m["greeting"]])
-
-
 JUDGE = """你是严格的中文书籍编辑，请对同一章节的两份总结做盲评。
 评价维度：①忠实（不编造原文没有的内容）②覆盖（核心论点/关键事实是否齐全）③可读（结构清晰、没有废话与格式噪声）。
 只输出一行 JSON：{{"winner":"A"|"B"|"tie","reason":"一句话理由"}}。
@@ -230,22 +203,18 @@ def main() -> int:
     ap.add_argument("--per-book", type=int, default=3)
     ap.add_argument("--seed", type=int, default=20261101)
     ap.add_argument("--out", default=".tmp/eval-v3")
-    ap.add_argument("--sensenova", action="store_true", help="改用 gen-image-sensenova skill 的 .env（SENSENOVA_API_BASE/KEY）作为网关")
     ap.add_argument("--no-effort", action="store_true", help="不发 reasoning_effort（网关不接受该参数时用，如智谱 GLM）")
     ap.add_argument("--judge-model", default=None, help="评判用的模型（默认与 --model 相同；建议换成另一家以避免自评偏向）")
     args = ap.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # pyright: ignore[reportAttributeAccessIssue]  重定向到文件时也能实时看到进度
 
-    if args.sensenova:
-        env = read_env(str(Path.home() / ".claude/skills/gen-image-sensenova/.env"))
-        base, key = env.get("SENSENOVA_API_BASE"), env.get("SENSENOVA_API_KEY")
-    else:
-        env = {**(read_env(".env") if Path(".env").exists() else {}), **{k: v for k, v in os.environ.items() if k.startswith("VITE_TEST_LLM_")}}  # 进程环境变量优先：密钥可只放内存
-        base, key = env.get("VITE_TEST_LLM_BASE_URL"), env.get("VITE_TEST_LLM_API_KEY")
-    if not base or not key:
-        print("缺少网关配置（.env 的 VITE_TEST_LLM_BASE_URL / VITE_TEST_LLM_API_KEY，或 --sensenova 的 SENSENOVA_*）")
+    try:
+        gw = gateway("gen", args.model)  # 只读进程环境（envctl 注入）；其它网关（如 SenseNova）同样改设 EVAL_GEN_* 即可
+    except MissingEnv as e:
+        print(e)
         return 2
-    effort = None if (args.sensenova or args.no_effort) else "medium"
+    base, key = gw.base_url, gw.api_key
+    effort = None if args.no_effort else "medium"
     model = Model(base, key, args.model, effort)
     judge_model = Model(base, key, args.judge_model, effort) if args.judge_model else model
     lang = get_language_instruction("zh")

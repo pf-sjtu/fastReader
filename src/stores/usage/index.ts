@@ -1,84 +1,198 @@
 /**
  * 用量 store（对应共享分区 `usage`，只走 append 接口）。
  *
- * Token 用量与费用是全员累计值：AI 每调一次就写 KV 会打爆免费额度（1000 写/天），
- * 所以本地累加，30 秒或「一本书处理结束」时合并提交一次。
+ * 用量是全员累计值：AI 每调一次就写存储会打爆免费额度，所以本地累加，只在这些时机合并提交：
+ * 距上次提交满 120 秒且有增量、一本书处理结束（endRun）、页面隐藏（keepalive）。单次调用绝不单独写存储。
+ * 提交失败的增量保留，下次时机用原 operationId 重试（服务端按 operationId 去重）。
  */
 import { create } from 'zustand'
 import { appendToSection, registerSection } from '../../services/shared/sharedState'
+import {
+  addCallToPatch,
+  addCells,
+  applyPatch,
+  cellOfCall,
+  emptyCell,
+  emptyDoc,
+  emptyPatch,
+  isPatchEmpty,
+  UNATTRIBUTED_KEY,
+  type BookUsage,
+  type LastRun,
+  type RunSide,
+  type UsageCall,
+  type UsageCell,
+  type UsageDoc,
+} from '../../services/usage/ledger'
 
 export const USAGE_SECTION = 'usage' as const
-const FLUSH_INTERVAL_MS = 30_000
+export const FLUSH_INTERVAL_MS = 120_000
 
-export interface UsageSnapshot {
-  tokenUsage: number
-  totalCostUSD: number
-  byModel: Record<string, { tokens: number; costUSD: number }>
+/** 与旧版同名，面板与状态栏读这个形状（新增字段全部可选） */
+export type UsageSnapshot = UsageDoc
+
+export interface RunEstimateInput {
+  inputTokens: number
+  outputTokens: number
+  costUSD: number | null
 }
 
-const EMPTY_USAGE: UsageSnapshot = { tokenUsage: 0, totalCostUSD: 0, byModel: {} }
+/** 进行中的一轮（只在内存；结束时折成 lastRun 提交） */
+interface RunAcc {
+  title: string
+  startedAt: string
+  /** 没有运行前估算时为 null（如批量未设费用上限，不为此额外估算） */
+  estimate: RunEstimateInput | null
+  actual: UsageCell
+}
 
+/** 服务端最近一次返回的文档 */
+let server: UsageDoc = emptyDoc()
 /** 尚未提交的增量 */
-let pending: UsageSnapshot = { ...EMPTY_USAGE, byModel: {} }
+let pending: UsageDoc = emptyPatch()
 let flushTimer: ReturnType<typeof setTimeout> | null = null
-let retry: { patch: UsageSnapshot; id: string } | null = null
+let retry: { patch: UsageDoc; id: string } | null = null
 let flushing = false
+const runs = new Map<string, RunAcc>()
+let unloadInstalled = false
 
-function addInto(target: UsageSnapshot, tokens: number, costUSD: number, model?: string) {
-  target.tokenUsage += tokens
-  target.totalCostUSD += costUSD
+/** 全局视图：服务端数据 + 在途重试 + 待提交增量 */
+function view(): UsageDoc {
+  const now = new Date().toISOString()
+  let doc = server
+  if (retry) doc = applyPatch(doc, retry.patch, now)
+  return applyPatch(doc, pending, now)
+}
+
+/** 用全局视图刷新 store（服务端数据到达 / 提交成功后） */
+function syncFromServer(): Partial<UsageState> {
+  const doc = view()
+  return { tokenUsage: doc.tokenUsage, totalCostUSD: doc.totalCostUSD, byModel: doc.byModel, doc }
+}
+
+/**
+ * 本地累加后的刷新：`tokenUsage / totalCostUSD / byModel` 是「本地视图」（开始处理时清零，
+ * 见 resetTokenUsage），`doc` 才是面板读的全局视图。
+ */
+function bumpLocal(state: UsageState, tokens: number, costUSD: number, model?: string): Partial<UsageState> {
+  const byModel = { ...state.byModel }
   if (model) {
-    const prev = target.byModel[model] ?? { tokens: 0, costUSD: 0 }
-    target.byModel[model] = { tokens: prev.tokens + tokens, costUSD: prev.costUSD + costUSD }
+    const prev = byModel[model] ?? { tokens: 0, costUSD: 0 }
+    byModel[model] = { tokens: prev.tokens + tokens, costUSD: prev.costUSD + costUSD }
+  }
+  return {
+    tokenUsage: state.tokenUsage + tokens,
+    totalCostUSD: state.totalCostUSD + costUSD,
+    byModel,
+    doc: view(),
   }
 }
 
-function hasPendingUsage(): boolean {
-  return (
-    pending.tokenUsage > 0 ||
-    pending.totalCostUSD > 0 ||
-    Object.values(pending.byModel).some((v) => v.tokens > 0 || v.costUSD > 0)
-  )
+function normalize(data: Partial<UsageDoc> | null | undefined): UsageDoc {
+  return {
+    ...(data ?? {}),
+    tokenUsage: Number(data?.tokenUsage) || 0,
+    totalCostUSD: Number(data?.totalCostUSD) || 0,
+    byModel: data?.byModel ?? {},
+  }
 }
 
 export interface UsageState extends UsageSnapshot {
-  /** 累加并安排提交 */
+  /** 全局视图（服务端 + 待提交），用量面板读它 */
+  doc: UsageDoc
+  /** 旧接口：只有总数、无维度（等同旧客户端的写入，面板归入「未分维度」） */
   addTokenUsage: (tokens: number, costUSD?: number, model?: string) => void
+  /** 记录一次模型调用（带分项、书、日期） */
+  recordCall: (call: UsageCall) => void
+  /** 一本书开始处理：记下运行前估算，之后该书的调用累加为「实际」 */
+  beginRun: (bookKey: string, title: string, estimate: RunEstimateInput | null) => void
+  /** 一本书处理结束：写入本轮 lastRun 并立即提交 */
+  endRun: (bookKey: string, info: { cachedChapters: number; totalChapters: number } | null) => void
   /** 立即提交增量 */
-  flushUsage: () => Promise<void>
+  flushUsage: (opts?: { keepalive?: boolean }) => Promise<void>
   /** 仅本地清零（不再服务端清零：累计值属于全员共享） */
   resetTokenUsage: () => void
   replaceUsage: (data: UsageSnapshot) => void
 }
 
+function armTimer(get: () => UsageState) {
+  if (flushTimer) return
+  flushTimer = setTimeout(() => {
+    flushTimer = null
+    void get().flushUsage()
+  }, FLUSH_INTERVAL_MS)
+}
+
+/** 页面隐藏 / 关闭时尽力提交（keepalive 让请求在卸载后仍能发出） */
+function installUnloadFlush(get: () => UsageState) {
+  if (unloadInstalled || typeof window === 'undefined') return
+  unloadInstalled = true
+  const flush = () => void get().flushUsage({ keepalive: true })
+  window.addEventListener('pagehide', flush)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flush()
+  })
+}
+
 export const useUsageStore = create<UsageState>()((set, get) => ({
-  ...EMPTY_USAGE,
+  ...emptyDoc(),
+  doc: emptyDoc(),
 
   addTokenUsage: (tokens, costUSD = 0, model) => {
     if (tokens <= 0 && costUSD <= 0) return
-    const state = get()
-    const byModel = { ...state.byModel }
-    const prev = model ? byModel[model] ?? { tokens: 0, costUSD: 0 } : null
-    if (model && prev) {
-      byModel[model] = { tokens: prev.tokens + tokens, costUSD: prev.costUSD + costUSD }
+    pending.tokenUsage += tokens
+    pending.totalCostUSD += costUSD
+    if (model) {
+      const prev = pending.byModel[model] ?? { tokens: 0, costUSD: 0 }
+      pending.byModel[model] = { tokens: prev.tokens + tokens, costUSD: prev.costUSD + costUSD }
     }
-    set({
-      tokenUsage: state.tokenUsage + tokens,
-      totalCostUSD: state.totalCostUSD + costUSD,
-      byModel,
-    })
-
-    addInto(pending, tokens, costUSD, model)
-    // 首次有待提交增量时启动定时提交
-    if (!flushTimer) {
-      flushTimer = setTimeout(() => {
-        flushTimer = null
-        void get().flushUsage()
-      }, FLUSH_INTERVAL_MS)
-    }
+    set(bumpLocal(get(), tokens, costUSD, model))
+    armTimer(get)
+    installUnloadFlush(get)
   },
 
-  flushUsage: async () => {
+  recordCall: (call) => {
+    if (call.total <= 0) return
+    addCallToPatch(pending, call)
+    const acc = call.bookKey ? runs.get(call.bookKey) : undefined
+    if (acc) acc.actual = addCells(acc.actual, cellOfCall(call))
+    set(bumpLocal(get(), call.total, call.onlyTotal || call.costUSD === null ? 0 : call.costUSD, call.model))
+    armTimer(get)
+    installUnloadFlush(get)
+  },
+
+  beginRun: (bookKey, title, estimate) => {
+    runs.set(bookKey, { title, startedAt: new Date().toISOString(), estimate, actual: emptyCell() })
+  },
+
+  endRun: (bookKey, info) => {
+    const acc = runs.get(bookKey)
+    if (!acc) return
+    runs.delete(bookKey)
+    if (!info) {
+      // 中止 / 失败：不留对比，只把已花的用量提交掉
+      void get().flushUsage()
+      return
+    }
+    const at = new Date().toISOString()
+    const lastRun: LastRun = {
+      at,
+      estimate: acc.estimate ? { ...acc.estimate } : {},
+      actual: runSideOf(acc.actual),
+      cachedChapters: info.cachedChapters,
+      totalChapters: info.totalChapters,
+    }
+    const byBook = (pending.byBook ??= {})
+    const entry: BookUsage = byBook[bookKey] ?? { title: acc.title, lastAt: at, models: {} }
+    entry.title = acc.title || entry.title
+    entry.lastAt = at
+    entry.lastRun = lastRun
+    byBook[bookKey] = entry
+    set({ doc: view() })
+    void get().flushUsage()
+  },
+
+  flushUsage: async (opts) => {
     if (flushing) return
     if (flushTimer) {
       clearTimeout(flushTimer)
@@ -86,37 +200,62 @@ export const useUsageStore = create<UsageState>()((set, get) => ({
     }
     flushing = true
     try {
-      while (retry || hasPendingUsage()) {
+      while (retry || !isPatchEmpty(pending)) {
         if (!retry) {
           retry = { patch: pending, id: crypto.randomUUID() }
-          pending = { ...EMPTY_USAGE, byModel: {} }
+          pending = emptyPatch()
         }
-        const result = await appendToSection<UsageSnapshot>(USAGE_SECTION, retry.patch, retry.id)
+        const result = await appendToSection<UsageDoc>(USAGE_SECTION, retry.patch, retry.id, opts)
         if (!result) break
         retry = null
-        const display = { ...result, byModel: { ...result.byModel } }
-        addInto(display, pending.tokenUsage, pending.totalCostUSD)
-        for (const [model, value] of Object.entries(pending.byModel)) {
-          const prev = display.byModel[model] ?? { tokens: 0, costUSD: 0 }
-          display.byModel[model] = { tokens: prev.tokens + value.tokens, costUSD: prev.costUSD + value.costUSD }
-        }
-        set(display)
+        server = normalize(result)
+        set(syncFromServer())
       }
     } finally {
       flushing = false
-      if (retry && !flushTimer) flushTimer = setTimeout(() => void get().flushUsage(), FLUSH_INTERVAL_MS)
+      if (retry && !flushTimer) {
+        flushTimer = setTimeout(() => {
+          flushTimer = null
+          void get().flushUsage()
+        }, FLUSH_INTERVAL_MS)
+      }
     }
   },
 
-  resetTokenUsage: () => set({ ...EMPTY_USAGE, byModel: {} }),
+  resetTokenUsage: () => {
+    // 仅清本地视图：待提交增量、全局视图 doc 与服务端数据都不动
+    set({ ...emptyDoc() })
+  },
 
-  replaceUsage: (data) =>
-    set({
-      tokenUsage: Number(data?.tokenUsage) || 0,
-      totalCostUSD: Number(data?.totalCostUSD) || 0,
-      byModel: data?.byModel ?? {},
-    }),
+  replaceUsage: (data) => {
+    server = normalize(data)
+    set(syncFromServer())
+  },
 }))
+
+function runSideOf(cell: UsageCell): RunSide {
+  return {
+    inputTokens: cell.input,
+    outputTokens: cell.output,
+    blindTokens: cell.blindTokens,
+    costUSD: cell.costUSD,
+    unpricedTokens: cell.unpricedTokens,
+  }
+}
+
+/** 测试用：清空模块内状态 */
+export function __resetUsageState(): void {
+  server = emptyDoc()
+  pending = emptyPatch()
+  retry = null
+  flushing = false
+  runs.clear()
+  if (flushTimer) clearTimeout(flushTimer)
+  flushTimer = null
+  useUsageStore.setState({ ...emptyDoc(), doc: emptyDoc() }, false)
+}
+
+export { UNATTRIBUTED_KEY }
 
 registerSection<UsageSnapshot>(
   USAGE_SECTION,

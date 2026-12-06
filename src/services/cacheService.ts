@@ -239,6 +239,18 @@ export class CacheService {
     return existed
   }
 
+  /** 某前缀下是否有条目（提取版本据此判断「这本书在本机处理过」）；索引可能落后于存储，查不到再扫一遍真实键 */
+  async hasPrefix(prefix: string): Promise<boolean> {
+    const index = await this.loadIndex()
+    for (const k of index.keys()) if (k.startsWith(prefix)) return true
+    try {
+      return (await keys(this.store)).some((k) => typeof k === 'string' && k.startsWith(prefix))
+    } catch (e) {
+      logger.warn('[cache] 枚举键失败:', e)
+      return false
+    }
+  }
+
   /** 删除某前缀下的全部条目（整书 / 某类 / 某章），返回删除条数 */
   async deleteByPrefix(prefix: string): Promise<number> {
     const index = await this.loadIndex()

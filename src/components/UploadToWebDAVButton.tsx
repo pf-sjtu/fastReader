@@ -16,6 +16,7 @@ import { webdavService } from '../services/webdavService'
 import { cloudCacheService } from '../services/cloudCacheService'
 import { buildMetaSidecar } from '../services/pipeline/metaSidecar'
 import { metadataFormatter } from '../services/metadataFormatter'
+import { getActiveExtractionVersion } from '../services/extraction/version'
 import { toast } from 'sonner'
 import type { BookSummary } from '../hooks/useBookProcessing'
 import { logger } from '../lib/logger'
@@ -72,7 +73,9 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
       selectedChapters: selectedChapters,
       chapterCount: bookSummary.chapters.length,
       originalCharCount: originalCharCount,
-      processedCharCount: processedCharCount
+      processedCharCount: processedCharCount,
+      // 手动上传也要带上提取版本，否则下次续跑会按版本 1 重提取
+      extractionVersion: getActiveExtractionVersion() ?? undefined
     })
   }
 

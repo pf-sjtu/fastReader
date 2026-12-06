@@ -1,0 +1,20 @@
+{
+  "description": "由 cases.json 组装的小书（c1 = 标题 + filler + table-basic + figure-caption + math-tex；illus = illustration-page；c2 = 标题 + filler + plain-only；epub-toc 深度 1）。chapters / html 是变更前代码的实际输出：版本 1 的章节正文与阅读面板 HTML 必须逐字相同。",
+  "filler": "<p>本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，</p>",
+  "chapters": [
+    {
+      "id": "chapter-1",
+      "title": "第一章 数据",
+      "content": "第一章 数据\n\n本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，\n\n下表列出价格。\n\n名称\n\n数量\n\n单价\n\n苹果\n\n3\n\n5.0\n\n梨\n\n2\n\n4.5\n\n表后正文。\n\n前文。\n\n图 3 供需曲线\n\n后文。\n\n质能方程 E=mc2E=mc^2 很著名。"
+    },
+    {
+      "id": "chapter-2",
+      "title": "第二章 文字",
+      "content": "第二章 文字\n\n本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，\n\n小节标题\n\n第一段 文字，含 多个 空格。\n\n第二段\n换行。\n\n条目一\n\n条目二\n\n代码\n保留"
+    }
+  ],
+  "html": [
+    "<h1 xmlns=\"http://www.w3.org/1999/xhtml\">第一章 数据</h1><p xmlns=\"http://www.w3.org/1999/xhtml\">本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，</p><p xmlns=\"http://www.w3.org/1999/xhtml\">下表列出价格。</p><table xmlns=\"http://www.w3.org/1999/xhtml\"><tr><th>名称</th><th>数量</th><th>单价</th></tr><tr><td>苹果</td><td>3</td><td>5.0</td></tr><tr><td>梨</td><td>2</td><td>4.5</td></tr></table><p xmlns=\"http://www.w3.org/1999/xhtml\">表后正文。</p><p xmlns=\"http://www.w3.org/1999/xhtml\">前文。</p><figure xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"a.png\" alt=\"示意图\" /><figcaption>图 3 供需曲线</figcaption></figure><p xmlns=\"http://www.w3.org/1999/xhtml\">后文。</p><p xmlns=\"http://www.w3.org/1999/xhtml\">质能方程 <math xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics><mrow><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding=\"application/x-tex\">E=mc^2</annotation></semantics></math> 很著名。</p>\n<img xmlns=\"http://www.w3.org/1999/xhtml\" src=\"plate.png\" alt=\"这是一张三十个字左右的插图说明文字用来测试近空页阈值是否计入\" />",
+    "<h1 xmlns=\"http://www.w3.org/1999/xhtml\">第二章 文字</h1><p xmlns=\"http://www.w3.org/1999/xhtml\">本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，本章用于检验表格、图片与公式的正文转换，</p><h2 xmlns=\"http://www.w3.org/1999/xhtml\">小节标题</h2><p xmlns=\"http://www.w3.org/1999/xhtml\">第一段 文字，含  多个   空格。</p><p xmlns=\"http://www.w3.org/1999/xhtml\">第二段<br />换行。</p><ul xmlns=\"http://www.w3.org/1999/xhtml\"><li>条目一</li><li>条目二</li></ul><pre xmlns=\"http://www.w3.org/1999/xhtml\">  代码\n  保留</pre>"
+  ]
+}

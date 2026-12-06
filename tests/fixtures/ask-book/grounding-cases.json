@@ -1,0 +1,19 @@
+{
+  "$comment": "问书检索质量夹具：在合成书（tests/fixtures/book-text-index/syntheticBook.ts）上埋入事实句。kind=source-only 的事实只在原文、不在章节总结里；kind=summary 的事实原文与总结都有（summaryLine 是总结里的转述）。chapter / block 都从 0 起。命中率只看送给模型的材料是否包含该块，不依赖模型回答。",
+  "cases": [
+    { "id": "s1", "kind": "source-only", "chapter": 3, "block": 12, "fact": "林望舒在青石渡口借给船夫十七枚铜钱，约定来年清明归还。", "question": "林望舒借给船夫多少枚铜钱？" },
+    { "id": "s2", "kind": "source-only", "chapter": 8, "block": 40, "fact": "沈既白随身带着一把刻有梅花纹的黄铜钥匙，那是他母亲留下的。", "question": "沈既白的黄铜钥匙上刻着什么花纹？" },
+    { "id": "s3", "kind": "source-only", "chapter": 15, "block": 3, "fact": "据县志记载，石桥镇的旧码头始建于１８６７年，由盐商合资修筑。", "question": "石桥镇旧码头是哪一年修建的？" },
+    { "id": "s4", "kind": "source-only", "chapter": 21, "block": 55, "fact": "顾长庚在信里写道：“Harbor Act 规定每艘货船须缴纳三成关税。”", "question": "Harbor Act 规定货船缴纳几成关税？" },
+    { "id": "s5", "kind": "source-only", "chapter": 27, "block": 30, "fact": "药铺掌柜用陈皮、紫苏和生姜熬成驱寒汤，分给守夜的更夫。", "question": "药铺掌柜用哪些药材熬驱寒汤？" },
+    { "id": "s6", "kind": "source-only", "chapter": 33, "block": 7, "fact": "那年冬天，运河结冰整整四十二天，粮船全部滞留在北闸。", "question": "运河结冰了多少天？粮船停在哪里？" },
+    { "id": "s7", "kind": "source-only", "chapter": 38, "block": 48, "fact": "林望舒把账本藏在祠堂第三根廊柱的暗格里。", "question": "林望舒把账本藏在哪里了？" },
+    { "id": "s8", "kind": "source-only", "chapter": 42, "block": 19, "fact": "茶商带来的ＡＩ算盘（一种自动记账机）每分钟能核对两百笔账目。", "question": "AI算盘每分钟能核对多少笔账？" },
+    { "id": "s9", "kind": "source-only", "chapter": 46, "block": 26, "fact": "沈既白第一次见到灯塔守望人时，对方正在修补一面破旧的蓝色风帆。", "question": "灯塔守望人当时在修补什么？" },
+    { "id": "s10", "kind": "source-only", "chapter": 49, "block": 59, "fact": "镇上的私塾先生每月束脩是三斗米和半斤腊肉。", "question": "私塾先生每月的束脩是什么？" },
+    { "id": "m1", "kind": "summary", "chapter": 5, "block": 22, "fact": "盐商联合会决定把码头租金降低一半，以吸引外地货船。", "summaryLine": "盐商联合会把码头租金降低一半，用来吸引外地货船。", "question": "盐商联合会为什么降低码头租金？" },
+    { "id": "m2", "kind": "summary", "chapter": 18, "block": 9, "fact": "顾长庚最终辞去了税务司的职务，回到故乡开办学堂。", "summaryLine": "顾长庚辞去税务司职务，回乡开办学堂。", "question": "顾长庚辞职以后去做了什么？" },
+    { "id": "m3", "kind": "summary", "chapter": 31, "block": 44, "fact": "洪水退去后，镇民在河堤上种下了三百棵垂柳加固堤岸。", "summaryLine": "洪水退去后镇民在河堤种垂柳加固堤岸。", "question": "洪水之后镇民怎样加固河堤？" },
+    { "id": "m4", "kind": "summary", "chapter": 44, "block": 2, "fact": "林望舒与沈既白在灯会上和解，两家重新合办船行。", "summaryLine": "林望舒与沈既白在灯会上和解，两家重新合办船行。", "question": "林望舒和沈既白最后和解了吗？" }
+  ]
+}

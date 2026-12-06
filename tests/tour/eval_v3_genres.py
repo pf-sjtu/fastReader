@@ -1,7 +1,8 @@
 """v3 章节提示词的跨体裁 / 跨语言实测：英文非虚构、中文小说、英文小说、PDF 抽取式噪声文本（断行连字符、页眉页码）。
 测四件事：旁路元数据可解析率、质量闸问题数（check_summary_quality）、输出语言是否按要求、小说里富内容块是否被乱用。
 样本是自写的合成章节（仓库里没有这几类的真书样本）：结论只说明提示词在这几类输入上不崩，不等于真书评测。
-凭据：.env 的 VITE_TEST_LLM_*（只读，不打印）。用法：python tests/tour/eval_v3_genres.py [--runs 2]
+凭据：只读进程环境 EVAL_GEN_*（旧键 VITE_TEST_LLM_* 仍可用），由 envctl 注入，脚本不读任何文件。
+用法：envctl run -- uv run python tests/tour/eval_v3_genres.py [--runs 2]
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from eval_rich_guide import Model, read_env  # noqa: E402
+from eval_rich_guide import gen_model  # noqa: E402
 from src.cli.chapter_meta import check_summary_quality, split_chapter_meta  # noqa: E402
 from src.cli.prompts import PromptTemplates  # noqa: E402
 from src.cli.rich_blocks import list_rich_blocks, prose_length  # noqa: E402
@@ -99,8 +100,7 @@ def main() -> None:
     ap.add_argument("--out", default=".tmp/eval-genres")
     ap.add_argument("--only", default="", help="只跑名称包含该子串的样本")
     args = ap.parse_args()
-    env = read_env(str(ROOT / ".env"))
-    model = Model(env["VITE_TEST_LLM_BASE_URL"], env["VITE_TEST_LLM_API_KEY"], env.get("VITE_TEST_LLM_MODEL", "MiniMax-M3"))
+    model = gen_model()
     tpl = PromptTemplates()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

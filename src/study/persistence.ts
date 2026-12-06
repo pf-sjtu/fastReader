@@ -7,6 +7,7 @@
  */
 import { createStore, del, get, set } from 'idb-keyval'
 import type { Quiz, StudyKit } from './schema'
+import { chapterHash } from '@/services/source/chapterHash'
 
 export interface AnsweredQuestion {
   /** 选择题选了第几项；简答题为 null */
@@ -51,12 +52,37 @@ export const idbBackend: StudyBackend = {
   },
 }
 
-/** FNV-1a：书名 + 章节 id 列表 + 各章总结长度。总结变了键就变 */
-export function studyKeyOf(book: { title?: string; chapters: readonly { id: string; summary?: string }[] }): string {
+type StudyBookShape = { title?: string; chapters: readonly { id: string; title?: string; summary?: string }[] }
+
+/**
+ * 上游指纹（同时是本机存储键）：书名 + 各章「标题 + 总结**内容**哈希」。
+ *
+ * 不再用章节 id 与总结长度（`legacyStudyKeyOf`）：重生成后字数恰好相同会漏判过时；
+ * 云端加载的 `history-N` / `cloud-N` 与本机处理的 `chapter-N` 是同一份总结却算出不同指纹，会误判过时。
+ */
+export function studyKeyOf(book: StudyBookShape): string {
+  const raw = `${book.title ?? ''}\u0001${book.chapters.map((c) => `${c.title ?? ''}\u0002${chapterHash('', c.summary ?? '')}`).join('\u0003')}`
+  return `study2:${chapterHash('', raw)}`
+}
+
+/** 旧算法（FNV-1a：书名 + 章节 id + 各章总结长度）：只用于把升级前的本机数据与云端信封认作「当前」 */
+export function legacyStudyKeyOf(book: StudyBookShape): string {
   const raw = `${book.title ?? ''}|${book.chapters.map((c) => `${c.id}:${(c.summary ?? '').length}`).join(',')}`
   let h = 2166136261
   for (let i = 0; i < raw.length; i++) h = Math.imul(h ^ raw.charCodeAt(i), 16777619)
   return `study:${(h >>> 0).toString(36)}`
+}
+
+/**
+ * 升级迁移：旧算法算出的指纹若正好等于当前总结的旧算法指纹，说明是按当前总结生成的——换成新指纹，
+ * 不让升级本身把所有速读 / 自测都判成「按旧总结生成」（自动生成会因此重新付费）。
+ */
+export function migrateLegacyFp(data: StudyData, legacyFp: string, fp: string): StudyData {
+  const map = (v: string | undefined) => (v && v === legacyFp ? fp : v)
+  const kitFp = map(data.kitFp)
+  const quizFp = map(data.quizFp)
+  if (kitFp === data.kitFp && quizFp === data.quizFp) return data
+  return { ...data, ...(kitFp ? { kitFp } : {}), ...(quizFp ? { quizFp } : {}) }
 }
 
 /** 读到的数据可能来自旧版本或被改坏：只保留结构正确的部分 */

@@ -127,13 +127,27 @@ vi.mock('../src/services/epubProcessor', () => ({
 vi.mock('../src/services/ai', () => {
   class MockAIService {
     private onTokenUsage?: (n: number) => void
-    constructor(_cfg: unknown, _prompt: unknown, opts: { onTokenUsage?: (n: number) => void }) {
+    private onUsage?: (u: { model: string; input: number; output: number; total: number; onlyTotal: boolean }) => void
+    constructor(
+      _cfg: unknown,
+      _prompt: unknown,
+      opts: {
+        onTokenUsage?: (n: number) => void
+        onUsage?: (u: { model: string; input: number; output: number; total: number; onlyTotal: boolean }) => void
+      }
+    ) {
       this.onTokenUsage = opts?.onTokenUsage
+      this.onUsage = opts?.onUsage
       aiInstances.push(this)
+    }
+    /** 服务商上报：总数 + 真实的输入 / 输出分项（不再按 7:3 猜） */
+    private emitUsage(total: number) {
+      this.onTokenUsage?.(total)
+      this.onUsage?.({ model: 'mock-model', input: total - 3, output: 3, total, onlyTotal: false })
     }
     summarizeChapter = vi.fn(
       async (title: string, _c: string, _b: string, _l: string, _p?: string, opts?: { signal?: AbortSignal }) => {
-        this.onTokenUsage?.(10)
+        this.emitUsage(10)
         return aiBehavior.summarize ? aiBehavior.summarize(title, opts) : `摘要:${title}`
       }
     )
@@ -146,7 +160,7 @@ vi.mock('../src/services/ai', () => {
     })
 
     generateChapterMindMap = vi.fn(async (title: string) => {
-      this.onTokenUsage?.(5)
+      this.emitUsage(5)
       return aiBehavior.mindmap ? aiBehavior.mindmap(title) : { nodeData: { id: 'r', topic: title } }
     })
     generateCombinedMindMap = vi.fn().mockResolvedValue({ nodeData: { id: 'r', topic: '整书' } })
@@ -410,10 +424,11 @@ describe('BatchProcessingEngine 行为测试', () => {
 
     expect(summary.successCount).toBe(2)
     expect(aiInstances).toHaveLength(2)
-    // 每本 2 章 × 10 token；若共享实例会串成 40
+    // 每本 2 章 × 10 token；若共享实例会串成 40。输入 / 输出是服务商上报的真实分项（7 + 3），不是 7:3 猜测
     for (const call of metadataFormatterMock.generate.mock.calls) {
       const { inputTokens, outputTokens } = call[0].aiResponseInfo
-      expect(inputTokens + outputTokens).toBe(20)
+      expect(inputTokens).toBe(14)
+      expect(outputTokens).toBe(6)
     }
   })
 

@@ -52,6 +52,8 @@ interface ResultsSectionProps {
   /** 关联分析 / 全书总结失败或缺失时的单步重试 */
   onRetryStep?: (kind: BookStepKind) => void
   stepRunning?: BookStepKind | null
+  /** 关联分析已有但「基于旧版章节」（由工作台按原始总结算好传入；正文可能是按阅读深度裁过的） */
+  connectionsStale?: boolean
 }
 
 export const ResultsSection = memo(function ResultsSection({
@@ -73,6 +75,7 @@ export const ResultsSection = memo(function ResultsSection({
   totalChapters = 0,
   variant = 'full',
   chapterExtras,
+  connectionsStale,
 }: ResultsSectionProps) {
   const isBody = variant === 'body'
   const { t } = useTranslation()
@@ -176,7 +179,7 @@ export const ResultsSection = memo(function ResultsSection({
             </TabsContent>
 
             <TabsContent value="connections">
-              <StepRetryNote kind="connections" text={bookSummary.connections} running={stepRunning ?? null} onRetry={onRetryStep} />
+              <StepRetryNote kind="connections" text={bookSummary.connections} running={stepRunning ?? null} onRetry={onRetryStep} stale={connectionsStale} />
               <MarkdownCard
                 id="connections"
                 title={t('results.tabs.connections')}

@@ -8,12 +8,14 @@ import { toast } from 'sonner'
 import { AIService } from '@/services/ai'
 import { autoSyncService } from '@/services/autoSyncService'
 import { buildEntityTable } from '@/services/prompts/chapterMeta'
+import { stampSteps } from '@/services/regeneration/fingerprint'
 import { useConfigStore } from '@/stores/configStore'
 import type { BookSummary } from '@/types/book'
 import { usableOrEmpty, promptChapters } from '@/utils/chapterResults'
 import { isUsableText } from '@/utils/resultStatus'
 import type { GenerationCounter } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
+import { createUsageHandler } from '@/services/usage/recorder'
 
 export type BookStepKind = 'connections' | 'overall'
 
@@ -52,9 +54,7 @@ export function useBookSteps({ generationRef, bookSummary, setBookSummary, resol
         const { aiConfig, aiServiceOptions, processingOptions } = useConfigStore.getState()
         const ai = new AIService(aiConfig, () => useConfigStore.getState().promptConfig, {
           ...aiServiceOptions,
-          onTokenUsage: (n: number) => {
-            if (!isStale()) useConfigStore.getState().addTokenUsage(n)
-          },
+          onUsage: createUsageHandler(() => bookSummary, () => !isStale()),
         })
         const entityTable = buildEntityTable(bookSummary.chapters.map((c) => c.meta))
         const opts = entityTable ? { entityTable } : undefined
@@ -68,8 +68,11 @@ export function useBookSteps({ generationRef, bookSummary, setBookSummary, resol
           return
         }
         if (!isUsableText(text)) throw new Error(t('results.step.emptyResult'))
-        const next: BookSummary = kind === 'connections' ? { ...bookSummary, connections: text } : { ...bookSummary, overallSummary: text }
-        setBookSummary((prev) => (prev ? { ...prev, ...(kind === 'connections' ? { connections: text } : { overallSummary: text }) } : next))
+        // 记下按哪一版章节生成：之后章节再变就能标「基于旧版章节」
+        const field = kind === 'connections' ? { connections: text } : { overallSummary: text }
+        const stepsFp = stampSteps(bookSummary.stepsFp, bookSummary.chapters, [kind])
+        const next: BookSummary = { ...bookSummary, ...field, stepsFp }
+        setBookSummary((prev) => (prev ? { ...prev, ...field, stepsFp: stampSteps(prev.stepsFp, bookSummary.chapters, [kind]) } : next))
         const cacheName = resolveUploadKey(null)
         const dav = useConfigStore.getState().webdavConfig
         if (cacheName && dav.enabled) {

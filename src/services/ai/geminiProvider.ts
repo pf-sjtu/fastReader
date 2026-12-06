@@ -11,6 +11,7 @@ import { geminiReasoningParams, isUnsupportedParamError } from './reasoning'
 import { estimatePromptTokens, type LearnedParams } from './outputBudget'
 import { isStructuredFormatError } from './structured'
 import { isEventStream, isStreamUnsupportedError, parseGeminiStream } from './streamParse'
+import { geminiRawUsage } from './usageReport'
 
 const DEFAULT_MODEL = 'gemini-2.5-flash'
 
@@ -106,7 +107,7 @@ export class GeminiProvider extends BaseAIProvider {
     if (streaming && isEventStream(response)) {
       const stream = await parseGeminiStream(response)
       const tokens = stream.usage?.total
-      if (typeof tokens === 'number') this.recordTokenUsage(tokens)
+      this.recordUsage(geminiRawUsage(stream.usage))
       return {
         content: stream.content,
         tokenCount: tokens,
@@ -122,7 +123,10 @@ export class GeminiProvider extends BaseAIProvider {
         ?.map((part: { text?: string }) => part?.text ?? '')
         .join('') ?? ''
     const tokenCount = data?.usageMetadata?.totalTokenCount
-    if (typeof tokenCount === 'number') this.recordTokenUsage(tokenCount)
+    const meta = data?.usageMetadata
+    this.recordUsage(
+      meta ? geminiRawUsage({ prompt: meta.promptTokenCount, completion: meta.candidatesTokenCount, total: meta.totalTokenCount }) : undefined
+    )
 
     return {
       content,

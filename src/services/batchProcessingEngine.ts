@@ -13,11 +13,17 @@ import { clampConcurrency, mapPoolOrdered } from '../utils/async'
 import { isAbortError } from '../utils/runGuard'
 import { logger } from '../lib/logger'
 import { runBookPipeline } from './pipeline/bookPipeline'
+import { plainBookTitle } from './pipeline/plainText'
 import { estimateRun } from './runEstimate'
 import { calculateCost } from './metadataFormatter'
+import { beginBookRunWith, endBookRun, recordUsageReport } from './usage/recorder'
+import type { RunEstimateInput } from '../stores/usage'
+import type { UsageReport } from '../types/ai'
 import { planBatchPreflight } from './preflight/batch'
 import { hasLimit, preflightCheck, type Spent } from './batch/costGuard'
 import type { ExtractionOptions } from './pipeline/extract'
+import { resolveBatchExtractionVersion } from './extraction/batchVersion'
+import { writeLocalMark } from './extraction/localMark'
 import {
   batchMsg as msg,
   buildBatchMetadata,
@@ -39,15 +45,14 @@ export type {
 const SUPPORTED_MODES: readonly string[] = ['summary', 'mindmap', 'combined-mindmap']
 
 /**
- * 失败尝试的花费：只有总 token，按与云端元数据相同的 7:3 近似拆分后算价（价格未知时金额记 0）。
+ * 失败尝试的花费：按服务商上报的真实输入 / 输出算价；只有总数的那部分不拆分、不计价（价格未知时金额记 0）。
  * 在失败分支里调用，自身绝不能抛：算价出错只记 token
  */
-function failedAttemptSpend(tokens: number): { rmb: number; tokens: number } {
+function failedAttemptSpend(tokens: number, split: { input: number; output: number }): { rmb: number; tokens: number } {
   try {
     const model = useConfigStore.getState().aiConfig?.model
     if (!model) return { rmb: 0, tokens }
-    const input = Math.floor(tokens * 0.7)
-    return { rmb: calculateCost(model, input, tokens - input).costRMB, tokens }
+    return { rmb: calculateCost(model, split.input, split.output).costRMB, tokens }
   } catch {
     return { rmb: 0, tokens }
   }
@@ -87,13 +92,13 @@ export class BatchProcessingEngine {
   private static readonly DEFAULT_REQUEST_THROTTLE_MS = 100
 
   /** 为单个文件创建 AI 服务（局部实例，避免文件级并行时 token 计数串号） */
-  private createAIService(onTokenUsage?: (tokens: number) => void): AIService {
+  private createAIService(onTokenUsage?: (tokens: number) => void, onUsage?: (usage: UsageReport) => void): AIService {
     const { aiConfig, aiServiceOptions } = useConfigStore.getState()
     // 必须带上 providerId：浏览器内请求走 /api/ai，服务端靠它定位 baseUrl 与密钥
     return new AIService(
       { ...aiConfig },
       () => useConfigStore.getState().promptConfig,
-      { maxRetries: aiServiceOptions.maxRetries, baseRetryDelay: aiServiceOptions.baseRetryDelay, onTokenUsage }
+      { maxRetries: aiServiceOptions.maxRetries, baseRetryDelay: aiServiceOptions.baseRetryDelay, onTokenUsage, onUsage }
     )
   }
 
@@ -250,7 +255,11 @@ export class BatchProcessingEngine {
     logger.info(`[BatchEngine] 开始处理文件: ${item.fileName}`)
     // 放在 try 外：失败 / 停止时也要把已计费的量带回去，费用上限照样累计
     let totalTokens = 0
-    const spentOnFailure = () => (totalTokens > 0 ? failedAttemptSpend(totalTokens) : undefined)
+    // 真实输入 / 输出（服务商上报）：只有总数的调用不拆分，不进这两项
+    const split = { input: 0, output: 0 }
+    let usageRunKey: string | null = null
+    let usageTitle = item.fileName.replace(/\.(epub|pdf|txt|mobi|azw3)$/i, '')
+    const spentOnFailure = () => (totalTokens > 0 ? failedAttemptSpend(totalTokens, split) : undefined)
 
     try {
       assertBatchModeSupported(mode)
@@ -275,7 +284,12 @@ export class BatchProcessingEngine {
       }
 
       progress(10, msg('batch.progress.extracting', '解析章节中...'))
-      const chapters = await this.extractChapters(item.fileName, download.data, extractionOptions)
+      // 提取版本按记录决定（批量不升级旧书，已处理的章节照样命中缓存）
+      const extraction = await resolveBatchExtractionVersion(item.fileName, download.data)
+      const chapters = await this.extractChapters(item.fileName, download.data, {
+        ...extractionOptions,
+        extractionVersion: extraction.version ?? undefined,
+      })
       if (chapters.length === 0) throw new Error('未能提取到任何章节')
       logger.info(`[BatchEngine] 提取到 ${chapters.length} 个章节`)
 
@@ -294,6 +308,8 @@ export class BatchProcessingEngine {
       }
       const selectedChapters = plan.selection
       // 费用上限：提取完成后、调用模型前，「已花费 + 本书预估」超限则不开始
+      // 同一份预估也给用量对比用；未设上限时不为此额外估算
+      let usageEstimate: RunEstimateInput | null = null
       if (hasLimit(config.costLimit) && spent) {
         const est = estimateRun(
           chapters.filter((_, i) => selectedChapters.includes(i + 1)).map((c) => c.content),
@@ -304,19 +320,31 @@ export class BatchProcessingEngine {
           tokens: est.inputTokens + est.outputTokens,
         })
         if (costBlock) return { success: false, fileName: item.fileName, costBlock: { ...costBlock, fileName: item.fileName } }
+        usageEstimate = { inputTokens: est.inputTokens, outputTokens: est.outputTokens, costUSD: est.costUSD ?? null }
       }
       let aiService: AIService
       try {
-        aiService = this.createAIService((n) => {
-          totalTokens += n
-        })
+        aiService = this.createAIService(
+          (n) => {
+            totalTokens += n
+          },
+          (report) => {
+            split.input += report.input
+            split.output += report.output
+            recordUsageReport(report, { title: usageTitle })
+          }
+        )
       } catch (error) {
         throw new Error(
           `AI 服务未初始化，请检查 AI 配置并重试：${error instanceof Error ? error.message : String(error)}`
         )
       }
 
-      const bookTitle = item.fileName.replace(/\.(epub|pdf|txt|mobi|azw3)$/i, '')
+      // epub / pdf 保持原正则；其余（纯文本等）与单书同一规则：去掉任意扩展名
+      const bookTitle = /\.(epub|pdf)$/i.test(item.fileName)
+        ? item.fileName.replace(/\.(epub|pdf)$/i, '')
+        : plainBookTitle(item.fileName)
+      usageTitle = bookTitle // 用量归属与书名同一口径
       const throttleMs = this.getRequestThrottleMs(config)
       const selected = chapters
         .map((chapter, i) => ({ chapter, n: i + 1 }))
@@ -333,6 +361,10 @@ export class BatchProcessingEngine {
         promptConfig,
       })
 
+      // 早于任何章节缓存写入记下提取版本（下次沿用同一版本）
+      if (extraction.version) await writeLocalMark(extraction.bookId, extraction.version)
+      // 用量：记下运行前估算；批量没有作者信息，书身份只用书名
+      usageRunKey = beginBookRunWith({ title: bookTitle }, usageEstimate)
       const result = await runBookPipeline({
         chapters: selected,
         mode,
@@ -359,6 +391,9 @@ export class BatchProcessingEngine {
         },
       })
       this.throwIfStopped(signal)
+      endBookRun(usageRunKey, { cached: result.stats.cached, total: result.stats.total })
+      // 跑完刷新标记：开跑时写的标记比本书章节条目都旧，LRU 会先淘汰它
+      if (extraction.version) await writeLocalMark(extraction.bookId, extraction.version)
       progress(95, msg('batch.progress.saving', '保存结果...'))
 
       const { stats } = result
@@ -376,7 +411,8 @@ export class BatchProcessingEngine {
         selectedChapters,
         chapters,
         result,
-        totalTokens,
+        usage: split,
+        extractionVersion: extraction.version,
       })
 
       const saved: { outputPath: string; content?: string } =
@@ -406,6 +442,7 @@ export class BatchProcessingEngine {
         },
       }
     } catch (error) {
+      endBookRun(usageRunKey) // 失败 / 停止：已花的用量照样提交
       if (isAbortError(error) || this.shouldStop) {
         return { success: false, fileName: item.fileName, error: STOPPED_ERROR, spentOnFailure: spentOnFailure() }
       }

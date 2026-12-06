@@ -13,6 +13,8 @@ import type {
   GenerateContentRequest,
   RateLimitError
 } from './types'
+import type { UsageReport } from '../../types/ai'
+import { buildUsageReport, type RawUsage } from './usageReport'
 import { identifyRateLimitError, proxyFetch } from './utils'
 import {
   AIRequestError,
@@ -49,6 +51,7 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
   protected config: AIProviderConfig
   protected options: { maxRetries: number; baseRetryDelay: number }
   protected onTokenUsage?: (tokens: number) => void
+  protected onUsage?: (usage: UsageReport) => void
 
   abstract readonly type: AIProviderType
   abstract readonly name: string
@@ -62,6 +65,7 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
       baseRetryDelay: options?.baseRetryDelay ?? DEFAULT_RETRY_BASE_MS
     }
     this.onTokenUsage = options?.onTokenUsage
+    this.onUsage = options?.onUsage
   }
 
   /**
@@ -206,6 +210,17 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
     if (this.onTokenUsage && tokens > 0) {
       this.onTokenUsage(tokens)
     }
+  }
+
+  /**
+   * 记录一次调用的真实用量：同时触发总数回调（兼容）与分项回调。
+   * 只有总数的响应传 { total }，不要自己拆分。
+   */
+  protected recordUsage(raw: RawUsage | undefined): void {
+    const report = buildUsageReport(this.model, raw)
+    if (!report) return
+    this.recordTokenUsage(report.total)
+    this.onUsage?.(report)
   }
 
   /**

@@ -13,6 +13,8 @@ import { isUsableText } from '@/utils/resultStatus'
 import type { GenerationCounter } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
 import { saveChartsArtifact } from '@/services/pipeline/persistence'
+import { stampSteps } from '@/services/regeneration/fingerprint'
+import { createUsageHandler } from '@/services/usage/recorder'
 
 export interface KeyChartsDeps {
   generationRef: MutableRefObject<GenerationCounter>
@@ -95,9 +97,7 @@ export function useKeyCharts(deps: KeyChartsDeps) {
         const { aiConfig, aiServiceOptions, processingOptions } = useConfigStore.getState()
         const ai = new AIService(aiConfig, () => useConfigStore.getState().promptConfig, {
           ...aiServiceOptions,
-          onTokenUsage: (n: number) => {
-            if (!isStale()) useConfigStore.getState().addTokenUsage(n)
-          },
+          onUsage: createUsageHandler(() => source, () => !isStale()),
         })
         const charts = await ai.generateKeyCharts(
           source.title || '',
@@ -111,13 +111,15 @@ export function useKeyCharts(deps: KeyChartsDeps) {
           toast.dismiss(toastId)
           return
         }
-        const nextSummary: BookSummary = { ...source, charts, chartsError: null }
+        // 记下这份图表按哪一版章节生成（下游过期判断）
+        const stepsFp = stampSteps(source.stepsFp, source.chapters, ['charts'])
+        const nextSummary: BookSummary = { ...source, charts, chartsError: null, stepsFp }
         const cacheName = resolveUploadKey(options?.cacheFileName)
         if (cacheName) {
           onUploadKey(cacheName)
           void saveChartsArtifact(cacheName, charts).catch((e) => logger.warn('[charts] 本地副本失败:', e))
         }
-        setBookSummary((prev) => (prev ? { ...prev, charts, chartsError: null } : nextSummary))
+        setBookSummary((prev) => (prev ? { ...prev, charts, chartsError: null, stepsFp: stampSteps(prev.stepsFp, source.chapters, ['charts']) } : nextSummary))
 
         const dav = useConfigStore.getState().webdavConfig
         let cloudErr: string | null

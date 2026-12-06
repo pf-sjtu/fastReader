@@ -1,4 +1,23 @@
 {
+  "extractionVersion": {
+    "title": "Text extraction rules have been updated",
+    "body": "This book has a processing record (or the cloud record could not be confirmed), so its text is extracted with the original rules. Chapters already processed hit the cache and are not billed again.",
+    "keep": "Keep original extraction (processed chapters are not billed again)",
+    "upgrade": "Re-extract with new rules (reprocessing will be billed again)",
+    "upgradeTitle": "If you re-extract with the new rules",
+    "pdfRules": "New rules: rebuild lines and paragraphs, remove running headers/footers and page numbers, fix two-column order, join broken lines, move footnotes to the chapter end.",
+    "epubRules": "New rules: tables become tables, image alt text and captions are kept, formulas keep their text. Chapters without these elements are unchanged and still hit the cache.",
+    "estimatePdf": "About {{chapters}} chapters will change and be reprocessed: ~{{tokens}} tokens, {{cost}} (estimated from the current selection).",
+    "estimateEpub": "Up to {{chapters}} chapters will be reprocessed: up to ~{{tokens}} tokens, {{cost}} (estimated from the current selection).",
+    "costUnknown": "cost unknown (no model pricing)",
+    "reselectHint": "The chapter list may change after re-extraction; review your selection before starting.",
+    "reextracted": "Re-extracted with the new rules. Review the chapters before starting."
+  },
+  "askGrounding": {
+    "summaryOnly": "Based on summaries only",
+    "building": "Source index building ({{covered}}/{{total}} chapters)",
+    "sourceChip": "〔Src {{n}}〕{{title}}"
+  },
   "fontSize": {
     "title": "Font Size Control",
     "description": "Adjust the font size of preview content",
@@ -549,6 +568,32 @@
       "increaseFontSize": "Increase Font Size",
       "enterFullscreen": "Enter Fullscreen",
       "exitFullscreen": "Exit Fullscreen"
+    }
+  },
+  "usage": {
+    "entry": "Usage and cost",
+    "title": "Usage and cost",
+    "description": "Tokens and cost by book, model and day. Cost is computed at call time with the price known then; treat it as a reference and rely on your provider's bill.",
+    "tabs": { "book": "By book", "model": "By model", "day": "By day" },
+    "input": "In {{tokens}}",
+    "output": "Out {{tokens}}",
+    "calls": "{{n}} calls",
+    "unpriced": "Unpriced {{tokens}} tokens",
+    "blind": "Total only {{tokens}} (input / output not split)",
+    "unattributed": "Not tied to a book",
+    "legacy": "Before tracking: {{tokens}} tokens, not recorded by book / day, cost unknown",
+    "untracked": "Older clients recorded {{tokens}} tokens without breakdown",
+    "empty": "No usage recorded by book / day yet. Usage from each run will show up here.",
+    "noteDay": "Days follow each device's local time zone, so calls around midnight may land on different days on devices in different zones.",
+    "noteModel": "Models are summed from the last 400 days of detailed records.",
+    "noteBook": "Only the 500 most recently used books are kept.",
+    "compare": {
+      "title": "Last run: estimate / actual",
+      "tokens": "Tokens: estimate {{est}} / actual {{act}}",
+      "cost": "Cost: estimate {{est}} / actual {{act}}",
+      "costUnpriced": "Cost: unpriced",
+      "actualOnly": "Tokens: actual {{act}} (no estimate before the run)",
+      "cached": "Cache hits {{cached}} / {{total}} chapters"
     }
   },
   "statusBar": {
@@ -1208,6 +1253,7 @@
         "priceUnknown": "The limit is in currency but the current model has no known price, so the next book cannot be estimated. Use a token limit or change model (spent {{spent}})."
       }
     },
+    "stemConflict": "These books share the same base name ({{names}}) and will write to the same cloud summary file; the one processed later overwrites the earlier one",
     "cacheUnknown": "Couldn't check the cloud cache",
     "cacheUnknownNotStarted": "Couldn't check the cloud cache, so batch processing was not started",
     "noPending": "No files waiting to be processed",
@@ -1581,7 +1627,7 @@
       "source": "Source: {{chapter}}"
     },
     "ask": {
-      "hint": "Answers are based only on this book's chapter summaries; each question calls the model once.",
+      "hint": "Answers are based on source passages and chapter summaries of this book (summaries only when the source is unavailable); each question calls the model once.",
       "empty": "Try: What is the core argument of this book? What does a given concept mean?",
       "clear": "Clear",
       "thinking": "Thinking…",
@@ -1686,5 +1732,50 @@
     "unavailableToast": "Original unavailable: {{reason}}",
     "unmappedToast": "No original chapter matches this one.",
     "chapterOnly": "Located to the chapter only: the quote was not found in the original."
+  },
+  "regen": {
+    "running": "Regenerating…",
+    "nothing": "Nothing to do: no matching original chapter, no previous version, or no failed chapters.",
+    "failed": "Regeneration failed; the existing version is kept",
+    "done": "Done",
+    "cancelled": "Cancelled",
+    "localOnly": "Saved on this device only: the cloud summary had no version tag or was just changed elsewhere, so it was not overwritten.",
+    "lostNotes": "{{count}} highlight(s) can no longer be located (notes are kept; see the Notes tab)",
+    "provenance": "Model {{model}}",
+    "provenanceInstruction": "Instruction: {{text}}",
+    "provenanceUnknown": "Source not recorded",
+    "button": "Regenerate chapter",
+    "compare": "Compare with previous",
+    "compareTitle": "\"{{title}}\": current vs previous",
+    "current": "Current",
+    "previous": "Previous",
+    "rollback": "Roll back to previous",
+    "dialog": {
+      "title": "Regenerate \"{{title}}\"",
+      "instruction": "Add an instruction (optional)",
+      "instructionPlaceholder": "e.g. more detail; focus on the argument",
+      "instructionHint": "{{n}}/{{max}} chars. Affects this chapter only; the prompt template is unchanged",
+      "notes": "This chapter has {{count}} highlight(s); any that cannot be located afterwards are kept and marked as lost",
+      "confirm": "Confirm and generate",
+      "cancel": "Cancel"
+    },
+    "block": {
+      "processing": "The book is being processed; regenerate when it finishes",
+      "busy": "Another regeneration is running",
+      "loading": "Loading the original; you can confirm once it is ready",
+      "unavailable": "Original unavailable: {{reason}}",
+      "unmapped": "No matching original chapter"
+    },
+    "failedBar": "{{count}} chapter(s) failed",
+    "retryFailed": "Retry failed chapters only",
+    "failedTitle": "Retry {{count}} failed chapter(s)",
+    "failedBody": "Only failed chapters are sent to the model; successful ones are untouched. Book-level steps are not rerun automatically and will be marked as based on older chapters.",
+    "stepTitle": {
+      "connections": "Regenerate chapter connections",
+      "overall": "Regenerate book overview"
+    },
+    "stepBody": "Only this step is called; chapter summaries are untouched.",
+    "staleStep": "Based on older chapters: chapter summaries have changed",
+    "staleRetry": "Regenerate from current chapters"
   }
 }

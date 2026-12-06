@@ -7,6 +7,7 @@
 #        APP_PASSWORD   共享登录密码（正式环境必填；未配置时公网一律 503，只有本机可用缺省 123456a）
 #        SESSION_SECRET 可选，缺省由 APP_PASSWORD 派生；改密码会使所有会话失效
 #        ALLOWED_ORIGINS 可选，逗号分隔的额外 CORS 白名单
+#        RATE_LIMIT_AI_PER_MIN / RATE_LIMIT_DAV_PER_MIN 可选，代理每 IP 每分钟上限（缺省 3000，0 关闭；isolate 内存软上限）
 #   3. `wrangler pages deploy dist`
 
 name = "fast-read"

@@ -9,7 +9,7 @@ import { BaseAIProvider } from './baseProvider'
 import { logger } from '../../lib/logger'
 import { stripThinking } from './stripThinking'
 import { anthropicReasoningParams, isUnsupportedParamError } from './reasoning'
-import { isEventStream, parseAnthropicStream } from './streamParse'
+import { anthropicInputTokens, isEventStream, parseAnthropicStream } from './streamParse'
 import { isStructuredFormatError } from './structured'
 import { MAX_CAP_BACKOFFS, estimatePromptTokens, isTemperatureParamError, nextOutputCap, type LearnedParams } from './outputBudget'
 
@@ -125,8 +125,9 @@ export class AnthropicProvider extends BaseAIProvider {
         .filter((block) => block.type === 'text' && typeof block.text === 'string')
         .map((block) => block.text)
         .join('')
-      const total = (Number(data.usage?.input_tokens) || 0) + (Number(data.usage?.output_tokens) || 0)
-      if (total > 0) this.recordTokenUsage(total)
+      const input = anthropicInputTokens(data.usage)
+      const total = (Number(input) || 0) + (Number(data.usage?.output_tokens) || 0)
+      this.recordUsage(data.usage ? { prompt: input, completion: data.usage.output_tokens } : undefined)
       return {
         content: stripThinking(content),
         tokenCount: total || undefined,
@@ -137,7 +138,7 @@ export class AnthropicProvider extends BaseAIProvider {
     // 流式：逐块累加 text delta；thinking 块不进正文（解析器只取 content_block_delta 的 text）
     const stream = await parseAnthropicStream(response)
     const total = stream.usage?.total
-    if (total && total > 0) this.recordTokenUsage(total)
+    this.recordUsage(stream.usage)
     return {
       content: stripThinking(stream.content),
       tokenCount: total || undefined,

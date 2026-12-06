@@ -15,7 +15,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { formatFileSize } from '../../../utils/file'
 import { extOf } from '../webdav/fileListUtils'
 import { BatchCostEstimate } from './BatchCostEstimate'
-import { isBatchBook, type useBatchFileSelection } from './useBatchFileSelection'
+import { findStemConflicts } from './stemConflicts'
+import { isBatchBook,type useBatchFileSelection } from './useBatchFileSelection'
 
 export interface BatchOptions {
   maxFiles: number
@@ -37,6 +38,7 @@ export function BatchFileTab({ selection: sel, options, onOptionsChange }: Batch
   const { t } = useTranslation()
   const entries = sel.files.filter((f) => f.type === 'directory' || isBatchBook(f))
   const bookCount = entries.filter((f) => f.type === 'file').length
+  const stemConflicts = findStemConflicts(sel.selectedFiles)
 
   return (
     <ScrollArea className="flex-1 min-h-0">
@@ -118,6 +120,9 @@ export function BatchFileTab({ selection: sel, options, onOptionsChange }: Batch
                               <FolderOpen className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
                             ) : extOf(file.basename) === '.pdf' ? (
                               <Book className="h-4 w-4 text-destructive shrink-0" aria-hidden="true" />
+                            ) : ['.txt', '.md', '.markdown'].includes(extOf(file.basename)) ? (
+                              // 纯文本：与书库 / WebDAV 浏览器同款（灰色文档图标）
+                              <FileText className="h-4 w-4 text-muted-foreground shrink-0" aria-hidden="true" />
                             ) : (
                               <FileText className="h-4 w-4 text-info shrink-0" aria-hidden="true" />
                             )}
@@ -207,6 +212,12 @@ export function BatchFileTab({ selection: sel, options, onOptionsChange }: Batch
             </Badge>
           </div>
         </div>
+
+        {stemConflicts.length > 0 && (
+          <p className="t-note text-warning break-words" role="status" data-testid="batch-stem-conflict">
+            {t('batch.stemConflict', { names: stemConflicts.join('、') })}
+          </p>
+        )}
 
         <BatchCostEstimate
           files={(options.maxFiles > 0 ? sel.selectedFiles.slice(0, options.maxFiles) : sel.selectedFiles).map((f) => ({

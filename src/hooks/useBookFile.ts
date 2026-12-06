@@ -19,6 +19,15 @@ import { applyTocRestructure } from '@/services/epub/tocLevelResolver'
 import type { PdfReadProgress, PdfReadReport } from '@/services/pdfProcessor'
 import { safeRunPreflight, type PreflightReport } from '@/services/preflight/report'
 import {
+  asExtractionVersion,
+  resolveExtractionVersion,
+  setActiveExtractionVersion,
+  type CloudRecord,
+  type ExtractionVersion,
+} from '@/services/extraction/version'
+import { readLocalEvidence } from '@/services/extraction/localMark'
+import {
+  applyExtractionVersion,
   createProcessor,
   extractionArgs,
   releaseBookResources,
@@ -78,8 +87,31 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
   const [bookData, setBookData] = useState<{ title: string; author: string } | null>(null)
   const [fullBookData, setFullBookData] = useState<AnyBookData | null>(null)
   const [selectedChapters, setSelectedChapters] = useState<Set<string>>(new Set())
-  const [cloud, setCloud] = useState<CloudCacheState>(EMPTY_CLOUD)
+  const [cloud, setCloudState] = useState<CloudCacheState>(EMPTY_CLOUD)
   const [isCheckingCloudCache, setIsCheckingCloudCache] = useState(false)
+  /** 当前章节用的提取版本（纯文本 / 未提取为 null） */
+  const [extractionVersion, setExtractionVersion] = useState<ExtractionVersion | null>(null)
+  /**
+   * 云端结果的三态（提取版本据此决定）：同步记在 ref 里，因为选书后「查云端 → 提取」是连着调用的，等不到重渲染。
+   * 没查过 / 查不到都是 unknown（按版本 1，宁可旧规则也不悄悄重付费）
+   */
+  const cloudRecordRef = useRef<CloudRecord>({ status: 'unknown' })
+  /** 用户在确认框里为本书明确选择的版本（只有「按新规则重新提取」会设） */
+  const forcedVersionRef = useRef<ExtractionVersion | null>(null)
+  const noteCloudFound = useCallback((metadata: ProcessingMetadata | null | undefined) => {
+    const version = asExtractionVersion(metadata?.extractionVersion)
+    cloudRecordRef.current = { status: 'found', version }
+    // 只有云端结果、还没提取原文时，重新上传也要带上云端记录的版本
+    if (version) setActiveExtractionVersion(version)
+  }, [])
+  /** 对外的 setCloud：直接给值时同步更新云端三态（历史 / 书库从云端加载时走这里） */
+  const setCloud = useCallback(
+    (next: CloudCacheState | ((prev: CloudCacheState) => CloudCacheState)) => {
+      if (typeof next !== 'function' && (next.content || next.metadata)) noteCloudFound(next.metadata)
+      setCloudState(next)
+    },
+    [noteCloudFound]
+  )
 
   const processorRef = useRef<BookProcessor | null>(null)
   const extractionRef = useRef<AbortController | null>(null)
@@ -128,10 +160,15 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
     setFullBookData(null)
     setSelectedChapters(new Set())
     setCloud(EMPTY_CLOUD)
-  }, [])
+    cloudRecordRef.current = { status: 'unknown' }
+    forcedVersionRef.current = null
+    setExtractionVersion(null)
+    setActiveExtractionVersion(null)
+  }, [setCloud])
 
   const extractChapters = useCallback(
-    async (overrideFile?: File) => {
+    /** forceVersion：用户在确认框里明确选择「按新规则重新提取」时才传 */
+    async (overrideFile?: File, forceVersion?: ExtractionVersion) => {
       const targetFile = overrideFile || file
       if (!targetFile) return
       const generation = generationRef.current.current
@@ -160,10 +197,21 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
           )
         }
         let result: AnyBookData & { chapters: ChapterData[] }
+        // 有处理记录的书沿用记录的提取版本（缺记录按版本 1），新书用当前版本
+        // 用户为这本书选过新规则：之后改选项重新取章也保持（换书时清掉）
+        if (forceVersion) forcedVersionRef.current = forceVersion
+        const version: ExtractionVersion | null = !format
+          ? null
+          : (forcedVersionRef.current ??
+            resolveExtractionVersion({
+              cloud: cloudRecordRef.current,
+              ...(await readLocalEvidence(await getBookId(targetFile))),
+            }))
         if (format === 'pdf') {
           const pdfProcessor = await createProcessor('pdf')
           processor = pdfProcessor
           result = await pdfProcessor.extractBookData(targetFile, ...extractionArgs(processingOptions), {
+            extractionVersion: version ?? undefined,
             signal: controller.signal,
             onProgress: (progress) => updatePdfImport({ progress }),
             onReport: (report) => {
@@ -174,6 +222,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
         } else if (format === 'epub') {
           processor = await createProcessor('epub')
           applyTocRestructure(processor, processingOptions.epubTocRestructure !== false)
+          applyExtractionVersion(processor, version)
           result = await processor.extractBookData(targetFile, ...extractionArgs(processingOptions))
         } else {
           // .txt / .md：没有解析器，正文就是文件本身（批量处理一直是这么做的）
@@ -199,6 +248,8 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
 
         setFullBookData(result)
         setExtractedChapters(result.chapters)
+        setExtractionVersion(version)
+        setActiveExtractionVersion(version)
         setBookData({ title: result.title, author: result.author })
         // 提取预检：只判断不改文本；空章与乱码章默认不勾选，预检本身失败不挡路
         const report = safeRunPreflight({
@@ -249,6 +300,8 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
       const isStale = () => !generationRef.current.isCurrent(generation)
       setCloud(EMPTY_CLOUD)
       cloudCacheKeyRef.current = fileName
+      // 提取版本的云端证据：没开 WebDAV = 确知没有；开了却没连上 = 不明
+      cloudRecordRef.current = { status: webdavEnabled ? 'unknown' : 'missing' }
       if (!webdavEnabled || !webdavService.isInitialized()) return false
 
       const markUnknown = () => {
@@ -258,7 +311,11 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
       setIsCheckingCloudCache(true)
       try {
         const status = await cloudCacheService.checkCacheStatus(fileName)
-        if (isStale() || status === 'missing') return false
+        if (isStale()) return false
+        if (status === 'missing') {
+          cloudRecordRef.current = { status: 'missing' }
+          return false
+        }
         if (status === 'unknown') {
           markUnknown()
           return false
@@ -287,7 +344,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
         if (!isStale()) setIsCheckingCloudCache(false)
       }
     },
-    [webdavEnabled, t, generationRef]
+    [webdavEnabled, t, generationRef, setCloud]
   )
 
   const handleChapterSelect = useCallback((chapterId: string, checked: boolean) => {
@@ -322,6 +379,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
     cloud,
     setCloud,
     isCheckingCloudCache,
+    extractionVersion,
     cloudCacheKeyRef,
     getBookId,
     resetFile,

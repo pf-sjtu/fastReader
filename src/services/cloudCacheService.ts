@@ -58,6 +58,8 @@ export interface ProcessingMetadata {
   isPartial?: boolean
   /** 阅读目的预设 id（skim/argument/action/critique）；不指定时省略 */
   readingPurpose?: string
+  /** 正文提取规则版本（PDF / EPUB）；没有记录的旧文件按版本 1 */
+  extractionVersion?: number
 }
 
 

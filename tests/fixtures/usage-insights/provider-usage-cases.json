@@ -1,0 +1,123 @@
+{
+  "_说明": "四个服务商的流式 / 非流式响应样例与期望的用量分项。json 是一次性响应；events 是流（openai / anthropic / gemini 用 SSE，ollama 用 NDJSON）。onlyTotal 为 true 表示只有总数、不拆分；expect 为 null 表示不上报。",
+  "cases": [
+    {
+      "name": "openai 流式：末块带 usage",
+      "provider": "openai",
+      "events": [
+        { "choices": [{ "delta": { "content": "本章" } }] },
+        { "choices": [{ "delta": {}, "finish_reason": "stop" }] },
+        { "choices": [], "usage": { "prompt_tokens": 1200, "completion_tokens": 300, "total_tokens": 1500 } }
+      ],
+      "expect": { "input": 1200, "output": 300, "total": 1500, "onlyTotal": false }
+    },
+    {
+      "name": "openai 非流式：带分项",
+      "provider": "openai",
+      "json": {
+        "choices": [{ "message": { "content": "本章" }, "finish_reason": "stop" }],
+        "usage": { "prompt_tokens": 80, "completion_tokens": 20, "total_tokens": 100 }
+      },
+      "expect": { "input": 80, "output": 20, "total": 100, "onlyTotal": false }
+    },
+    {
+      "name": "openai 非流式：网关只给 total_tokens",
+      "provider": "openai",
+      "json": {
+        "choices": [{ "message": { "content": "本章" }, "finish_reason": "stop" }],
+        "usage": { "total_tokens": 1500 }
+      },
+      "expect": { "input": 0, "output": 0, "total": 1500, "onlyTotal": true }
+    },
+    {
+      "name": "anthropic 流式：message_start 带输入，message_delta 带输出",
+      "provider": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 500, "output_tokens": 1 } } },
+        { "type": "content_block_delta", "delta": { "type": "text_delta", "text": "本章" } },
+        { "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 120 } }
+      ],
+      "expect": { "input": 500, "output": 120, "total": 620, "onlyTotal": false }
+    },
+    {
+      "name": "anthropic 非流式",
+      "provider": "anthropic",
+      "json": {
+        "content": [{ "type": "text", "text": "本章" }],
+        "stop_reason": "end_turn",
+        "usage": { "input_tokens": 100, "output_tokens": 20 }
+      },
+      "expect": { "input": 100, "output": 20, "total": 120, "onlyTotal": false }
+    },
+    {
+      "name": "gemini 流式：thinking token 计入输出（total - prompt）",
+      "provider": "gemini",
+      "events": [
+        {
+          "candidates": [{ "content": { "parts": [{ "text": "本章" }] }, "finishReason": "STOP" }],
+          "usageMetadata": { "promptTokenCount": 1000, "candidatesTokenCount": 200, "thoughtsTokenCount": 300, "totalTokenCount": 1500 }
+        }
+      ],
+      "expect": { "input": 1000, "output": 500, "total": 1500, "onlyTotal": false }
+    },
+    {
+      "name": "gemini 非流式：有 prompt 与 candidates，无 total",
+      "provider": "gemini",
+      "json": {
+        "candidates": [{ "content": { "parts": [{ "text": "本章" }] }, "finishReason": "STOP" }],
+        "usageMetadata": { "promptTokenCount": 70, "candidatesTokenCount": 30 }
+      },
+      "expect": { "input": 70, "output": 30, "total": 100, "onlyTotal": false }
+    },
+    {
+      "name": "gemini 非流式：只有 totalTokenCount",
+      "provider": "gemini",
+      "json": {
+        "candidates": [{ "content": { "parts": [{ "text": "本章" }] }, "finishReason": "STOP" }],
+        "usageMetadata": { "totalTokenCount": 10 }
+      },
+      "expect": { "input": 0, "output": 0, "total": 10, "onlyTotal": true }
+    },
+    {
+      "name": "ollama 流式：done 帧带 prompt_eval_count / eval_count",
+      "provider": "ollama",
+      "events": [
+        { "message": { "content": "本章" }, "done": false },
+        { "message": { "content": "" }, "done": true, "done_reason": "stop", "prompt_eval_count": 400, "eval_count": 60 }
+      ],
+      "expect": { "input": 400, "output": 60, "total": 460, "onlyTotal": false }
+    },
+    {
+      "name": "ollama 非流式（网关忽略 stream:true）",
+      "provider": "ollama",
+      "json": { "message": { "content": "本章" }, "done": true, "done_reason": "stop", "prompt_eval_count": 40, "eval_count": 6 },
+      "expect": { "input": 40, "output": 6, "total": 46, "onlyTotal": false }
+    },
+    {
+      "name": "ollama 非流式：没有任何计数则不上报",
+      "provider": "ollama",
+      "json": { "message": { "content": "本章" }, "done": true },
+      "expect": null
+    },
+    {
+      "name": "anthropic 非流式：命中提示缓存时，输入 = input + 缓存读 + 缓存写（不低估）",
+      "provider": "anthropic",
+      "json": {
+        "content": [{ "type": "text", "text": "本章" }],
+        "stop_reason": "end_turn",
+        "usage": { "input_tokens": 50, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 50, "output_tokens": 20 }
+      },
+      "expect": { "input": 1000, "output": 20, "total": 1020, "onlyTotal": false }
+    },
+    {
+      "name": "anthropic 流式：message_start 的缓存读写计入输入",
+      "provider": "anthropic",
+      "events": [
+        { "type": "message_start", "message": { "usage": { "input_tokens": 10, "cache_read_input_tokens": 490, "output_tokens": 1 } } },
+        { "type": "content_block_delta", "delta": { "text": "本章" } },
+        { "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 120 } }
+      ],
+      "expect": { "input": 500, "output": 120, "total": 620, "onlyTotal": false }
+    }
+  ]
+}

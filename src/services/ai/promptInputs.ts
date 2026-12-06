@@ -130,17 +130,19 @@ export function quizVars(bookTitle: string, count: number, chapters: unknown[]):
   ]
 }
 
-/** 问书：{{bookTitle}} {{overallSummary}} {{context}} {{history}} {{question}} */
+/** 问书：{{bookTitle}} {{overallSummary}} {{excerpts}} {{context}} {{history}} {{question}} */
 export function askVars(
   bookTitle: string,
   overallSummary: string,
   context: string,
   history: string,
-  question: string
+  question: string,
+  excerpts = ''
 ): PromptVar[] {
   return [
     bookTitleVar(bookTitle),
     { name: 'overallSummary', label: '全书总结', value: overallSummary || '（无）' },
+    { name: 'excerpts', label: '原文片段', value: excerpts || '（本轮没有可用的原文片段，只能依据总结）' },
     { name: 'context', label: '相关章节', value: context || '（没有检索到相关章节）' },
     { name: 'history', label: '此前对话', value: history || '（无）' },
     { name: 'question', label: '读者的问题', value: question },

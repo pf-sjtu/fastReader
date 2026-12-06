@@ -9,20 +9,20 @@
 
 ## 2. 代理限速
 
-- [ ] 2.1 从一次真实批量处理（浏览器网络面板或 Pages 日志）统计 `/api/ai` 与 `/api/dav` 每分钟峰值，回填 `design.md`；默认阈值不足峰值 2 倍则上调
-- [ ] 2.2 新增 `functions/_lib/rateLimit.js`（固定窗口、可注入时钟、键数上限），单测覆盖窗口重置与有界
-- [ ] 2.3 `/api/ai`、`/api/dav` 接入；读取 `RATE_LIMIT_AI_PER_MIN` / `RATE_LIMIT_DAV_PER_MIN`
-- [ ] 2.4 `tests/securityRateLimit.test.ts`：超限、恢复、多 IP、零存储写入、关闭、合法批量模拟、计数表有界
-- [ ] 2.5 前端回归：代理 429 + `Retry-After` 被归为限流并重试（`tests/aiRetry.test.ts` 补一例）
-- [ ] 2.6 `docs/deploy.md` 写明限速是 isolate 级软上限，并列出可选的 Cloudflare 侧方案（自定义域名 WAF 规则）
+- [ ] 2.1 从一次真实批量处理（浏览器网络面板或 Pages 日志）统计 `/api/ai` 与 `/api/dav` 每分钟峰值，回填 `design.md`；默认阈值不足峰值 2 倍则上调（需真实批量日志；默认值 3000 沿用 design 推算，未实测）
+- [x] 2.2 新增 `functions/_lib/rateLimit.js`（固定窗口、可注入时钟、键数上限），单测覆盖窗口重置与有界
+- [x] 2.3 `/api/ai`、`/api/dav` 接入；读取 `RATE_LIMIT_AI_PER_MIN` / `RATE_LIMIT_DAV_PER_MIN`
+- [x] 2.4 `tests/securityRateLimit.test.ts`：超限、恢复、多 IP、零存储写入、关闭、合法批量模拟、计数表有界
+- [x] 2.5 前端回归：代理 429 + `Retry-After` 被归为限流并重试（`tests/aiRetry.test.ts` 补一例）
+- [x] 2.6 `docs/deploy.md` 写明限速是 isolate 级软上限，并列出可选的 Cloudflare 侧方案（自定义域名 WAF 规则）
 
 ## 3. 响应头
 
-- [ ] 3.1 `public/_headers` 加 HSTS 与 Permissions-Policy；中间件 `securityHeaders` 同步
-- [ ] 3.2 `tests/securityHeaders.test.ts`：解析 `_headers` 并断言取值；中间件响应断言
-- [ ] 3.3 用 `tests/tour/richDemo/serve.mjs` 起生产构建，在真实浏览器验证全屏、复制与 html 沙箱块仍可用
+- [x] 3.1 `public/_headers` 加 HSTS 与 Permissions-Policy；中间件 `securityHeaders` 同步
+- [x] 3.2 `tests/securityHeaders.test.ts`：解析 `_headers` 并断言取值；中间件响应断言
+- [ ] 3.3 用 `tests/tour/richDemo/serve.mjs` 起生产构建，在真实浏览器验证全屏、复制与 html 沙箱块仍可用（需浏览器实测）
 
 ## 4. 收尾
 
-- [ ] 4.1 `pnpm test`、`pnpm check:functions`、`pnpm build` 通过
-- [ ] 4.2 更新项目 `AGENTS.md` 的 Deployment / Auth 段落（漏配即 503、限速与环境变量、响应头）
+- [ ] 4.1 `pnpm test`、`pnpm check:functions`、`pnpm build` 通过（全量由主代理统一跑）
+- [x] 4.2 更新项目 `AGENTS.md` 的 Deployment / Auth 段落（漏配即 503、限速与环境变量、响应头）

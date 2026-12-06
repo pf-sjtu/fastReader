@@ -5,8 +5,16 @@ import { jsonResponse } from './_lib/origin.js'
 
 const PUBLIC_API_PREFIXES = ['/api/auth/']
 
+// 与 public/_headers 的 /* 规则取值一致（tests/securityHeaders.test.ts 守卫）。
+// 不带 includeSubDomains / preload：自定义域名的其它子域不归本项目管
+export const HSTS = 'max-age=31536000'
+export const PERMISSIONS_POLICY =
+  'camera=(), microphone=(), geolocation=(), payment=(), usb=(), fullscreen=(self), clipboard-write=(self)'
+
 function securityHeaders(headers) {
   const next = new Headers(headers)
+  if (!next.has('Strict-Transport-Security')) next.set('Strict-Transport-Security', HSTS)
+  if (!next.has('Permissions-Policy')) next.set('Permissions-Policy', PERMISSIONS_POLICY)
   if (!next.has('X-Content-Type-Options')) next.set('X-Content-Type-Options', 'nosniff')
   if (!next.has('Referrer-Policy')) next.set('Referrer-Policy', 'strict-origin-when-cross-origin')
   return next

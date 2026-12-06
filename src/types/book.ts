@@ -17,6 +17,27 @@ export interface Chapter {
   meta?: ChapterMeta
   /** 质量闸：仍有格式/长度问题时为 'warn'（已做过一次定向重写） */
   quality?: 'warn'
+  /** 逐章来源（云端旁路的可选字段）；旧书没有 = 「未记录」 */
+  provenance?: ChapterProvenance
+  /** 原文章标识（云端旁路还原 / 单章重生成时写入），供映射的哈希一级使用 */
+  source?: { id: string; hash: string }
+}
+
+/** 一章结果是怎么来的：模型、提示词指纹、生成时间、指示（若有） */
+export interface ChapterProvenance {
+  model: string
+  /** 章节提示词（含附加说明与指示）文本的 SHA-256 前 16 位 */
+  promptFp: string
+  /** 毫秒时间戳 */
+  at: number
+  instruction?: string
+}
+
+/** 书级产物生成时所用「可用章节总结」的指纹（缺失 = 不判过期） */
+export interface BookStepsFp {
+  connections?: string
+  overall?: string
+  charts?: string
 }
 
 export interface BookSummary {
@@ -28,6 +49,10 @@ export interface BookSummary {
   /** 关键图表结构化数据（实体关系 + 时间线等） */
   charts?: BookCharts | null
   chartsError?: string | null
+  /** 生成这份结果的模型（云端 MD 头部写它，而不是同步那一刻的配置）；缺失时退回当前配置 */
+  model?: string
+  /** 关联 / 综述 / 图表各自生成时的章节总结指纹 */
+  stepsFp?: BookStepsFp
 }
 
 export interface BookMindMap {

@@ -14,6 +14,7 @@ import {
   corsHeaders,
   withCors,
 } from '../../_lib/origin.js'
+import { checkProxyRate } from '../../_lib/rateLimit.js'
 import { resolveWebdav } from '../../_lib/upstream.js'
 
 // 请求体上限（字节），超限返回 413，防止 Worker 内存被打满
@@ -116,6 +117,9 @@ export async function onRequest(context) {
   if (origin && !isAllowedOrigin(origin, requestOrigin, allowedOrigins) && !isSameOriginRequest(request, origin)) {
     return proxyError('Origin not allowed', 403, cors)
   }
+
+  const limited = checkProxyRate(request, env, 'dav', 'RATE_LIMIT_DAV_PER_MIN', cors)
+  if (limited) return limited
 
   const url = new URL(request.url)
   const headerPath = request.headers.get('X-WebDAV-Path') || ''

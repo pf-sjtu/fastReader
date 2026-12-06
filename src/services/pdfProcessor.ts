@@ -5,6 +5,10 @@ import { matchesSkipChapterTitle } from './constants'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import { ConcurrencyLimiter } from '../utils/async'
 import { logger } from '../lib/logger'
+import { buildPageLayout, type PageLayout } from './pdf/textLayout'
+import { prepareBody } from './pdf/paragraphs'
+import { chaptersByGroups, chaptersByHeadings, chaptersFromOutline, destinationTop } from './pdf/chapters'
+import { LEGACY_EXTRACTION_VERSION, type ExtractionVersion } from './extraction/version'
 
 if (typeof window !== 'undefined') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
@@ -34,6 +38,11 @@ export interface PdfReadOptions {
   signal?: AbortSignal
   onProgress?: (progress: PdfReadProgress) => void
   onReport?: (report: PdfReadReport) => void
+  /**
+   * 正文提取规则版本：1 = 文本项空格拼接（规则变更前，缺省，已处理的书靠它命中缓存）；
+   * 2 = 行 / 段重建、去页眉页脚、双栏、断词、脚注外移、目录页内切分（src/services/pdf/）
+   */
+  extractionVersion?: ExtractionVersion
 }
 
 function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -61,6 +70,8 @@ export interface ChapterData {
   startPage?: number
   endPage?: number
   pageIndex?: number
+  /** 提取版本 2：每段起始页号（与正文段落一一对应，供溯源细化到段） */
+  paragraphPages?: number[]
 }
 
 type PdfMetadataInfo = {
@@ -248,25 +259,66 @@ export class PdfProcessor {
         progress.phase = phase
         onProgress?.({ ...progress })
       }
-      const readPage = async (pageNum: number): Promise<string> => {
-        signal?.throwIfAborted()
-        if (pageResults.has(pageNum)) return pageResults.get(pageNum) ?? ''
-        const result = await abortable(this.readPageText(pdf, pageNum, signal), signal)
-        signal?.throwIfAborted()
+      const record = (pageNum: number, result: string | null) => {
         pageResults.set(pageNum, result)
         progress.attemptedPages++
         if (result === null) progress.failedPages++
         else if (result) progress.textPages++
         else progress.emptyPages++
         publish('reading')
+      }
+      const readPage = async (pageNum: number): Promise<string> => {
+        signal?.throwIfAborted()
+        if (pageResults.has(pageNum)) return pageResults.get(pageNum) ?? ''
+        const result = await abortable(this.readPageText(pdf, pageNum, signal), signal)
+        signal?.throwIfAborted()
+        record(pageNum, result)
         return result ?? ''
       }
       publish('outline')
 
       logger.debug(`📚 [DEBUG] 开始提取PDF内容，总页数: ${totalPages}`)
 
-      // 首先尝试使用PDF的outline（书签/目录）来获取章节
-      try {
+      // 提取版本 2：先读全书版面（页眉页脚要全书统计），再按目录 / 页首标题 / 固定页数切章
+      const version = options?.extractionVersion ?? LEGACY_EXTRACTION_VERSION
+      if (version === 2) {
+        const layouts: Array<PageLayout | null> = new Array(totalPages).fill(null)
+        const limiter = new ConcurrencyLimiter(3)
+        await Promise.all(
+          Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) =>
+            limiter.execute(async () => {
+              signal?.throwIfAborted()
+              const layout = await abortable(this.readPageLayout(pdf, pageNum, signal), signal)
+              signal?.throwIfAborted()
+              layouts[pageNum - 1] = layout
+              record(pageNum, layout === null ? null : layout.lines.map((l) => l.text).join('\n'))
+            })
+          )
+        )
+        publish('grouping')
+        const pages = prepareBody(layouts)
+        let targets: Awaited<ReturnType<PdfProcessor['extractChaptersFromOutline']>> = []
+        try {
+          const outline = await abortable(pdf.getOutline(), signal)
+          if (outline?.length) {
+            targets = await abortable(
+              this.extractChaptersFromOutline(pdf, outline, 0, maxSubChapterDepth, chapterNamingMode, Math.max(outline.length, 50), true),
+              signal
+            )
+          }
+        } catch (outlineError) {
+          signal?.throwIfAborted()
+          logger.warn(`⚠️ [DEBUG] 无法获取PDF目录:`, outlineError)
+        }
+        const smart = chapterDetectionMode === 'smart' || (chapterDetectionMode !== 'normal' && useSmartDetection)
+        let v2 = chaptersFromOutline(pages, targets, (title) => skipNonEssentialChapters && this.shouldSkipChapter(title))
+        if (v2.length === 0 && smart) v2 = chaptersByHeadings(pages)
+        if (v2.length === 0) v2 = chaptersByGroups(pages, PDF_PAGES_PER_GROUP)
+        chapters.push(...v2)
+      }
+
+      // 首先尝试使用PDF的outline（书签/目录）来获取章节（版本 1）
+      if (version === 1) try {
         const outline = await abortable(pdf.getOutline(), signal)
         logger.debug(`📚 [DEBUG] 获取到PDF目录:`, outline)
         if (outline && outline.length > 0) {
@@ -328,8 +380,8 @@ export class PdfProcessor {
         logger.warn(`⚠️ [DEBUG] 无法获取PDF目录:`, outlineError)
       }
 
-      // 如果没有从outline获取到章节，使用备用方法
-      if (chapters.length === 0) {
+      // 如果没有从outline获取到章节，使用备用方法（版本 1；版本 2 的兜底已在上面完成）
+      if (version === 1 && chapters.length === 0) {
         logger.debug(`📖 [DEBUG] 使用备用分章节方法，智能检测: ${useSmartDetection}`)
 
         // 获取所有页面的文本内容（使用并发控制）
@@ -416,14 +468,14 @@ export class PdfProcessor {
     }
   }
 
-  private async extractChaptersFromOutline(pdf: PDFDocumentProxy, outline: PdfOutlineItem[], currentDepth: number = 0, maxDepth: number = 0, chapterNamingMode: 'auto' | 'numbered' = 'auto', totalChapters: number = 99): Promise<{ title: string, pageIndex: number }[]> {
-    const chapterInfos: { title: string, pageIndex: number }[] = []
+  private async extractChaptersFromOutline(pdf: PDFDocumentProxy, outline: PdfOutlineItem[], currentDepth: number = 0, maxDepth: number = 0, chapterNamingMode: 'auto' | 'numbered' = 'auto', totalChapters: number = 99, withTop = false): Promise<{ title: string, pageIndex: number, top: number | null }[]> {
+    const chapterInfos: { title: string, pageIndex: number, top: number | null }[] = []
 
     for (let i = 0; i < outline.length; i++) {
       const item = outline[i]
       try {
         if (item.items && item.items.length > 0 && maxDepth > 0 && currentDepth < maxDepth) {
-          const subChapters = await this.extractChaptersFromOutline(pdf, item.items, currentDepth + 1, maxDepth, chapterNamingMode, totalChapters)
+          const subChapters = await this.extractChaptersFromOutline(pdf, item.items, currentDepth + 1, maxDepth, chapterNamingMode, totalChapters, withTop)
           chapterInfos.push(...subChapters)
         } else if (item.dest) {
           // 根据章节命名模式生成标题
@@ -436,7 +488,11 @@ export class PdfProcessor {
           
           chapterInfos.push({
             title: chapterTitle,
-            pageIndex: await this.getDestinationPageIndex(pdf, item.dest)
+            pageIndex: await this.getDestinationPageIndex(pdf, item.dest),
+            // 页内纵坐标只有版本 2 使用（版本 1 不多发请求，仍按整页划分）
+            top: withTop
+              ? destinationTop(typeof item.dest === 'string' ? await pdf.getDestination(item.dest).catch(() => null) : item.dest)
+              : null
           })
 
           logger.debug(`📖 [DEBUG] 章节: "${item.title}" -> 第${chapterInfos[chapterInfos.length - 1].pageIndex + 1}页`)
@@ -484,6 +540,24 @@ export class PdfProcessor {
         signal?.throwIfAborted()
         const textContent = await page.getTextContent()
         return this.extractTextFromItems(textContent.items)
+      } finally {
+        page.cleanup?.()
+      }
+    } catch (error) {
+      if (!signal?.aborted) logger.warn(`⚠️ [DEBUG] 跳过第${pageNum}页:`, error)
+      return null
+    }
+  }
+
+  /** 提取版本 2：一页的版面（行记录）；读取失败返回 null */
+  private async readPageLayout(pdf: PDFDocumentProxy, pageNum: number, signal?: AbortSignal): Promise<PageLayout | null> {
+    try {
+      const page = await pdf.getPage(pageNum)
+      try {
+        signal?.throwIfAborted()
+        const textContent = await page.getTextContent()
+        const [x0, y0, x1, y1] = (page.view ?? [0, 0, 612, 792]) as number[]
+        return buildPageLayout(textContent.items, pageNum, [x0, y0, x1, y1])
       } finally {
         page.cleanup?.()
       }

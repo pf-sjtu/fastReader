@@ -9,8 +9,9 @@ import { coerceMeta, type ChapterMeta } from '@/services/prompts/chapterMeta'
 import { chapterHash } from '@/services/source/chapterHash'
 import { titlesCompatible } from '@/services/source/chapterMatch'
 import type { SourceRef } from '@/services/source/mapping'
-import type { Chapter } from '@/types/book'
+import type { BookStepsFp, Chapter, ChapterProvenance } from '@/types/book'
 import { isPlaceholderText } from '@/utils/resultStatus'
+import { coerceStepsFp } from '@/services/regeneration/fingerprint'
 
 export const META_SIDECAR_VERSION = 1
 
@@ -24,6 +25,8 @@ export interface MetaSidecarEntry {
   title: string
   meta?: ChapterMeta
   source?: SourceRef
+  /** 逐章来源（同样是向后兼容的可选字段，版本号不变） */
+  provenance?: ChapterProvenance
 }
 
 export interface MetaSidecar {
@@ -31,10 +34,12 @@ export interface MetaSidecar {
   /** 写入时 MD 里的章节总数：加载时章节数相同则可按序号对位，不再依赖标题 */
   count: number
   chapters: MetaSidecarEntry[]
+  /** 书级产物生成时的章节总结指纹（可选；缺失 = 不判过期） */
+  steps?: BookStepsFp
 }
 
 type SidecarChapter = Pick<Chapter, 'title'> &
-  Partial<Pick<Chapter, 'id' | 'meta' | 'content' | 'processed' | 'summary'>> & { source?: SourceRef }
+  Partial<Pick<Chapter, 'id' | 'meta' | 'content' | 'processed' | 'summary' | 'provenance'>> & { source?: SourceRef }
 
 /**
  * 刚处理完的章 id 是原文章 id（`chapter-N`）且带正文，按内容算 source；
@@ -50,15 +55,33 @@ function sourceOf(c: SidecarChapter): SourceRef | undefined {
  * 序号与章节总数按「写入云端 MD 的章」计——与 `formatUnifiedMarkdown` 同一过滤（失败 / 跳过占位章不写进 MD），
  * 否则中间有一章失败时后面的序号整体错位，source 会以最高可信的哈希级指到错的原文章
  */
-export function buildMetaSidecar(chapters: ReadonlyArray<SidecarChapter>): MetaSidecar | null {
+export function buildMetaSidecar(chapters: ReadonlyArray<SidecarChapter>, steps?: BookStepsFp): MetaSidecar | null {
   const written = chapters.filter((c) => !isPlaceholderText(c.summary))
   const entries = written.flatMap((c, index): MetaSidecarEntry[] => {
     const source = sourceOf(c)
-    if (!c.meta && !source) return []
-    return [{ index, title: c.title, ...(c.meta ? { meta: c.meta } : {}), ...(source ? { source } : {}) }]
+    if (!c.meta && !source && !c.provenance) return []
+    return [{
+      index,
+      title: c.title,
+      ...(c.meta ? { meta: c.meta } : {}),
+      ...(source ? { source } : {}),
+      ...(c.provenance ? { provenance: c.provenance } : {}),
+    }]
   })
-  if (!entries.length) return null
-  return { version: META_SIDECAR_VERSION, count: written.length, chapters: entries }
+  if (!entries.length && !steps) return null
+  return { version: META_SIDECAR_VERSION, count: written.length, chapters: entries, ...(steps ? { steps } : {}) }
+}
+
+/** 旁路里的来源：模型与时间必须合法，其余宽容 */
+export function coerceProvenance(raw: unknown): ChapterProvenance | undefined {
+  const p = raw as Partial<ChapterProvenance> | null | undefined
+  if (!p || typeof p !== 'object' || typeof p.model !== 'string' || typeof p.at !== 'number' || !Number.isFinite(p.at)) return undefined
+  return {
+    model: p.model,
+    promptFp: typeof p.promptFp === 'string' ? p.promptFp : '',
+    at: p.at,
+    ...(typeof p.instruction === 'string' && p.instruction ? { instruction: p.instruction } : {}),
+  }
 }
 
 function coerceSource(raw: unknown): SourceRef | undefined {
@@ -79,11 +102,19 @@ export function parseMetaSidecar(text: string | null | undefined): MetaSidecar |
     const chapters = raw.chapters.flatMap((c) => {
       const meta = coerceMeta(c?.meta) ?? undefined
       const source = coerceSource((c as { source?: unknown } | null)?.source)
-      return (meta || source) && Number.isInteger(c.index) && c.index >= 0
-        ? [{ index: c.index, title: typeof c.title === 'string' ? c.title : '', ...(meta ? { meta } : {}), ...(source ? { source } : {}) }]
+      const provenance = coerceProvenance((c as { provenance?: unknown } | null)?.provenance)
+      return (meta || source || provenance) && Number.isInteger(c.index) && c.index >= 0
+        ? [{
+            index: c.index,
+            title: typeof c.title === 'string' ? c.title : '',
+            ...(meta ? { meta } : {}),
+            ...(source ? { source } : {}),
+            ...(provenance ? { provenance } : {}),
+          }]
         : []
     })
-    return { version: META_SIDECAR_VERSION, count: Number.isInteger(raw.count) ? (raw.count as number) : -1, chapters }
+    const steps = coerceStepsFp(raw.steps)
+    return { version: META_SIDECAR_VERSION, count: Number.isInteger(raw.count) ? (raw.count as number) : -1, chapters, ...(steps ? { steps } : {}) }
   } catch {
     return null
   }
@@ -97,7 +128,7 @@ export function parseMetaSidecar(text: string | null | undefined): MetaSidecar |
 export function applyMetaSidecar<T extends Pick<Chapter, 'title' | 'meta'>>(
   chapters: readonly T[],
   sidecar: MetaSidecar | null
-): Array<T & { source?: SourceRef }> {
+): Array<T & { source?: SourceRef; provenance?: ChapterProvenance }> {
   if (!sidecar) return [...chapters]
   const sameShape = sidecar.count === chapters.length
   const byIndex = new Map(sidecar.chapters.map((c) => [c.index, c]))
@@ -106,6 +137,7 @@ export function applyMetaSidecar<T extends Pick<Chapter, 'title' | 'meta'>>(
     if (!hit) return ch
     if (!sameShape && !titlesCompatible(hit.title, ch.title)) return ch
     const withMeta = hit.meta && !ch.meta ? { ...ch, meta: hit.meta } : ch
-    return hit.source ? { ...withMeta, source: hit.source } : withMeta
+    const withSource = hit.source ? { ...withMeta, source: hit.source } : withMeta
+    return hit.provenance ? { ...withSource, provenance: hit.provenance } : withSource
   })
 }

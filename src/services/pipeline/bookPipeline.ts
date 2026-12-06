@@ -15,6 +15,7 @@ import { mapPoolOrdered } from '@/utils/async'
 import { prepareChapterInput } from '@/utils/chapterInput'
 import sharedStrings from '../prompts/config/shared-strings.json'
 import { composeChapterExtra, type ReadingPurpose } from '../prompts/readingPurpose'
+import { withInstruction } from '../regeneration/instruction'
 import { richBlockCount } from '@/lib/richBlocks'
 import { repairRichBlocks, type RepairAnswer, type RepairItem } from './richRepair'
 import { markChapterFailed, usableOrEmpty, promptChapters } from '@/utils/chapterResults'
@@ -108,6 +109,10 @@ export interface RunBookPipelineInput {
   customPrompt?: string
   /** 阅读目的预设：与补充提示词合成附加说明，预设在前 */
   readingPurpose?: ReadingPurpose
+  /** 单章重写的指示：接在附加说明之后（与缓存键同一拼法，见 regeneration/instruction） */
+  instruction?: string
+  /** 只跑章节阶段（单章重生成 / 补跑失败章）：不做任何书级步骤 */
+  chaptersOnly?: boolean
   concurrency?: number
   signal?: AbortSignal
   cache?: PipelineCache | null
@@ -173,7 +178,7 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
   input.onPhase?.('chapters', 0)
 
   /** 程序化清理 + 质量判定；过短/带问候语时只做一次带说明的定向重写，仍不达标则保留并标 warn */
-  const extra = composeChapterExtra(input.readingPurpose, input.customPrompt)
+  const extra = withInstruction(composeChapterExtra(input.readingPurpose, input.customPrompt), input.instruction)
   const summarizeWithQualityGate = async (
     title: string,
     content: string
@@ -311,6 +316,14 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
     warnings: [],
     isPartial: false,
     stats: { total, usable: 0, failed, skipped, cached },
+  }
+
+  if (input.chaptersOnly) {
+    // 单章重生成 / 补跑失败章：书级步骤一律不跑（由调用方标为「基于旧版章节」）
+    result.stats.usable = chapters.filter((c) => c.processed).length
+    result.isPartial = failed > 0
+    result.warnings = [...warnings]
+    return result
   }
 
   if (mode === 'summary') {

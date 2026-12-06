@@ -1,8 +1,8 @@
 """富内容块说明（rich-blocks-guide.md）的真模型实测：有说明 vs 没说明，各跑同一批章节。
 
 看四件事：出块率（结构性章节该画、线性章节不该画）、块合法率（diagnose_block）、正文长度比（有块不得把文字写短）、总字数。
-凭据：.env 的 VITE_TEST_LLM_BASE_URL / VITE_TEST_LLM_API_KEY / VITE_TEST_LLM_MODEL（只读，不打印）。
-用法：uv run --no-sync python tests/tour/eval_rich_guide.py [--runs 2] [--out .tmp/eval-rich]
+凭据：只读进程环境 EVAL_GEN_BASE_URL / EVAL_GEN_API_KEY / EVAL_GEN_MODEL（旧键 VITE_TEST_LLM_* 仍可用），由 envctl 注入；脚本不读任何文件、不打印密钥。
+用法：envctl run -- uv run --no-sync python tests/tour/eval_rich_guide.py [--runs 2] [--out .tmp/eval-rich]
 """
 from __future__ import annotations
 
@@ -21,14 +21,16 @@ import urllib.error  # noqa: E402
 import urllib.request  # noqa: E402
 
 
-def read_env(path: str) -> dict:
-    out: dict = {}
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            out[k.strip()] = v.strip().strip('"').strip("'")
-    return out
+from eval_core.env import MissingEnv, gateway  # noqa: E402
+
+
+def gen_model(model: str | None = None, reasoning_effort: str | None = None) -> "Model":
+    """从进程环境建生成模型；缺变量时报出变量名并退出（不读文件补救）"""
+    try:
+        gw = gateway("gen", model)
+    except MissingEnv as e:
+        raise SystemExit(str(e)) from None
+    return Model(gw.base_url, gw.api_key, gw.model, reasoning_effort)
 
 
 class Model:
@@ -250,8 +252,7 @@ def main() -> None:
     if not chapters:
         raise SystemExit(f"--only {args.only} 没有匹配到任何章节")
 
-    env = read_env(str(ROOT / ".env"))
-    model = Model(env["VITE_TEST_LLM_BASE_URL"], env["VITE_TEST_LLM_API_KEY"], args.model or env.get("VITE_TEST_LLM_MODEL", "MiniMax-M3"), reasoning_effort=None)
+    model = gen_model(args.model)
     tpl = PromptTemplates()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

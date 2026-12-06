@@ -582,7 +582,10 @@ export class AIService {
     }
   }
 
-  /** 问书：材料（全书总结 + 检索出的章节）由调用方组装好；返回原始回答文本（含【章节】引用） */
+  /**
+   * 问书：材料（全书总结 + 检索出的章节 + 原文片段）由调用方按预算组装好（`study/askMaterials`）；
+   * 返回原始回答文本（含【章节】与〔原n〕引用）。excerpts 放在最后是为了兼容旧调用。
+   */
   async askBook(
     bookTitle: string,
     overallSummary: string,
@@ -590,12 +593,13 @@ export class AIService {
     history: string,
     question: string,
     outputLanguage?: SupportedLanguage,
-    opts?: AICallOptions
+    opts?: AICallOptions,
+    excerpts = ''
   ): Promise<string> {
     const limits = this.postProcessLimits()
     const prompt = renderPrompt(
       getAskBookPrompt(),
-      askVars(bookTitle, truncateText(overallSummary || '', Math.floor(limits.connections / 2)), context, history, question)
+      askVars(bookTitle, truncateText(overallSummary || '', Math.floor(limits.connections / 2)), context, history, question, excerpts)
     )
     return (await this.generateContent(prompt, outputLanguage, opts)).trim()
   }

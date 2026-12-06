@@ -1,0 +1,281 @@
+/**
+ * 单章重生成 / 回退 / 只补跑失败章 / 书级步骤确认：状态与提示。流程在 services/regeneration/chapterActions。
+ *
+ * 付费边界（最高约束）：只有用户选中的章被送去模型，其余章的缓存键与结果一概不动；
+ * 每次调用前都经过确认框（预估 token，价格未知只给 token），取消即不发请求；回退永不付费。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { AIService } from '@/services/ai'
+import { useConfigStore } from '@/stores/configStore'
+import { useReadingPurposeStore } from '@/stores/readingPurposeStore'
+import { useNotesStore } from '@/notes/notesStore'
+import type { BookSummary } from '@/types/book'
+import type { ChapterData } from '@/services/epubProcessor'
+import { SOURCE_REASON_KEYS, type SourceState } from '@/services/source/availability'
+import { mappingFor, resolveSourceChapters } from '@/services/source/mapping'
+import { bookKeyOf, syncContextFor } from '@/services/artifacts'
+import { canHash, nameBookId } from '@/services/pipeline/cacheKeys'
+import { estimateRun, type RunEstimate } from '@/services/runEstimate'
+import { createUsageHandler } from '@/services/usage/recorder'
+import { clampConcurrency } from '@/utils/async'
+import { promptChapters, usableOrEmpty } from '@/utils/chapterResults'
+import { isAbortError, type GenerationCounter } from '@/utils/runGuard'
+import { logger } from '@/lib/logger'
+import type { BookStepKind } from './useBookSteps'
+import { pipelineModelId, findFailedTargets } from '@/services/regeneration/regenerate'
+import { emptyRevisionBook, revisionDeps, sourceHashOf, unpinChapter, type ChapterRevision, type RevisionBook } from '@/services/regeneration/revisionStore'
+import { pullRevisions } from '@/services/regeneration/revisionSync'
+import { regenerateChapterAction, retryFailedAction, rollbackChapterAction, type ActionContext, type ActionResult } from '@/services/regeneration/chapterActions'
+import { chapterNotes, countLostNotes } from '@/services/regeneration/notesImpact'
+
+export type RegenBlock = 'processing' | 'busy' | 'loading' | 'unavailable' | 'unmapped'
+
+export type RegenDialog =
+  | { type: 'chapter'; chapterId: string }
+  | { type: 'compare'; chapterId: string }
+  | { type: 'failed' }
+  | { type: 'step'; kind: BookStepKind }
+
+export interface ChapterRegenInfo {
+  /** 不可用的原因；null = 可以重生成 */
+  block: RegenBlock | null
+  /** block 为 unavailable 时的具体原因文案 */
+  reasonText: string
+  revision: ChapterRevision | null
+  notesCount: number
+  estimate: RunEstimate | null
+}
+
+interface Deps {
+  generationRef: { current: GenerationCounter }
+  bookSummary: BookSummary | null
+  setBookSummary: Dispatch<SetStateAction<BookSummary | null>>
+  extractedChapters: ChapterData[] | null
+  sourceState: SourceState
+  processing: boolean
+  customPrompt: string
+  getBookId: () => Promise<string | null>
+  resolveUploadKey: (explicit?: string | null) => string | null
+  /** 云端头部记录的章节数（云端加载时用来认出没写进 MD 的失败章） */
+  expectedTotal?: number | null
+  retryBookStep: (kind: BookStepKind) => Promise<void> | void
+}
+
+export function useChapterRegeneration(deps: Deps) {
+  const { t } = useTranslation()
+  const { generationRef, bookSummary, setBookSummary, extractedChapters, sourceState, processing } = deps
+  const [dialog, setDialog] = useState<RegenDialog | null>(null)
+  const [running, setRunning] = useState<string | null>(null)
+  const [localOnly, setLocalOnly] = useState(false)
+  const [revisions, setRevisions] = useState<RevisionBook>(emptyRevisionBook)
+  const abortRef = useRef<AbortController | null>(null)
+  const model = useConfigStore((s) => s.aiConfig.model)
+  const notes = useNotesStore((s) => s.notes)
+
+  const bookKey = bookSummary ? bookKeyOf(bookSummary) : null
+  const sources = useMemo(() => extractedChapters ?? [], [extractedChapters])
+  const chapters = useMemo(() => bookSummary?.chapters ?? [], [bookSummary?.chapters])
+  const mappings = useMemo(() => resolveSourceChapters(chapters, sources), [chapters, sources])
+
+  // 换书：读本机钉选表与上一版，再与云端 revisions 信封合并（换设备也能对比与回退）
+  useEffect(() => {
+    setRevisions(emptyRevisionBook())
+    setLocalOnly(false)
+    if (!bookKey) return
+    let alive = true
+    void (async () => {
+      const local = (await revisionDeps.backend.load(bookKey).catch(() => null)) ?? emptyRevisionBook()
+      if (!alive) return
+      setRevisions(local)
+      const pulled = await pullRevisions(syncContextFor(bookKey), local).catch(() => null)
+      if (!alive || pulled?.status !== 'ok' || !pulled.changedLocal) return
+      setRevisions(pulled.book)
+      await revisionDeps.backend.save(bookKey, pulled.book).catch((e) => logger.warn('[regeneration] 保存合并结果失败', e))
+    })()
+    return () => {
+      alive = false
+    }
+  }, [bookKey])
+
+  const info = useCallback(
+    (chapterId: string): ChapterRegenInfo => {
+      const idx = chapters.findIndex((c) => c.id === chapterId)
+      const ch = chapters[idx]
+      const map = mappingFor(mappings, chapterId)
+      const src = map.sourceId ? sources.find((s) => s.id === map.sourceId) : undefined
+      const hash = src ? sourceHashOf(src) : ch ? sourceHashOf(ch) : null
+      const block: RegenBlock | null = processing
+        ? 'processing'
+        : running
+          ? 'busy'
+          : sourceState.status === 'loading'
+            ? 'loading'
+            : sourceState.status === 'unavailable'
+              ? 'unavailable'
+              : !src
+                ? 'unmapped'
+                : null
+      return {
+        block,
+        reasonText: sourceState.status === 'unavailable' ? t(SOURCE_REASON_KEYS[sourceState.reason]) : '',
+        revision: (hash && revisions.chapters[hash]) || null,
+        notesCount: chapterNotes(notes, chapters, idx).length,
+        estimate: src ? estimateRun([src.content], model) : null,
+      }
+    },
+    [chapters, mappings, sources, processing, running, sourceState, revisions, notes, model, t]
+  )
+
+  const failedTargets = useMemo(
+    () => (sourceState.status === 'ready' ? findFailedTargets(chapters, sources, mappings, deps.expectedTotal) : []),
+    [chapters, sources, mappings, sourceState.status, deps.expectedTotal]
+  )
+  const failedEstimate = useMemo(
+    () => (failedTargets.length ? estimateRun(failedTargets.map((f) => f.source.content), model) : null),
+    [failedTargets, model]
+  )
+
+  const stepEstimate = useCallback(
+    (kind: BookStepKind): RunEstimate => {
+      const texts = promptChapters(chapters).map((c) => c.summary ?? '')
+      if (kind === 'overall') texts.push(usableOrEmpty(bookSummary?.connections))
+      return estimateRun(texts, model)
+    },
+    [chapters, bookSummary?.connections, model]
+  )
+
+  /** 组装一次动作的上下文；拿不到书时返回 null */
+  const buildContext = useCallback(
+    async (signal: AbortSignal, isCurrent: () => boolean): Promise<ActionContext | null> => {
+      if (!bookSummary || !bookKey) return null
+      const { aiConfig, aiServiceOptions, processingOptions, promptConfig } = useConfigStore.getState()
+      const cloudKey = deps.resolveUploadKey(null)
+      const bookId = (await deps.getBookId()) ?? (cloudKey && canHash() ? await nameBookId(cloudKey) : null)
+      const readingPurpose = useReadingPurposeStore.getState().activePurpose
+      const settings = {
+        model: aiConfig.model,
+        bookType: processingOptions.bookType,
+        outputLanguage: processingOptions.outputLanguage,
+        customPrompt: deps.customPrompt,
+        readingPurpose,
+        promptConfig,
+        concurrency: clampConcurrency(processingOptions.chapterConcurrency ?? 3),
+      }
+      const usageBook = { title: bookSummary.title, author: bookSummary.author }
+      return {
+        book: bookSummary,
+        bookKey,
+        sources,
+        mappings,
+        revisions,
+        ai: new AIService(aiConfig, () => useConfigStore.getState().promptConfig, { ...aiServiceOptions, onUsage: createUsageHandler(() => usageBook, isCurrent) }),
+        cacheCtx: bookId ? { bookId, modelId: pipelineModelId(aiConfig), ...settings } : null,
+        settings,
+        cloudKey: useConfigStore.getState().webdavConfig.enabled ? cloudKey : null,
+        artifacts: syncContextFor(bookKey),
+        signal,
+      }
+    },
+    [bookSummary, bookKey, sources, mappings, revisions, deps]
+  )
+
+  /** 跑一个动作：同一时间只跑一个；换书后丢弃结果；结果写回界面并给出提示 */
+  const execute = useCallback(
+    async (label: string, action: (ctx: ActionContext) => Promise<ActionResult | null>, lostFor?: string) => {
+      if (running) return
+      const generation = generationRef.current.current
+      const isCurrent = () => generationRef.current.isCurrent(generation)
+      const controller = new AbortController()
+      abortRef.current = controller
+      setRunning(label)
+      setDialog(null)
+      const toastId = toast.loading(t('regen.running'))
+      try {
+        const ctx = await buildContext(controller.signal, isCurrent)
+        const result = ctx ? await action(ctx) : null
+        if (!isCurrent()) return toast.dismiss(toastId)
+        if (!result) return toast.error(t('regen.nothing'), { id: toastId })
+        setRevisions(result.revisions)
+        const unchanged = result.book === ctx!.book
+        if (unchanged) return toast.error(t('regen.failed'), { id: toastId })
+        setBookSummary((prev) => (prev && bookKeyOf(prev) === ctx!.bookKey ? result.book : prev))
+        setLocalOnly(result.cloud === 'localOnly')
+        toast.success(t('regen.done'), { id: toastId })
+        if (result.cloud === 'localOnly') toast.warning(t('regen.localOnly'))
+        if (lostFor) {
+          const idx = result.book.chapters.findIndex((c) => c.id === lostFor)
+          const lost = countLostNotes(chapterNotes(useNotesStore.getState().notes, result.book.chapters, idx), result.book.chapters[idx]?.summary ?? '')
+          if (lost > 0) toast.warning(t('regen.lostNotes', { count: lost }))
+        }
+      } catch (e) {
+        if (isAbortError(e)) toast.info(t('regen.cancelled'), { id: toastId })
+        else toast.error(`${t('regen.failed')}: ${e instanceof Error ? e.message : String(e)}`, { id: toastId })
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null
+        setRunning(null)
+      }
+    },
+    [running, generationRef, buildContext, setBookSummary, t]
+  )
+
+  const regenerate = useCallback(
+    (chapterId: string, instruction: string) => execute(chapterId, (ctx) => regenerateChapterAction(ctx, chapterId, instruction), chapterId),
+    [execute]
+  )
+  const rollback = useCallback(
+    (chapterId: string) => execute(chapterId, (ctx) => rollbackChapterAction(ctx, chapterId), chapterId),
+    [execute]
+  )
+  const retryFailed = useCallback(
+    () => execute('failed', (ctx) => retryFailedAction(ctx, deps.expectedTotal)),
+    [execute, deps.expectedTotal]
+  )
+  const cancel = useCallback(() => abortRef.current?.abort(), [])
+
+  /** 书级步骤：确认后才调用（StepRetryNote 的入口改走这里） */
+  const requestStep = useCallback((kind: BookStepKind) => setDialog({ type: 'step', kind }), [])
+  const confirmStep = useCallback(
+    (kind: BookStepKind) => {
+      setDialog(null)
+      void deps.retryBookStep(kind)
+    },
+    [deps]
+  )
+
+  /** 用户清掉某章缓存 = 想要全新的一版：同时取消它的钉选 */
+  const unpin = useCallback(
+    (chapterId: string) => {
+      const ch = chapters.find((c) => c.id === chapterId)
+      const map = mappingFor(mappings, chapterId)
+      const src = map.sourceId ? sources.find((s) => s.id === map.sourceId) : undefined
+      const hash = src ? sourceHashOf(src) : ch ? sourceHashOf(ch) : null
+      if (!hash || !bookKey || !revisions.chapters[hash]) return
+      const next = unpinChapter(revisions, hash)
+      setRevisions(next)
+      void revisionDeps.backend.save(bookKey, next).catch((e) => logger.warn('[regeneration] 取消钉选失败', e))
+    },
+    [chapters, mappings, sources, bookKey, revisions]
+  )
+
+  return {
+    dialog,
+    setDialog,
+    running,
+    localOnly,
+    failedCount: failedTargets.length,
+    failedEstimate,
+    info,
+    stepEstimate,
+    regenerate,
+    rollback,
+    retryFailed,
+    cancel,
+    requestStep,
+    confirmStep,
+    unpin,
+  }
+}
+
+export type ChapterRegeneration = ReturnType<typeof useChapterRegeneration>

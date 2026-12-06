@@ -183,7 +183,7 @@ export class OpenAIProvider extends BaseAIProvider {
         // 标成 SSE 却没有任何数据帧：正文已读掉，交给上层重试
         throw new AIRequestError(`${this.name} 流式响应无数据`, { status: 502 })
       }
-      if (stream.usage?.total) this.recordTokenUsage(stream.usage.total)
+      this.recordUsage(stream.usage)
       return {
         // 部分网关把 <think>…</think> 写进 content：不剥掉会进入摘要与导图解析
         content: stripThinking(stream.content),
@@ -195,9 +195,11 @@ export class OpenAIProvider extends BaseAIProvider {
     const data = await response.json()
 
     // 统计 token 使用量
-    if (data.usage?.total_tokens) {
-      this.recordTokenUsage(data.usage.total_tokens)
-    }
+    this.recordUsage(
+      data.usage
+        ? { prompt: data.usage.prompt_tokens, completion: data.usage.completion_tokens, total: data.usage.total_tokens }
+        : undefined
+    )
 
     return {
       // 部分网关把 <think>…</think> 写进 content：不剥掉会进入摘要与导图解析

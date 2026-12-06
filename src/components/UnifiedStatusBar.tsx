@@ -2,6 +2,7 @@ import { memo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { ModelSwitcher } from './ModelSwitcher'
+import { UsagePanelButton } from '@/components/usage/UsagePanelButton'
 import { Badge } from '@/components/ui/badge'
 import { Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -308,7 +309,8 @@ export const UnifiedStatusBar = memo(function UnifiedStatusBar({
           </div>
         )}
         {/* 未配置密钥时切换器本身会标红并显示提示，不再单独放一个红色徽章 */}
-        <ModelSwitcher disabled={processing} tokenUsage={tokenUsage} />
+        <ModelSwitcher disabled={processing} />
+        <UsagePanelButton tokenUsage={tokenUsage} />
         {processing && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
       </div>
     )
@@ -327,7 +329,8 @@ export const UnifiedStatusBar = memo(function UnifiedStatusBar({
 
             <div className="flex items-center gap-2 sm:hidden">
               {/* 模型徽章即切换器：换模型 / 调思考强度 都在这里 */}
-              <ModelSwitcher disabled={processing} tokenUsage={tokenUsage} className="max-w-[11rem]" />
+              <ModelSwitcher disabled={processing} className="max-w-[11rem]" />
+              <UsagePanelButton tokenUsage={tokenUsage} />
               {processing && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
             </div>
           </div>
@@ -353,7 +356,8 @@ export const UnifiedStatusBar = memo(function UnifiedStatusBar({
               </Badge>
             )}
             {/* 未配置密钥时切换器本身会标红并显示提示，不再单独放一个红色徽章 */}
-            <ModelSwitcher disabled={processing} tokenUsage={tokenUsage} />
+            <ModelSwitcher disabled={processing} />
+            <UsagePanelButton tokenUsage={tokenUsage} />
 
             {processing && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
           </div>

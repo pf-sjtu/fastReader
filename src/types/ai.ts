@@ -135,11 +135,25 @@ export interface AIProviderConfig {
 }
 
 /**
+ * 一次模型调用的真实用量。
+ * 服务商只给总数时 onlyTotal 为 true、input / output 为 0：不按比例拆分。
+ */
+export interface UsageReport {
+  model: string
+  input: number
+  output: number
+  total: number
+  onlyTotal: boolean
+}
+
+/**
  * AI 服务选项
  */
 export interface AIServiceOptions {
-  /** Token 使用回调 */
+  /** Token 使用回调（只有总数；保留给只关心总量的调用方） */
   onTokenUsage?: (tokens: number) => void
+  /** 每次模型调用完成时的用量分项（模型 + 输入 / 输出 / 总数） */
+  onUsage?: (usage: UsageReport) => void
   /** 最大重试次数 */
   maxRetries?: number
   /** 基础重试延迟（毫秒） */

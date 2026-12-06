@@ -122,6 +122,22 @@ export async function parseOpenAIStream(response: Response): Promise<StreamResul
 }
 
 /** Anthropic Messages 的流（与前端 anthropicProvider 配套） */
+export interface AnthropicUsage {
+  input_tokens?: number
+  output_tokens?: number
+  cache_read_input_tokens?: number
+  cache_creation_input_tokens?: number
+}
+
+/**
+ * Anthropic 的 `input_tokens` 不含提示缓存的读与写，三项相加才是实际处理的输入量。
+ * 缓存读单价更低，按普通输入计会略高估费用——宁高勿低（费用上限不能被低估绕过）
+ */
+export function anthropicInputTokens(u: AnthropicUsage | undefined): number | undefined {
+  if (!u || u.input_tokens == null) return u?.input_tokens
+  return u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
+}
+
 export async function parseAnthropicStream(response: Response): Promise<StreamResult> {
   let content = ''
   let finishReason: string | undefined
@@ -134,8 +150,8 @@ export async function parseAnthropicStream(response: Response): Promise<StreamRe
     const event = safeJson<{
       type?: string
       delta?: { text?: string; stop_reason?: string | null }
-      message?: { usage?: { input_tokens?: number; output_tokens?: number } }
-      usage?: { input_tokens?: number; output_tokens?: number }
+      message?: { usage?: AnthropicUsage }
+      usage?: AnthropicUsage
     }>(data)
     if (!event) return
     sawAnyData = true
@@ -146,7 +162,7 @@ export async function parseAnthropicStream(response: Response): Promise<StreamRe
       case 'message_start':
         if (event.message?.usage) {
           usage = {
-            prompt: event.message.usage.input_tokens,
+            prompt: anthropicInputTokens(event.message.usage),
             completion: event.message.usage.output_tokens,
           }
         }
@@ -155,7 +171,7 @@ export async function parseAnthropicStream(response: Response): Promise<StreamRe
         if (event.delta?.stop_reason) finishReason = event.delta.stop_reason
         if (event.usage) {
           usage = {
-            prompt: usage?.prompt ?? event.usage.input_tokens,
+            prompt: usage?.prompt ?? anthropicInputTokens(event.usage),
             completion: event.usage.output_tokens,
           }
         }

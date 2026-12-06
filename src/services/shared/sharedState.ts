@@ -361,9 +361,14 @@ export async function flushAllSections(options: { force?: boolean } = {}): Promi
 }
 
 /** 追加型数据（历史 / 用量）直接走 append 接口 */
-export async function appendToSection<T>(section: 'history' | 'usage' | 'modelQuirks', patch: unknown, operationId?: string): Promise<T | null> {
+export async function appendToSection<T>(
+  section: 'history' | 'usage' | 'modelQuirks',
+  patch: unknown,
+  operationId?: string,
+  opts?: { keepalive?: boolean }
+): Promise<T | null> {
   try {
-    const snapshot = await sharedApi.appendSection<T>(section, patch, operationId)
+    const snapshot = await sharedApi.appendSection<T>(section, patch, operationId, opts)
     revs.set(section, snapshot.rev)
     remoteBase.set(section, snapshot.data)
     bindings.get(section)?.setData(snapshot.data)

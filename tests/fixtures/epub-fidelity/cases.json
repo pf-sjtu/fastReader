@@ -1,0 +1,83 @@
+{
+  "description": "EPUB 正文转文本保真夹具（update-extraction-fidelity）。html 是章节 body 片段；v2 是版本 2 的期望文本（null 表示与 v1 相同）；v1 是变更前代码的实际输出（金样，版本 1 必须逐字不变）。全部为手写短句，不含真书文本。",
+  "cases": [
+    {
+      "name": "table-basic",
+      "html": "<p>下表列出价格。</p><table><tr><th>名称</th><th>数量</th><th>单价</th></tr><tr><td>苹果</td><td>3</td><td>5.0</td></tr><tr><td>梨</td><td>2</td><td>4.5</td></tr></table><p>表后正文。</p>",
+      "v2": "下表列出价格。\n\n| 名称 | 数量 | 单价 |\n| --- | --- | --- |\n| 苹果 | 3 | 5.0 |\n| 梨 | 2 | 4.5 |\n\n表后正文。",
+      "v1": "下表列出价格。\n\n名称\n\n数量\n\n单价\n\n苹果\n\n3\n\n5.0\n\n梨\n\n2\n\n4.5\n\n表后正文。"
+    },
+    {
+      "name": "table-span",
+      "html": "<table><thead><tr><th colspan=\"2\">地区</th><th>人口</th></tr></thead><tbody><tr><td>华东</td><td rowspan=\"2\">沿海</td><td>100</td></tr><tr><td>华南</td><td>80</td></tr></tbody></table>",
+      "v2": "| 地区 | | 人口 |\n| --- | --- | --- |\n| 华东 | 沿海 | 100 |\n| 华南 | | 80 |",
+      "v1": "地区\n\n人口\n\n华东\n\n沿海\n\n100\n\n华南\n\n80"
+    },
+    {
+      "name": "table-escape",
+      "html": "<table><tr><th>符号</th><th>说明</th></tr><tr><td>a|b</td><td>第一行<br/>第二行</td></tr></table>",
+      "v2": "| 符号 | 说明 |\n| --- | --- |\n| a\\|b | 第一行 第二行 |",
+      "v1": "符号\n\n说明\n\na|b\n\n第一行\n第二行"
+    },
+    {
+      "name": "table-layout",
+      "html": "<table><tr><td><p>第一段正文。</p></td></tr><tr><td><p>第二段正文。</p></td></tr></table>",
+      "v2": null,
+      "v1": "第一段正文。\n\n第二段正文。"
+    },
+    {
+      "name": "table-nested",
+      "html": "<table><tr><th>项目</th><th>明细</th></tr><tr><td>甲</td><td><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table></td></tr></table>",
+      "v2": "| 项目 | 明细 |\n| --- | --- |\n| 甲 | a / b；c / d |",
+      "v1": "项目\n\n明细\n\n甲\n\na\n\nb\n\nc\n\nd"
+    },
+    {
+      "name": "figure-caption",
+      "html": "<p>前文。</p><figure><img src=\"a.png\" alt=\"示意图\"/><figcaption>图 3 供需曲线</figcaption></figure><p>后文。</p>",
+      "v2": "前文。\n\n[图：图 3 供需曲线]\n\n后文。",
+      "v1": "前文。\n\n图 3 供需曲线\n\n后文。"
+    },
+    {
+      "name": "img-alt",
+      "html": "<p>第一段。</p><img src=\"b.png\" alt=\"1900—2000 年人口变化\"/><p>第二段。</p>",
+      "v2": "第一段。\n\n[图：1900—2000 年人口变化]\n\n第二段。",
+      "v1": "第一段。\n\n第二段。"
+    },
+    {
+      "name": "img-noise",
+      "html": "<p>甲。</p><img src=\"orn.png\" alt=\"\"/><img src=\"x.jpg\" alt=\"image00012.jpg\"/><img src=\"y.jpg\" alt=\"img07\"/><p>乙。</p>",
+      "v2": null,
+      "v1": "甲。\n\n乙。"
+    },
+    {
+      "name": "math-tex",
+      "html": "<p>质能方程 <math xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics><mrow><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding=\"application/x-tex\">E=mc^2</annotation></semantics></math> 很著名。</p>",
+      "v2": "质能方程 $E=mc^2$ 很著名。",
+      "v1": "质能方程 E=mc2E=mc^2 很著名。"
+    },
+    {
+      "name": "math-alttext",
+      "html": "<p>勾股定理：</p><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\" alttext=\"a^2+b^2=c^2\"><mrow><msup><mi>a</mi><mn>2</mn></msup><mo>+</mo><msup><mi>b</mi><mn>2</mn></msup><mo>=</mo><msup><mi>c</mi><mn>2</mn></msup></mrow></math><p>证毕。</p>",
+      "v2": "勾股定理：\n\n$$a^2+b^2=c^2$$\n\n证毕。",
+      "v1": "勾股定理：\na2+b2=c2\n证毕。"
+    },
+    {
+      "name": "math-plain",
+      "html": "<p>设 <math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi><mo>+</mo><mn>1</mn></math> 为正。</p>",
+      "v2": "设 $x+1$ 为正。",
+      "v1": "设 x+1 为正。"
+    },
+    {
+      "name": "illustration-page",
+      "html": "<img src=\"plate.png\" alt=\"这是一张三十个字左右的插图说明文字用来测试近空页阈值是否计入\"/>",
+      "v2": "[图：这是一张三十个字左右的插图说明文字用来测试近空页阈值是否计入]",
+      "v1": ""
+    },
+    {
+      "name": "plain-only",
+      "html": "<h2>小节标题</h2><p>第一段 文字，含  多个   空格。</p><p>第二段<br/>换行。</p><ul><li>条目一</li><li>条目二</li></ul><pre>  代码\n  保留</pre>",
+      "v2": null,
+      "v1": "小节标题\n\n第一段 文字，含 多个 空格。\n\n第二段\n换行。\n\n条目一\n\n条目二\n\n代码\n保留"
+    }
+  ]
+}

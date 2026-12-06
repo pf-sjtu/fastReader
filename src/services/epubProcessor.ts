@@ -19,7 +19,10 @@ import {
   fragmentToText,
   fragmentToHtml,
   isNavigationLike,
+  bodyLength,
+  unmarkPlaceholders,
 } from './epub/sectionSlice'
+import { LEGACY_EXTRACTION_VERSION, type ExtractionVersion } from './extraction/version'
 import { buildOutlineTree, inferOutline, isBoundaryNode, isFlatToc } from './epub/tocOutline'
 import type { ChapterData, BookData, ChapterInfo, ChapterNamingMode, ChapterDetectionMode } from './epub/types'
 import { ConcurrencyLimiter } from '../utils/async'
@@ -55,6 +58,21 @@ export class EpubProcessor {
    */
   private docCache = new WeakMap<Book, Map<number, Promise<Document | null>>>()
   private tocRestructure: TocRestructureOptions = { enabled: true }
+  /** 正文转文本的规则版本；缺省为规则变更前的 1（漏配的调用方不会悄悄换规则、让已处理的书重新付费） */
+  private extractionVersion: ExtractionVersion = LEGACY_EXTRACTION_VERSION
+
+  /** 配置正文转文本的规则版本（见 services/extraction/version.ts） */
+  configureExtractionVersion(version: ExtractionVersion): void {
+    this.extractionVersion = version
+  }
+
+  /**
+   * 近空页 / 成章阈值用的长度：版本 2 不计占位文字；
+   * 版本 1 必须与规则变更前完全一样用 `.length`（正文里本来就可能有私用区字符，不能被当成定界符）
+   */
+  private textLength(text: string): number {
+    return this.extractionVersion === 2 ? bodyLength(text) : text.length
+  }
 
   /** 配置扁平目录还原（默认开启、纯算法；注入 resolveLevels 后算法拿不准的书会请 LLM 判一次层级） */
   configureTocRestructure(options: TocRestructureOptions): void {
@@ -267,11 +285,12 @@ export class EpubProcessor {
                 )
               }
 
-              if ((chapterContent || '').trim().length > 100) {
+              // 成章阈值只看正文：版本 2 的图片 / 公式占位不计入（版本 1 没有占位，判断与以前相同）
+              if (this.textLength((chapterContent || '').trim()) > 100) {
                 return {
                   id: `chapter-${ordinals[index]}`,
                   title: chapterInfo.title,
-                  content: chapterContent,
+                  content: this.extractionVersion === 2 ? unmarkPlaceholders(chapterContent) : chapterContent,
                   href: chapterInfo.href,
                   tocItem: chapterInfo.tocItem,
                   depth: chapterInfo.depth,
@@ -556,7 +575,7 @@ export class EpubProcessor {
         // 区间里夹带的目录/导航页（整页都是链接）不是正文，起始页除外
         if (part !== plan[0] && isNavigationLike(doc)) continue
         const text = this.sectionText(doc, part.anchor, part.endAnchor, raw)
-        if (text.length >= minPartLength) {
+        if (this.textLength(text) >= minPartLength) {
           parts.push(text)
         }
       }
@@ -612,7 +631,8 @@ export class EpubProcessor {
     if (anchorMissing) {
       console.warn(`[EpubProcessor] 锚点 #${anchor} 在文件内不存在，按文件开头起算 (href: ${href})`)
     }
-    return fragmentToText(fragment)
+    // 占位文字带定界符，供近空页 / 成章阈值不计；章节出库时由 extractChapters 去掉定界符
+    return fragmentToText(fragment, this.extractionVersion, { markPlaceholders: true })
   }
 
   /** 按 spine 下标渲染并提取纯文本 */

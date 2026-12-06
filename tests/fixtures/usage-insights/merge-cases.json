@@ -1,0 +1,178 @@
+{
+  "_说明": "usage 分区合并规则契约：服务端 functions/_lib/usageMerge.js 与前端 src/services/usage/ledger.ts 的 applyPatch 都读它。setup.days / setup.books 由测试按序号生成（日期 2020-01-01 起逐日；book-0..book-N-1，lastAt 逐个递增），不手写。expect 用子集匹配；absent 列出必须不存在的路径。",
+  "now": "2026-12-06T00:00:00.000Z",
+  "cases": [
+    {
+      "name": "首次新格式写入：冻结 legacy 与 since",
+      "current": { "tokenUsage": 900000, "totalCostUSD": 0, "byModel": {} },
+      "patch": {
+        "tokenUsage": 3000,
+        "totalCostUSD": 0.01,
+        "trackedTokens": 3000,
+        "byModel": { "m-a": { "tokens": 3000, "costUSD": 0.01 } },
+        "byDay": { "2026-12-05": { "m-a": { "input": 2000, "output": 1000, "blindTokens": 0, "costUSD": 0.01, "unpricedTokens": 0, "calls": 1 } } },
+        "byBook": {
+          "示例书|作者": {
+            "title": "示例书",
+            "lastAt": "2026-12-05T10:00:00.000Z",
+            "models": { "m-a": { "input": 2000, "output": 1000, "blindTokens": 0, "costUSD": 0.01, "unpricedTokens": 0, "calls": 1 } }
+          }
+        }
+      },
+      "expect": {
+        "tokenUsage": 903000,
+        "trackedTokens": 3000,
+        "since": "2026-12-06T00:00:00.000Z",
+        "legacy": { "tokenUsage": 900000 },
+        "byModel": { "m-a": { "tokens": 3000 } },
+        "byDay": { "2026-12-05": { "m-a": { "input": 2000, "output": 1000, "calls": 1 } } },
+        "byBook": { "示例书|作者": { "title": "示例书", "models": { "m-a": { "calls": 1 } } } }
+      }
+    },
+    {
+      "name": "旧客户端补丁：只累加原字段，新字段保留",
+      "current": {
+        "tokenUsage": 903000,
+        "totalCostUSD": 0.01,
+        "byModel": {},
+        "since": "2026-12-01T00:00:00.000Z",
+        "legacy": { "tokenUsage": 900000 },
+        "trackedTokens": 3000,
+        "byDay": { "2026-12-05": { "m-a": { "input": 2000, "output": 1000, "blindTokens": 0, "costUSD": 0.01, "unpricedTokens": 0, "calls": 1 } } },
+        "byBook": {}
+      },
+      "patch": { "tokenUsage": 500 },
+      "expect": {
+        "tokenUsage": 903500,
+        "trackedTokens": 3000,
+        "since": "2026-12-01T00:00:00.000Z",
+        "legacy": { "tokenUsage": 900000 },
+        "byDay": { "2026-12-05": { "m-a": { "calls": 1 } } }
+      }
+    },
+    {
+      "name": "只有旧数据的分区收到旧客户端补丁：不产生 since",
+      "current": { "tokenUsage": 900000, "totalCostUSD": 0, "byModel": {} },
+      "patch": { "tokenUsage": 500 },
+      "expect": { "tokenUsage": 900500 },
+      "absent": ["since", "legacy", "byDay", "byBook", "trackedTokens"]
+    },
+    {
+      "name": "已有 since 后再来新维度：不重复冻结，各格累加",
+      "current": {
+        "tokenUsage": 903000,
+        "totalCostUSD": 0,
+        "byModel": {},
+        "since": "2026-12-01T00:00:00.000Z",
+        "legacy": { "tokenUsage": 900000 },
+        "trackedTokens": 3000,
+        "byDay": { "2026-12-05": { "m-a": { "input": 2000, "output": 1000, "blindTokens": 0, "costUSD": 0, "unpricedTokens": 3000, "calls": 1 } } },
+        "byBook": {}
+      },
+      "patch": {
+        "tokenUsage": 150,
+        "trackedTokens": 150,
+        "byDay": { "2026-12-05": { "m-a": { "input": 0, "output": 0, "blindTokens": 150, "costUSD": 0, "unpricedTokens": 150, "calls": 1 } } }
+      },
+      "expect": {
+        "since": "2026-12-01T00:00:00.000Z",
+        "legacy": { "tokenUsage": 900000 },
+        "trackedTokens": 3150,
+        "byDay": { "2026-12-05": { "m-a": { "input": 2000, "blindTokens": 150, "unpricedTokens": 3150, "calls": 2 } } }
+      }
+    },
+    {
+      "name": "byDay 最多保留最近 400 天",
+      "setup": { "days": 400 },
+      "patch": {
+        "tokenUsage": 10,
+        "trackedTokens": 10,
+        "byDay": { "2026-12-05": { "m-a": { "input": 10, "output": 0, "blindTokens": 0, "costUSD": 0, "unpricedTokens": 10, "calls": 1 } } }
+      },
+      "expectCounts": { "byDay": 400 },
+      "absent": ["byDay.2020-01-01"],
+      "expect": { "byDay": { "2026-12-05": { "m-a": { "calls": 1 } } } }
+    },
+    {
+      "name": "byBook 最多保留 500 本，淘汰最后使用最早的；tokenUsage 与 byDay 不受影响",
+      "setup": { "books": 500 },
+      "patch": {
+        "tokenUsage": 10,
+        "trackedTokens": 10,
+        "byDay": { "2026-12-05": { "m-a": { "input": 10, "output": 0, "blindTokens": 0, "costUSD": 0, "unpricedTokens": 10, "calls": 1 } } },
+        "byBook": {
+          "新书|": {
+            "title": "新书",
+            "lastAt": "2026-12-05T10:00:00.000Z",
+            "models": { "m-a": { "input": 10, "output": 0, "blindTokens": 0, "costUSD": 0, "unpricedTokens": 10, "calls": 1 } }
+          }
+        }
+      },
+      "expectCounts": { "byBook": 500, "byDay": 1 },
+      "absent": ["byBook.book-0"],
+      "expect": { "tokenUsage": 10, "byBook": { "新书|": { "title": "新书" }, "book-1": { "title": "书 1" } } }
+    },
+    {
+      "name": "lastRun 取较新者：旧的不覆盖新的",
+      "current": {
+        "tokenUsage": 100,
+        "totalCostUSD": 0,
+        "byModel": {},
+        "since": "2026-12-01T00:00:00.000Z",
+        "legacy": { "tokenUsage": 0 },
+        "trackedTokens": 100,
+        "byDay": {},
+        "byBook": {
+          "书|": {
+            "title": "书",
+            "lastAt": "2026-12-05T12:00:00.000Z",
+            "models": {},
+            "lastRun": { "at": "2026-12-05T12:00:00.000Z", "estimate": { "inputTokens": 100 }, "actual": { "inputTokens": 90 }, "cachedChapters": 0, "totalChapters": 3 }
+          }
+        }
+      },
+      "patch": {
+        "byBook": {
+          "书|": {
+            "title": "书",
+            "lastAt": "2026-12-04T12:00:00.000Z",
+            "models": {},
+            "lastRun": { "at": "2026-12-04T12:00:00.000Z", "estimate": { "inputTokens": 1 }, "actual": { "inputTokens": 1 }, "cachedChapters": 3, "totalChapters": 3 }
+          }
+        }
+      },
+      "expect": { "byBook": { "书|": { "lastAt": "2026-12-05T12:00:00.000Z", "lastRun": { "at": "2026-12-05T12:00:00.000Z", "cachedChapters": 0 } } } }
+    },
+    {
+      "name": "lastRun 取较新者：新的覆盖旧的（不累加）",
+      "current": {
+        "tokenUsage": 100,
+        "totalCostUSD": 0,
+        "byModel": {},
+        "since": "2026-12-01T00:00:00.000Z",
+        "legacy": { "tokenUsage": 0 },
+        "trackedTokens": 100,
+        "byDay": {},
+        "byBook": {
+          "书|": {
+            "title": "书",
+            "lastAt": "2026-12-04T12:00:00.000Z",
+            "models": {},
+            "lastRun": { "at": "2026-12-04T12:00:00.000Z", "estimate": { "inputTokens": 100 }, "actual": { "inputTokens": 90 }, "cachedChapters": 0, "totalChapters": 3 }
+          }
+        }
+      },
+      "patch": {
+        "byBook": {
+          "书|": {
+            "title": "书",
+            "lastAt": "2026-12-05T12:00:00.000Z",
+            "models": {},
+            "lastRun": { "at": "2026-12-05T12:00:00.000Z", "estimate": { "inputTokens": 100 }, "actual": { "inputTokens": 0 }, "cachedChapters": 3, "totalChapters": 3 }
+          }
+        }
+      },
+      "expect": { "byBook": { "书|": { "lastRun": { "at": "2026-12-05T12:00:00.000Z", "cachedChapters": 3, "actual": { "inputTokens": 0 } } } } }
+    }
+  ]
+}

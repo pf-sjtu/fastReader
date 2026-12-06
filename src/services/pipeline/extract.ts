@@ -4,6 +4,7 @@
 import type { EpubProcessor, BookData as EpubBookData } from '@/services/epubProcessor'
 import type { PdfProcessor, BookData as PdfBookData } from '@/services/pdfProcessor'
 import type { PlainBookData } from './plainText'
+import type { ExtractionVersion } from '@/services/extraction/version'
 import { logger } from '@/lib/logger'
 
 export type BookProcessor = EpubProcessor | PdfProcessor
@@ -19,6 +20,8 @@ export interface ExtractionOptions {
   epubTocDepth: number
   /** 扁平目录还原；缺省视为开启（与 processingOptions 默认一致） */
   epubTocRestructure?: boolean
+  /** 正文提取规则版本（PDF / EPUB）；缺省为规则变更前的 1，见 services/extraction/version.ts */
+  extractionVersion?: ExtractionVersion
 }
 
 export function extractionArgs(o: ExtractionOptions) {
@@ -30,6 +33,12 @@ export function extractionArgs(o: ExtractionOptions) {
     o.chapterDetectionMode,
     o.epubTocDepth,
   ] as const
+}
+
+/** 把提取版本交给 EPUB 解析器（PDF 走 extractBookData / extractChapters 的 options） */
+export function applyExtractionVersion(processor: unknown, version: ExtractionVersion | null | undefined): void {
+  const target = processor as Partial<Pick<EpubProcessor, 'configureExtractionVersion'>> | null
+  if (version && typeof target?.configureExtractionVersion === 'function') target.configureExtractionVersion(version)
 }
 
 export function createProcessor(format: 'pdf'): Promise<PdfProcessor>

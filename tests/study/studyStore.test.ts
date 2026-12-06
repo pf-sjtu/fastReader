@@ -328,7 +328,8 @@ describe('问书', () => {
     ai.askBook.mockImplementation(
       (...args: unknown[]) =>
         new Promise((_r, rej) => {
-          const signal = (args[args.length - 1] as { signal: AbortSignal }).signal
+          // askBook(书名, 综述, 章节, 历史, 问题, 语言, opts, 原文片段)：opts 在第 7 位
+          const signal = (args[6] as { signal: AbortSignal }).signal
           signal.addEventListener('abort', () => rej(new Error('x')))
         })
     )
@@ -436,7 +437,7 @@ describe('审查次要项：互不打断 / 云端不可写时不自动烧钱', (
     ai.askBook.mockImplementation(
       (...args: unknown[]) =>
         new Promise((_r, rej) => {
-          askSignal = (args[args.length - 1] as { signal: AbortSignal }).signal
+          askSignal = (args[6] as { signal: AbortSignal }).signal
           askSignal.addEventListener('abort', () => rej(new Error('x')))
         })
     )

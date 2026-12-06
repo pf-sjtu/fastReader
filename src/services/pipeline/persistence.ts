@@ -20,6 +20,7 @@ import {
   legacyReplaceTemplate,
   type ReadingPurpose,
 } from '@/services/prompts/readingPurpose'
+import { normalizeInstruction, withInstruction } from '@/services/regeneration/instruction'
 import { resolveAutoLanguage, type SupportedLanguage } from '@/services/prompts/utils'
 import { cacheService as defaultStore, type CacheService } from '@/services/cacheService'
 import { autoSyncService } from '@/services/autoSyncService'
@@ -87,7 +88,14 @@ export interface LocalCacheContext {
   readingPurpose?: ReadingPurpose
   /** 旧算法书 id（迁移期兜底读取）；缺省取 bookIdentity 登记的 */
   legacyBookIds?: readonly string[]
+  /** 单章重写的指示：非空时接在附加说明之后（只影响 summary 键）；为空时键与从前逐字相同 */
+  instruction?: string
+  /** 钉选表：用户采用的版本优先于按键查缓存（见 services/regeneration/revisionStore） */
+  pins?: PinLookup
 }
+
+/** 按章查「用户采用的版本」（章节总结 + 旁路的拼接文本）；没有钉选返回 null */
+export type PinLookup = (chapter: ChapterInput) => string | null | Promise<string | null>
 
 /** 版本化本地缓存适配器；不可哈希的环境返回 null（停用缓存） */
 export async function createLocalPipelineCache(
@@ -96,13 +104,19 @@ export async function createLocalPipelineCache(
 ): Promise<PipelineCache | null> {
   if (!canHash() || !ctx.bookId) return null
   const language = resolveOutputLanguage(ctx.outputLanguage)
-  const templates = resolvePromptTemplates(ctx.promptConfig, ctx.bookType, composeChapterExtra(ctx.readingPurpose, ctx.customPrompt))
+  const instruction = normalizeInstruction(ctx.instruction)
+  const templates = resolvePromptTemplates(
+    ctx.promptConfig,
+    ctx.bookType,
+    withInstruction(composeChapterExtra(ctx.readingPurpose, ctx.customPrompt), instruction)
+  )
   const promptHashes = new Map<CacheKind, string>()
   for (const [kind, text] of Object.entries(templates) as Array<[CacheKind, string]>) {
     promptHashes.set(kind, await sha256Hex(text))
   }
   // 上线前「补充提示词」整个替换模板：只有这种情形（没选预设 + 填了补充）才可能有旧章节结果
-  const legacyTemplate = legacyReplaceTemplate(ctx.readingPurpose, ctx.customPrompt)
+  // 带指示时不查旧语义键：旧键里没有指示，命中就等于把旧结果冒充成「按指示重写」
+  const legacyTemplate = instruction ? null : legacyReplaceTemplate(ctx.readingPurpose, ctx.customPrompt)
   const legacySummaryHash = legacyTemplate ? await sha256Hex(expandRichGuide(legacyTemplate)) : null
   const common = (kind: CacheKind, hash = promptHashes.get(kind)) => [ctx.modelId, hash, language, ctx.bookType]
   const chapterParts = async (kind: 'summary' | 'mindmap', ch: ChapterInput, hash?: string) => [
@@ -133,13 +147,17 @@ export async function createLocalPipelineCache(
 
   return {
     configFp: await sha256Hex(JSON.stringify(common('summary'))),
-    getChapter: async (kind, ch) =>
-      lookup(
+    getChapter: async (kind, ch) => {
+      // 钉选优先：用户采用过的版本（可能带指示、可能是回退后的上一版）不被默认键的结果替换
+      const pinned = kind === 'summary' && ctx.pins ? await ctx.pins(ch) : null
+      if (pinned != null) return pinned
+      return lookup(
         kind,
         ch.id,
         await chapterParts(kind, ch),
         kind === 'summary' && legacySummaryHash ? await chapterParts(kind, ch, legacySummaryHash) : undefined
-      ),
+      )
+    },
     setChapter: async (kind, ch, value) => {
       await store.set(await buildEntryKey(ctx.bookId, kind, ch.id, await chapterParts(kind, ch)), value)
     },

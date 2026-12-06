@@ -10,6 +10,8 @@
  * - 用 Range 按文档顺序切 [起点, 终点)，与嵌套层级无关。
  */
 
+import { tableToInline, tableToMarkdown } from './tableText'
+
 /** 块级元素：切片转文本时在其前后断行 */
 const BLOCK_TAGS = new Set([
   'address', 'article', 'aside', 'blockquote', 'body', 'dd', 'details', 'div', 'dl', 'dt',
@@ -132,9 +134,89 @@ export function sliceSection(
   return { fragment: range.cloneContents(), anchorMissing }
 }
 
-/** 片段转可读纯文本：块级元素断行、行内空白折叠、`<br>` 换行、脚本样式剔除 */
-export function fragmentToText(fragment: DocumentFragment | Element): string {
+/**
+ * 占位文字（图片说明 / 公式）的定界符：私用区字符 U+E000 / U+E001（源码里是不可见的字面字符），
+ * 只在提取内部用来「不计入长度」，出库前必须去掉
+ */
+export const PLACEHOLDER_OPEN = ''
+export const PLACEHOLDER_CLOSE = ''
+
+/** 正文长度：不计占位文字（近空页 / 成章阈值只看正文） */
+export const bodyLength = (text: string): number => text.replace(/[^]*/g, '').length
+/** 去掉占位定界符（保留占位文字本身） */
+export const unmarkPlaceholders = (text: string): string => text.replace(/[]/g, '')
+
+/** 文件名式 / 空的 alt 不输出（`image00012.jpg`、`img07`、花饰的 alt=""） */
+const NOISE_ALT_RE = /^(?:.*\.(?:jpe?g|png|gif|svg|webp|bmp|tiff?)|(?:image|img)[_-]?\d+)$/i
+
+export interface FragmentTextOptions {
+  /** 用 PLACEHOLDER_OPEN/CLOSE 包住占位文字（epubProcessor 计算正文长度用） */
+  markPlaceholders?: boolean
+}
+
+/**
+ * 片段转可读纯文本：块级元素断行、行内空白折叠、`<br>` 换行、脚本样式剔除。
+ * version 1 = 规则变更前（逐字不变，已处理的书靠它命中缓存）；
+ * version 2 另外把数据表转 GFM、图片留 `[图：说明]`、MathML 留 `$…$`（只影响送给模型的文本）
+ */
+export function fragmentToText(
+  fragment: DocumentFragment | Element,
+  version: 1 | 2 = 1,
+  options: FragmentTextOptions = {},
+): string {
   let out = ''
+  /** 已并进占位的元素（figure 里的图与图题） */
+  const skip = new Set<Element>()
+  let cellDepth = 0
+  const mark = (s: string) => (options.markPlaceholders ? `${PLACEHOLDER_OPEN}${s}${PLACEHOLDER_CLOSE}` : s)
+  /** 把一个节点单独转成文本（单元格、图题），不影响外层 out */
+  const sub = (node: Node, inCell: boolean): string => {
+    const saved = out
+    out = ''
+    if (inCell) cellDepth++
+    walk(node, false)
+    if (inCell) cellDepth--
+    const result = out
+    out = saved
+    return clean(result)
+  }
+  const cell = (c: Element) => sub(c, true)
+  /** 版本 2 的特殊元素；已处理返回 true */
+  const special = (el: Element, tag: string, inPre: boolean): boolean => {
+    if (tag === 'table') {
+      if (cellDepth > 0) {
+        out += ` ${tableToInline(el, cell)} `
+        return true
+      }
+      const md = tableToMarkdown(el, cell)
+      if (md === null) return false // 排版用表格：按原有块级规则逐格输出
+      out += `\n${md}\n`
+      return true
+    }
+    if (tag === 'img') {
+      const alt = (el.getAttribute('alt') ?? '').replace(/\s+/g, ' ').trim()
+      if (alt && !NOISE_ALT_RE.test(alt)) out += `\n${mark(`[图：${alt}]`)}\n`
+      return true
+    }
+    if (tag === 'figure') {
+      const caption = Array.from(el.querySelectorAll('figcaption')).find((c) => c.closest('figure') === el)
+      const text = caption ? sub(caption, false).replace(/\s+/g, ' ') : ''
+      if (!caption || !text) return false
+      // 图题并进占位：图与图题都不再单独输出，figure 里其余文字照常
+      skip.add(caption)
+      el.querySelectorAll('img').forEach((img) => skip.add(img))
+      out += `\n${mark(`[图：${text}]`)}\n`
+      el.childNodes.forEach((c) => walk(c, inPre))
+      out += '\n'
+      return true
+    }
+    if (tag === 'math') {
+      const tex = mathText(el)
+      if (tex) out += el.getAttribute('display') === 'block' ? `\n${mark(`$$${tex}$$`)}\n` : mark(`$${tex}$`)
+      return true
+    }
+    return false
+  }
   const walk = (node: Node, inPre: boolean): void => {
     if (node.nodeType === 3) {
       const text = node.nodeValue ?? ''
@@ -152,6 +234,7 @@ export function fragmentToText(fragment: DocumentFragment | Element): string {
       out += '\n'
       return
     }
+    if (version === 2 && (skip.has(el) || special(el, tag, inPre))) return
     const block = BLOCK_TAGS.has(tag)
     if (block) out += '\n'
     el.childNodes.forEach((c) => walk(c, inPre || tag === 'pre'))
@@ -159,12 +242,34 @@ export function fragmentToText(fragment: DocumentFragment | Element): string {
   }
   walk(fragment, false)
 
+  return clean(out)
+}
+
+/** 收尾：逐行折叠空白、最多一个空行 */
+function clean(out: string): string {
   return out
     .split('\n')
     .map((line) => line.replace(/[ \t]+/g, ' ').trim())
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
+}
+
+/** MathML 的文本表示：TeX 注解 > alttext > 逐字文本（不含注解） */
+function mathText(math: Element): string {
+  const annotations = Array.from(math.getElementsByTagNameNS('*', 'annotation'))
+  const tex = annotations.find((a) => /^application\/x-tex$/i.test(a.getAttribute('encoding') ?? ''))
+  const fromTex = tex?.textContent?.trim()
+  if (fromTex) return fromTex
+  const alt = math.getAttribute('alttext')?.trim()
+  if (alt) return alt
+  const gather = (n: Node): string =>
+    n.nodeType === 3
+      ? (n.nodeValue ?? '')
+      : n.nodeType === 1 && /^annotation/i.test((n as Element).localName)
+        ? ''
+        : Array.from(n.childNodes).map(gather).join('')
+  return gather(math).replace(/\s+/g, '')
 }
 
 /** 片段转 HTML 字符串（供阅读面板 innerHTML，已展开自闭合标签） */

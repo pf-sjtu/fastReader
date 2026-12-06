@@ -27,7 +27,9 @@
 - 在途 31 个 change。2026-12-06 已实现（代码 + 单测，均**未做浏览器实测**，故未归档）：
   - 第一波：`update-cache-identity`、`update-cli-chapter-parity`、`add-batch-cost-guard`、`add-source-locator`（缺 PDF 按页定位）；
   - 第二波：`add-extraction-preflight`（批量 PDF 未接逐页报告）、`add-summary-traceback`、`add-reading-purpose`（预设措辞待 `add-extraction-eval` 真模型复测，需付费）；
-  - `update-security-hardening` 第 1 组。
+  - 第三波：`add-chapter-regeneration`、`update-pdf-extraction-quality`、`update-extraction-fidelity`、`update-ask-book-grounding`、`update-security-hardening`（全部）、`add-usage-insights`、`update-batch-plain-text`、`add-extraction-eval`（框架；首轮基线需真模型、需批准）。
+    遗留：单章写回会重新序列化云端 MD（手工加的非标准内容可能丢失）；整书同步 / 图表写回仍整文件覆盖，多设备可能互相盖掉；批量用量的书身份只有书名，与单书同一本书分成两条；单书写进云端头部的 token 仍为 0；
+    PDF 提取阈值未用真书校准；问书「〔原n〕」引用是否稳定需真模型验证；`bookPipeline.ts` 越过 400 行。
 - 第一波独立复核修掉的问题：云端续跑只比模型名（改比配置指纹）、`.meta.json` 序号含失败章导致错指、序号回退在部分处理时错指、失败书花费不计入上限、价格未知时队列卡死。
   遗留：开书前预估不扣缓存命中（偏保守、只会多拦）；共享切章夹具缺「部/篇边界截断上一章」的端到端用例。
 - 第二波独立复核（`a97579d`）无阻断级问题；已修：换书不重置选章页的阅读目的（会让已处理的书重新付费）、引文不唯一时仍回链、停止后仍弹费用暂停。

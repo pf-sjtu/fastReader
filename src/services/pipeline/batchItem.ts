@@ -16,7 +16,7 @@ import { bookIdentity, canHash } from './cacheKeys'
 import { uploadChapterHashes } from './cloudResume'
 import { decodePlainText, plainBookTitle, splitPlainText } from './plainText'
 import { createLocalPipelineCache, uploadMindMapBundle, type LocalCacheContext } from './persistence'
-import { createProcessor, extractionArgs, type ExtractionOptions } from './extract'
+import { applyExtractionVersion, createProcessor, extractionArgs, type ExtractionOptions } from './extract'
 import { applyTocRestructure } from '@/services/epub/tocLevelResolver'
 import { buildMetaSidecar } from './metaSidecar'
 
@@ -95,6 +95,8 @@ export async function extractChaptersFromData(
     // 纯文本（.txt / .md 或任何没有解析器的格式）：与单本处理走同一套解码与切章，
     // 书名用文件名主干，markdown 按一二级标题切章——不再整本塞成一章「全文」
     const content = decodePlainText(new Uint8Array(data))
+    // 正文为空（或纯空白）：splitPlainText 仍给一章空正文，批量要当作「没提取到章节」让该项失败
+    if (!content.trim()) return []
     const title = plainBookTitle(fileName)
     return splitPlainText(content, title)
   }
@@ -104,10 +106,11 @@ export async function extractChaptersFromData(
     if (format === 'epub') {
       const epub = processor as EpubProcessor
       applyTocRestructure(epub, options.epubTocRestructure !== false)
+      applyExtractionVersion(epub, options.extractionVersion)
       return (await epub.extractBookData(file, ...args)).chapters
     }
     const pdf = processor as PdfProcessor
-    return await pdf.extractChapters(file, ...args)
+    return await pdf.extractChapters(file, ...args, undefined, { extractionVersion: options.extractionVersion })
   } finally {
     await processor.destroy()
   }
@@ -130,7 +133,7 @@ export async function createBatchCache(
 
 export type BatchMetadata = ReturnType<typeof metadataFormatter.generate>
 
-/** 云端 MD 元数据；无分项 usage 时用总 token 按 7:3 近似 */
+/** 云端 MD 元数据：输入 / 输出取服务商上报的真实值（只有总数的调用不拆分，也就不进这里） */
 export function buildBatchMetadata(input: {
   fileName: string
   bookTitle: string
@@ -139,10 +142,11 @@ export function buildBatchMetadata(input: {
   selectedChapters: number[]
   chapters: ReadonlyArray<{ content: string }>
   result: BookPipelineResult
-  totalTokens: number
+  usage: { input: number; output: number }
+  /** 本书用的提取版本（纯文本为 null / 缺省，不写入） */
+  extractionVersion?: number | null
 }): BatchMetadata {
-  const { result, totalTokens } = input
-  const inputTokens = Math.floor(totalTokens * 0.7)
+  const { result, usage } = input
   return metadataFormatter.generate({
     fileName: input.fileName,
     bookTitle: input.bookTitle,
@@ -158,7 +162,8 @@ export function buildBatchMetadata(input: {
       (isUsableText(result.overall) ? result.overall.length : 0),
     skippedChapters: result.stats.skipped,
     isPartial: result.isPartial,
-    aiResponseInfo: { inputTokens, outputTokens: Math.max(0, totalTokens - inputTokens) },
+    aiResponseInfo: { inputTokens: usage.input, outputTokens: usage.output },
+    extractionVersion: input.extractionVersion ?? undefined,
   })
 }
 

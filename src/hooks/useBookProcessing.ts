@@ -25,10 +25,12 @@ import { useBookFile } from './useBookFile'
 import { useKeyCharts } from './useKeyCharts'
 import { useBookSteps } from './useBookSteps'
 import { useProcessingRun } from './useProcessingRun'
+import { useChapterRegeneration } from './useChapterRegeneration'
 import { useReaderPanel } from './useReaderPanel'
 import { useSourceFetch } from './useSourceFetch'
 import { useReadingPurposeStore } from '@/stores/readingPurposeStore'
 import { isReadingPurposeId } from '@/services/prompts/readingPurpose'
+import { CURRENT_EXTRACTION_VERSION } from '@/services/extraction/version'
 
 // 类型已迁到 src/types/book.ts，这里保留导出兼容既有引用
 export type { Chapter, BookSummary, BookMindMap, ProcessingMode } from '@/types/book'
@@ -114,6 +116,21 @@ export function useBookProcessing() {
     clearResults,
   })
 
+  // 单章重生成 / 回退 / 只补跑失败章 / 书级步骤确认
+  const regen = useChapterRegeneration({
+    generationRef,
+    bookSummary,
+    setBookSummary,
+    extractedChapters: book.extractedChapters,
+    sourceState: source.sourceState,
+    processing: run.processing,
+    customPrompt,
+    getBookId,
+    resolveUploadKey,
+    expectedTotal: cloud.metadata?.chapterCount,
+    retryBookStep: steps.retryBookStep,
+  })
+
   const { resetFile } = book
   const { resetRun } = run
   const { resetCharts } = charts
@@ -145,6 +162,11 @@ export function useBookProcessing() {
     },
     [resetState, setFile, checkCloudCache, extractChapters]
   )
+
+  /** 用户明确选择「按新规则重新提取」：章节正文会变，已处理的章节会重新计费（确认框里已说明） */
+  const reextractWithCurrentRules = useCallback(async () => {
+    if (file) await extractChapters(file, CURRENT_EXTRACTION_VERSION)
+  }, [file, extractChapters])
 
   const handleWebDAVFileSelect = useCallback(
     async (selectedFile: File) => {
@@ -351,14 +373,17 @@ export function useBookProcessing() {
     [file?.name, cloudCacheKeyRef, cloud.metadata?.fileName]
   )
 
+  const regenUnpin = regen.unpin
   // 清除章节缓存：只删该章（按新键前缀），只重置该章状态
   const clearChapterCache = useCallback(
     (chapterId: string) => {
       runClear(getBookId().then((id) => clearChapterEntries(id, 'summary', chapterId)))
+      // 清掉的章也取消钉选：否则下次整书重跑仍会拿回用户采用过的那版
+      regenUnpin(chapterId)
       setBookSummary((prev) => (prev ? clearChapterResult(prev, chapterId, 'summary') : prev))
       toast.success(t('cache.chapterCleared'))
     },
-    [getBookId, t]
+    [getBookId, t, regenUnpin]
   )
 
   const clearChapterMindMapCache = useCallback(
@@ -464,6 +489,7 @@ export function useBookProcessing() {
     clearSpecificCache,
     regenerateKeyCharts: charts.regenerateKeyCharts,
     retryBookStep: steps.retryBookStep,
+    regen,
     cancelKeyCharts: charts.cancelKeyCharts,
     clearBookCache,
     increasePreviewFontSize: reader.increasePreviewFontSize,
@@ -492,5 +518,8 @@ export function useBookProcessing() {
     setBookMindMap,
     setCurrentViewingChapterSummary,
     fullBookData: book.fullBookData,
+    // 提取版本：旧规则提取的书在开始处理前要确认（见 useExtractionChoice）
+    extractionVersion: book.extractionVersion,
+    reextractWithCurrentRules,
   }
 }

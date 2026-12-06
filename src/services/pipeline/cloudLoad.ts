@@ -104,6 +104,9 @@ export async function buildCloudBook(
     overallSummary: parsed.overallSummary,
     charts,
     chartsError: null,
+    // 生成时的模型以云端头部为准：之后单步重试 / 重生成再同步，不会被当前配置的模型顶掉
+    ...(metadata?.model && metadata.model !== 'unknown' ? { model: metadata.model } : {}),
+    ...(sidecar?.steps ? { stepsFp: sidecar.steps } : {}),
   }
   const partial = isPartialCache({ metadata, ...summary })
   const chartsFileFound = !!snapshot.chartsFileFound

@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "note": "样本正文不入库：prepare.py 下载 / 生成到 .tmp/eval-corpus/。sha256 与 source.type 的含义见 prepare.py 顶部说明。",
+  "items": [
+    {
+      "id": "zh-novel-hongloumeng",
+      "category": "long-novel",
+      "title": "紅樓夢",
+      "language": "zh",
+      "book_type": "fiction",
+      "source": { "type": "url", "url": "https://www.gutenberg.org/cache/epub/24264/pg24264.txt" },
+      "license": "公版：曹雪芹，约 1791 年成书；Project Gutenberg #24264（繁体中文）",
+      "sha256": "ff1526996bf4b81807651921a85e5c1c0f1d1d123c9fa4553057ba6a3ec72011",
+      "strip": "gutenberg",
+      "min_chars": 300000,
+      "split": { "mode": "regex", "pattern": "^第[一二三四五六七八九十百]+回", "min_chars": 2500, "max_chars": 16000 }
+    },
+    {
+      "id": "en-nonfiction-on-liberty",
+      "category": "en-nonfiction",
+      "title": "On Liberty",
+      "language": "en",
+      "book_type": "non-fiction",
+      "source": { "type": "url", "url": "https://www.gutenberg.org/cache/epub/34901/pg34901.txt" },
+      "license": "公版：John Stuart Mill，1859；Project Gutenberg #34901",
+      "sha256": "9ecc51191d7ba36f99b0f17b2f60ed54c3929577856f47f0616d8f198422b657",
+      "strip": "gutenberg",
+      "min_chars": 100000,
+      "split": { "mode": "window", "window_chars": 7000, "min_chars": 5000, "max_chars": 14000 }
+    },
+    {
+      "id": "pdf-hongloumeng-excerpt",
+      "category": "pdf-extracted",
+      "title": "紅樓夢（PDF 抽取）",
+      "language": "zh",
+      "book_type": "fiction",
+      "source": { "type": "pdf", "from": "zh-novel-hongloumeng", "from_regex": "^第一回", "chars": 60000 },
+      "license": "公版：取自上一项（紅樓夢）的前 6 万字，经 make_pdf.py 生成带页眉页码的 PDF，再由仓库内 pdf.js 抽取",
+      "sha256": "30fd9b8b1ce14409120728cfc853e91934e5535b9979ec562c720676b03d518b",
+      "min_chars": 30000,
+      "split": { "mode": "window", "window_chars": 6000, "min_chars": 4000, "max_chars": 14000 }
+    },
+    {
+      "id": "quick-en-nonfic",
+      "category": "synthetic-quick",
+      "title": "英文非虚构（合成）",
+      "language": "en",
+      "book_type": "non-fiction",
+      "source": { "type": "inline", "label": "英文非虚构" },
+      "license": "项目自写文本（tests/tour/eval_v3_genres.py）",
+      "sha256": "e7ccbdf33439a84e33abc53c0d8068ad72f4af696a2e3af7ed05cd215e7e33b4",
+      "split": { "mode": "whole" }
+    },
+    {
+      "id": "quick-en-nonfic-long",
+      "category": "synthetic-quick",
+      "title": "英文非虚构长（合成）",
+      "language": "en",
+      "book_type": "non-fiction",
+      "source": { "type": "inline", "label": "英文非虚构长" },
+      "license": "项目自写文本（tests/tour/eval_v3_genres.py）",
+      "sha256": "3b3d46bbe29ccfafd206986e32fe81c8e873a864d1ff8f33ab15c27974b264e8",
+      "split": { "mode": "whole" }
+    },
+    {
+      "id": "quick-zh-fiction",
+      "category": "synthetic-quick",
+      "title": "中文小说（合成）",
+      "language": "zh",
+      "book_type": "fiction",
+      "source": { "type": "inline", "label": "中文小说" },
+      "license": "项目自写文本（tests/tour/eval_v3_genres.py）",
+      "sha256": "e512b8dbfe5141e7e81fc187dc900c625096cbe8aa9165a1f227f13ac76bb4f6",
+      "split": { "mode": "whole" }
+    },
+    {
+      "id": "quick-en-fiction",
+      "category": "synthetic-quick",
+      "title": "英文小说（合成）",
+      "language": "en",
+      "book_type": "fiction",
+      "source": { "type": "inline", "label": "英文小说" },
+      "license": "项目自写文本（tests/tour/eval_v3_genres.py）",
+      "sha256": "545a16acb41ad9ab3ab1c7190a35cd3d684d4f53140880dd2656868841f063d9",
+      "split": { "mode": "whole" }
+    },
+    {
+      "id": "quick-pdf-noise",
+      "category": "synthetic-quick",
+      "title": "PDF 噪声（合成）",
+      "language": "en",
+      "book_type": "non-fiction",
+      "source": { "type": "inline", "label": "PDF 噪声" },
+      "license": "项目自写文本（tests/tour/eval_v3_genres.py）；文本模拟，不是真实 pdf.js 抽取，真实抽取见 pdf-hongloumeng-excerpt",
+      "sha256": "6b9b96d71cf72dfc030a5b4993ac4976565098eb70764c5400db5b7d546dc9db",
+      "split": { "mode": "whole" }
+    }
+  ],
+  "tiers": {
+    "quick": [
+      { "item": "quick-en-nonfic" },
+      { "item": "quick-en-nonfic-long" },
+      { "item": "quick-zh-fiction" },
+      { "item": "quick-en-fiction" },
+      { "item": "quick-pdf-noise" }
+    ],
+    "full": [
+      { "item": "zh-novel-hongloumeng", "pick": 8, "seed": 20261206 },
+      { "item": "en-nonfiction-on-liberty", "pick": 8, "seed": 20261206 },
+      { "item": "pdf-hongloumeng-excerpt", "pick": 6, "seed": 20261206 }
+    ]
+  }
+}

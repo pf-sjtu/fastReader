@@ -92,6 +92,17 @@ describe('Retry-After 解析', () => {
     expect(getServerRetryAfterMs({ errorDetails: [{ retryDelay: '4s' }] })).toBe(4000)
     expect(getServerRetryAfterMs(new Error('x'))).toBeUndefined()
   })
+
+  it('代理限速 429（Retry-After: 30，body 为 rate_limited）归为限流并携带 30 秒等待', () => {
+    const body = '{"error":"rate_limited","message":"Too many requests"}'
+    const err = new AIRequestError('rate_limited', {
+      status: 429,
+      body,
+      retryAfterMs: parseRetryAfterHeader('30'),
+    })
+    expect(classifyError(err)).toBe('rateLimit')
+    expect(getServerRetryAfterMs(err)).toBe(30_000)
+  })
 })
 
 describe('backoffDelay', () => {

@@ -119,6 +119,7 @@ export class OllamaProvider extends BaseAIProvider {
     if (!isEventStream(response)) {
       // 忽略 stream:true 的网关 / 老版本 Ollama：一次性 JSON
       const data = await response.json()
+      this.recordUsage({ prompt: data.prompt_eval_count, completion: data.eval_count })
       return {
         content: data.message?.content || '',
         finishReason: data.done_reason ?? (data.done ? 'stop' : undefined),
@@ -126,7 +127,7 @@ export class OllamaProvider extends BaseAIProvider {
     }
     const stream = await parseOllamaStream(response)
     const tokens = stream.usage?.total
-    if (typeof tokens === 'number') this.recordTokenUsage(tokens)
+    this.recordUsage(stream.usage)
     return {
       content: stream.content,
       tokenCount: tokens,

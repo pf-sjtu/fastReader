@@ -4,10 +4,12 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { WebDAVFileInfo } from '../../../services/webdavService'
 import { cloudCacheService } from '../../../services/cloudCacheService'
+import { BOOK_EXTENSIONS } from '../../../services/library/libraryService'
 import { useWebDAVClient } from '../webdav/useWebDAVClient'
 import { directoryPath, extOf, parentPath } from '../webdav/fileListUtils'
 
-export const BATCH_EXTENSIONS = ['.epub', '.pdf']
+// 与书库同一份常量，批量不再另写白名单
+export const BATCH_EXTENSIONS = BOOK_EXTENSIONS
 
 export const isBatchBook = (f: WebDAVFileInfo) => f.type === 'file' && BATCH_EXTENSIONS.includes(extOf(f.basename))
 
