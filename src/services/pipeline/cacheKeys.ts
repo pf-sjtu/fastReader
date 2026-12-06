@@ -60,18 +60,54 @@ export interface FingerprintSource {
   head: Blob | ArrayBuffer | Uint8Array
 }
 
-/** 文件指纹：size + lastModified + 前 64KB 的 SHA-256 */
-export async function fileFingerprint(source: FingerprintSource | File): Promise<string> {
-  const src: FingerprintSource =
-    source instanceof Blob
-      ? { size: source.size, lastModified: (source as File).lastModified, head: source }
-      : source
+function toSource(source: FingerprintSource | File): FingerprintSource {
+  return source instanceof Blob
+    ? { size: source.size, lastModified: (source as File).lastModified, head: source }
+    : source
+}
+
+async function headHashOf(src: FingerprintSource): Promise<string> {
   let head = src.head
   if (head instanceof Blob) head = await readBlob(head.slice(0, FINGERPRINT_HEAD_BYTES))
   else head = (head instanceof Uint8Array ? head : new Uint8Array(head)).slice(0, FINGERPRINT_HEAD_BYTES)
-  const headHash = await sha256Hex(head)
-  const full = await sha256Hex(`${src.size}|${src.lastModified ?? 0}|${headHash}`)
+  return sha256Hex(head)
+}
+
+/**
+ * 旧算法指纹：size + lastModified + 前 64KB 的 SHA-256。
+ * 仅用于读取迁移（旧键兜底）；新缓存一律用 contentFingerprint / bookIdentity
+ */
+export async function fileFingerprint(source: FingerprintSource | File): Promise<string> {
+  const src = toSource(source)
+  const full = await sha256Hex(`${src.size}|${src.lastModified ?? 0}|${await headHashOf(src)}`)
   return full.slice(0, 32)
+}
+
+/** 内容指纹：只由大小与前 64KB 决定，不含修改时间（从 WebDAV 下载的 File 每次修改时间都不同） */
+export async function contentFingerprint(source: FingerprintSource | File): Promise<string> {
+  const src = toSource(source)
+  const full = await sha256Hex(`c1|${src.size}|${await headHashOf(src)}`)
+  return full.slice(0, 32)
+}
+
+/** 新书 id → 旧算法书 id（迁移期读缓存兜底；清缓存时一并清） */
+const legacyIdRegistry = new Map<string, string[]>()
+
+export function legacyBookIdsOf(bookId: string | null | undefined): readonly string[] {
+  return (bookId && legacyIdRegistry.get(bookId)) || []
+}
+
+/**
+ * 书身份：内容指纹为主 id；同时算出旧算法可能产生的 id 并登记
+ * （单书旧算法含当前 File 的修改时间，批量旧算法固定 0，两者都要兜）
+ */
+export async function bookIdentity(source: FingerprintSource | File): Promise<string> {
+  const src = toSource(source)
+  const id = await contentFingerprint(src)
+  const times = new Set([src.lastModified ?? 0, 0])
+  const legacy = await Promise.all([...times].map((lastModified) => fileFingerprint({ ...src, lastModified })))
+  legacyIdRegistry.set(id, [...new Set(legacy)].filter((x) => x !== id))
+  return id
 }
 
 /** 某本书全部条目的前缀 */

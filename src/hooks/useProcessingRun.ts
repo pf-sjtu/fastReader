@@ -21,6 +21,7 @@ import {
   syncMindMapResult,
   syncSummaryResult,
 } from '@/services/pipeline/persistence'
+import { loadCloudResume, withCloudResume } from '@/services/pipeline/cloudResume'
 
 /** 重开时等待旧一轮退出的上限；超时后靠代际守卫丢弃旧结果 */
 const RESTART_WAIT_MS = 5000
@@ -117,8 +118,9 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
       })
       const chapters = extractedChapters.filter((ch) => selectedChapters.has(ch.id))
       const total = chapters.length
-      const cache = await createLocalPipelineCache({
-        bookId: (await getBookId()) ?? '',
+      const bookId = (await getBookId()) ?? ''
+      const localCache = await createLocalPipelineCache({
+        bookId,
         // 思考强度会改变输出：auto 之外的取值进入缓存键，切换后不会命中旧结果
         modelId: `${aiConfig.provider}:${aiConfig.model}${
           aiConfig.reasoningEffort && aiConfig.reasoningEffort !== 'auto' ? `@${aiConfig.reasoningEffort}` : ''
@@ -131,6 +133,12 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         logger.warn('[processBook] 本地缓存不可用:', e)
         return null
       })
+      // 云端已有的可用章视为已完成（读取失败 / 无存档 / 模型不同 → 只看本机缓存）
+      const cloudResume =
+        mode === 'summary' && file && localCache && useConfigStore.getState().webdavConfig.enabled
+          ? await loadCloudResume(file.name, aiConfig.model || 'unknown')
+          : null
+      const cache = withCloudResume(localCache, cloudResume, bookId)
 
       if (mode === 'summary') {
         setBookSummary({ title, author, chapters: [], connections: '', overallSummary: '' })

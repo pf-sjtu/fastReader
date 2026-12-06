@@ -28,11 +28,13 @@ import {
   buildEntryKey,
   canHash,
   entryPrefix,
+  legacyBookIdsOf,
   nameBookId,
   sha256Hex,
   type CacheKind,
 } from './cacheKeys'
 import type { BookCacheKind, ChapterInput, PipelineCache } from './bookPipeline'
+import { suppressCloudResume, uploadChapterHashes } from './cloudResume'
 
 type CacheStore = Pick<CacheService, 'get' | 'set' | 'deleteByPrefix'>
 
@@ -71,6 +73,8 @@ export interface LocalCacheContext {
   bookType: 'fiction' | 'non-fiction'
   promptConfig: Partial<PromptConfig> | null | undefined
   customPrompt?: string
+  /** 旧算法书 id（迁移期兜底读取）；缺省取 bookIdentity 登记的 */
+  legacyBookIds?: readonly string[]
 }
 
 /** 版本化本地缓存适配器；不可哈希的环境返回 null（停用缓存） */
@@ -86,24 +90,41 @@ export async function createLocalPipelineCache(
     promptHashes.set(kind, await sha256Hex(text))
   }
   const common = (kind: CacheKind) => [ctx.modelId, promptHashes.get(kind), language, ctx.bookType]
-  const chapterKey = async (kind: 'summary' | 'mindmap', ch: ChapterInput) =>
-    buildEntryKey(ctx.bookId, kind, ch.id, [
-      await sha256Hex(`${ch.title}\n${ch.content}`),
-      ...common(kind),
-    ])
-  const bookKey = async (kind: BookCacheKind, input: string) =>
-    buildEntryKey(ctx.bookId, kind, '_', [await sha256Hex(input), ...common(kind)])
+  const chapterParts = async (kind: 'summary' | 'mindmap', ch: ChapterInput) => [
+    await sha256Hex(`${ch.title}\n${ch.content}`),
+    ...common(kind),
+  ]
+  const bookParts = async (kind: BookCacheKind, input: string) => [await sha256Hex(input), ...common(kind)]
+  const legacyIds = ctx.legacyBookIds ?? legacyBookIdsOf(ctx.bookId)
+
+  /** 先查新键；未命中再按旧书 id 查，旧键命中则补写新键（升级不造成重新付费） */
+  const lookup = async (kind: CacheKind, slot: string, parts: readonly unknown[]) => {
+    const hit = await store.get(await buildEntryKey(ctx.bookId, kind, slot, parts))
+    if (hit != null) return hit
+    for (const legacyId of legacyIds) {
+      const old = await store.get(await buildEntryKey(legacyId, kind, slot, parts))
+      if (old == null) continue
+      await store.set(await buildEntryKey(ctx.bookId, kind, slot, parts), old)
+      return old
+    }
+    return null
+  }
 
   return {
-    getChapter: async (kind, ch) => store.get(await chapterKey(kind, ch)),
+    getChapter: async (kind, ch) => lookup(kind, ch.id, await chapterParts(kind, ch)),
     setChapter: async (kind, ch, value) => {
-      await store.set(await chapterKey(kind, ch), value)
+      await store.set(await buildEntryKey(ctx.bookId, kind, ch.id, await chapterParts(kind, ch)), value)
     },
-    getBook: async (kind, input) => store.get(await bookKey(kind, input)),
+    getBook: async (kind, input) => lookup(kind, '_', await bookParts(kind, input)),
     setBook: async (kind, input, value) => {
-      await store.set(await bookKey(kind, input), value)
+      await store.set(await buildEntryKey(ctx.bookId, kind, '_', await bookParts(kind, input)), value)
     },
   }
+}
+
+/** 新旧书 id 一并清；并在本会话内停用云端续跑，避免刚清掉又被云端旧结果顶回来 */
+function allIds(bookId: string | null): string[] {
+  return bookId ? [bookId, ...legacyBookIdsOf(bookId)] : []
 }
 
 /** 清除某章（按章节 id 分组的全部版本） */
@@ -113,7 +134,10 @@ export async function clearChapterEntries(
   chapterId: string,
   store: CacheStore = defaultStore
 ): Promise<number> {
-  return bookId ? store.deleteByPrefix(entryPrefix(bookId, kind, chapterId)) : 0
+  suppressCloudResume(bookId, chapterId)
+  let n = 0
+  for (const id of allIds(bookId)) n += await store.deleteByPrefix(entryPrefix(id, kind, chapterId))
+  return n
 }
 
 /** 清除某类书级缓存（同时清本书按文件名保存的图表副本） */
@@ -123,7 +147,9 @@ export async function clearKindEntries(
   fileNames: ReadonlyArray<string | null | undefined> = [],
   store: CacheStore = defaultStore
 ): Promise<number> {
-  let n = bookId ? await store.deleteByPrefix(entryPrefix(bookId, kind)) : 0
+  suppressCloudResume(bookId)
+  let n = 0
+  for (const id of allIds(bookId)) n += await store.deleteByPrefix(entryPrefix(id, kind))
   if (kind === 'key_charts' && canHash()) {
     for (const name of new Set(fileNames.filter((f): f is string => !!f))) {
       n += await store.deleteByPrefix(entryPrefix(await nameBookId(name), 'key_charts'))
@@ -138,7 +164,9 @@ export async function clearBookEntries(
   fileNames: ReadonlyArray<string | null | undefined> = [],
   store: CacheStore = defaultStore
 ): Promise<number> {
-  let n = bookId ? await store.deleteByPrefix(bookPrefix(bookId)) : 0
+  suppressCloudResume(bookId)
+  let n = 0
+  for (const id of allIds(bookId)) n += await store.deleteByPrefix(bookPrefix(id))
   if (canHash()) {
     for (const name of new Set(fileNames.filter((f): f is string => !!f))) {
       n += await store.deleteByPrefix(bookPrefix(await nameBookId(name)))
@@ -189,7 +217,9 @@ export async function syncSummaryResult(
   const outcome: SummarySyncOutcome = { mdFailed: false, chartsError: null }
   if (opts.hasUsableChapters) {
     try {
-      await autoSyncService.syncSummary(summary, fileName, namingMode)
+      const synced = await autoSyncService.syncSummary(summary, fileName, namingMode)
+      // 章节哈希旁路：让换设备 / 清本机缓存后的续跑能认出云端已有的章
+      if (synced) await uploadChapterHashes(fileName, summary.chapters)
     } catch (e) {
       logger.error('[persistence] 自动同步失败:', e)
       outcome.mdFailed = true

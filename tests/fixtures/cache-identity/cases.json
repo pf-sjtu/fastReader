@@ -1,0 +1,32 @@
+[
+  {
+    "name": "同内容不同修改时间 -> 同书身份",
+    "a": { "text": "hello world", "lastModified": 1 },
+    "b": { "text": "hello world", "lastModified": 1767225600000 },
+    "same": true
+  },
+  {
+    "name": "内容只差末尾字节（小文件，末尾在头部范围内） -> 不同书身份",
+    "a": { "text": "hello world", "lastModified": 1 },
+    "b": { "text": "hello worle", "lastModified": 1 },
+    "same": false
+  },
+  {
+    "name": "大小相同、开头字节不同 -> 不同书身份",
+    "a": { "text": "aXXXXXXX", "lastModified": 1 },
+    "b": { "text": "bXXXXXXX", "lastModified": 1 },
+    "same": false
+  },
+  {
+    "name": "空文件，修改时间不同 -> 同书身份",
+    "a": { "text": "", "lastModified": 5 },
+    "b": { "text": "", "lastModified": 9 },
+    "same": true
+  },
+  {
+    "name": "开头字节相同、大小不同 -> 不同书身份",
+    "a": { "text": "same-head", "lastModified": 1 },
+    "b": { "text": "same-head+", "lastModified": 1 },
+    "same": false
+  }
+]

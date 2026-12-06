@@ -12,7 +12,8 @@ import { isUsableText } from '@/utils/resultStatus'
 import { logger } from '@/lib/logger'
 import i18n from '@/i18n'
 import type { BookPipelineResult, PipelineCache } from './bookPipeline'
-import { canHash, fileFingerprint } from './cacheKeys'
+import { bookIdentity, canHash } from './cacheKeys'
+import { uploadChapterHashes } from './cloudResume'
 import { decodePlainText, plainBookTitle, splitPlainText } from './plainText'
 import { createLocalPipelineCache, uploadMindMapBundle, type LocalCacheContext } from './persistence'
 import { createProcessor, extractionArgs, type ExtractionOptions } from './extract'
@@ -112,14 +113,14 @@ export async function extractChaptersFromData(
   }
 }
 
-/** 本地版本化缓存：指纹取下载内容（无可靠修改时间，lastModified 记 0） */
+/** 本地版本化缓存：书身份只取内容（与单书同一函数）；旧算法（修改时间记 0）作迁移兜底 */
 export async function createBatchCache(
   data: ArrayBuffer,
   ctx: Omit<LocalCacheContext, 'bookId'>
 ): Promise<PipelineCache | null> {
   if (!canHash()) return null
   try {
-    const bookId = await fileFingerprint({ size: data.byteLength, lastModified: 0, head: data })
+    const bookId = await bookIdentity({ size: data.byteLength, lastModified: 0, head: data })
     return await createLocalPipelineCache({ ...ctx, bookId })
   } catch (e) {
     logger.warn('[batch] 本地缓存不可用:', e)
@@ -196,6 +197,7 @@ export async function saveBatchSummary(
     const metaUp = await cloudCacheService.uploadMetaJson(fileName, sidecar)
     if (!metaUp.success) logger.warn('[batch] 章节旁路上传失败:', metaUp.error)
   }
+  await uploadChapterHashes(fileName, result.chapters.filter((ch) => isUsableText(ch.summary)))
   return { outputPath, content }
 }
 

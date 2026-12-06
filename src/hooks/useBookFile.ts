@@ -14,7 +14,7 @@ import { plainBookTitle, readPlainText, splitPlainText } from '@/services/pipeli
 import { isPartialCache } from '@/utils/chapterResults'
 import type { GenerationCounter } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
-import { fileFingerprint, canHash } from '@/services/pipeline/cacheKeys'
+import { bookIdentity, canHash } from '@/services/pipeline/cacheKeys'
 import { applyTocRestructure } from '@/services/epub/tocLevelResolver'
 import type { PdfReadProgress, PdfReadReport } from '@/services/pdfProcessor'
 import {
@@ -92,7 +92,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
       if (bookIdRef.current?.file !== target) {
         bookIdRef.current = {
           file: target,
-          id: fileFingerprint(target).catch((e) => {
+          id: bookIdentity(target).catch((e) => {
             logger.warn('[useBookFile] 计算文件指纹失败:', e)
             return null
           }),
