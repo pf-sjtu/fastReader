@@ -77,6 +77,7 @@ git push -u origin HEAD
 
 ## Overview
 **咀华 Juhua**（原名 fastReader）- AI 电子书精读工具，EPUB / PDF / TXT / Markdown 转章节总结、思维导图与全书综述。
+**产品定位：提炼器为主，阅读器只用来查阅原文**（个人 / 小圈子自用，不做多用户）。差距、优先级、在途的 OpenSpec change 与「不做」清单见 `docs/roadmap.md`；会让已处理的书重新付费的方案（改章节提示词、改切章结果）要先说明成本。
 纯文本（`.txt` / `.md` / `.markdown`）没有解析器，正文就是文件本身；`.md` 按一二级标题切章，没有标题就整篇一章。
 前端（`src/services/pipeline/plainText.ts`）与 CLI（`src/cli/plain_text.py`）同语义，夹具 `tests/fixtures/plain-text-cases.json`；
 编码回退到 GB18030 与 UTF-16（带 BOM）——解码逻辑两端镜像，`.txt` 乱码先看这里。
@@ -97,16 +98,12 @@ git push -u origin HEAD
 具体值唯一来源是 `src/lib/figureType.ts` 的 `FIGURE_FONT_STACK`（与 `--font-sans` 逐字一致）与 `readFigureType()`（`--base-font-size` × `--font-scale`）；
 缩放策略用 `figureFit()`：**不放大**、缩到不低于 11px、再宽就横滚（mermaid 必须 `useMaxWidth: false`，它默认会把小图拉满容器，实测文字会从 15px 变 54px）；
 改「字体大小」后由 `FontSizeControl` 派发 `juhua:font-scale` 事件，`useFigureTextPx()` 据此重渲（写在产物里的字号不会自动跟随）。守卫 `tests/figureType.test.ts`。
-**图（mermaid / html 沙箱 / 离线包 / 自绘 SVG）另有一套守卫**：它们脱离宿主 CSS、读不到变量，所以字体栈与字号只能写具体值——
-具体值唯一来源是 `src/lib/figureType.ts` 的 `FIGURE_FONT_STACK`（与 `--font-sans` 逐字一致）与 `readFigureType()`（`--base-font-size` × `--font-scale`）；
-缩放策略用 `figureFit()`：**不放大**、缩到不低于 11px、再宽就横滚（mermaid 必须 `useMaxWidth: false`，它默认会把小图拉满容器，实测文字会从 15px 变 54px）；
-改「字体大小」后由 `FontSizeControl` 派发 `juhua:font-scale` 事件，`useFigureTextPx()` 据此重渲（写在产物里的字号不会自动跟随）。守卫 `tests/figureType.test.ts`。
 
 ## Architecture
 - **SPA**: React 19 + TypeScript + Vite
 - **Server**: Cloudflare Pages Functions（`functions/`）+ Workers KV（绑定名 `FASTREADER_KV`）
 - **State**: Zustand，数据来自服务端共享状态；本地只留 UI 偏好与 IndexedDB 章节缓存
-- **Auth**: 共享密码登录（`APP_PASSWORD`，缺省 `123456a`），HttpOnly 签名 Cookie
+- **Auth**: 共享密码登录（`APP_PASSWORD`；未配置时只有本机请求可用缺省 `123456a`，公网登录返回 503），HttpOnly 签名 Cookie
 - **UI**: shadcn/ui + Tailwind CSS
 - **Files**: epubjs (EPUB) + pdfjs-dist (PDF)
 - **AI**: 服务商化配置（OpenAI 兼容 / Gemini REST / Ollama 直连）+ models.dev 元数据
@@ -139,7 +136,7 @@ git push -u origin HEAD
   **LLM 只给层级，不碰 href/锚点**：`buildOutlineTree` 按下标把层级挂回原 `NavItem`，区间仍由 `planSpineParts` 的锚点算，所以内容边界永远确定。
   「部/篇」(level 0) 是**仅边界节点**（`isBoundaryNode`，不输出成章，但会截断上一章右边界，否则下篇扉页会被并进上一章最后一节）。
   `epubTocDepth` 在还原后的书里 1 = 章、2 = 节；比目标层级浅的条目不输出但留作区间边界（`emitOnly`），章节 id 按**输出序号**编号。开关 `processingOptions.epubTocRestructure`（默认开，ChapterSection 里的「还原层级」）。
-  测试 `tocOutline.test.ts`、`epubProcessor.flatToc.test.ts`；CLI 没有 epub-toc 模式，所以不镜像该提示词。
+  测试 `tocOutline.test.ts`、`epubProcessor.flatToc.test.ts`；CLI 有 epub-toc 模式，但同一 spine 文件里只取第一个目录项，不按锚点切片、也不还原扁平目录，所以没有镜像该提示词（对等见 change `update-cli-chapter-parity`）。
 - 模型参数全部由目录元数据（models.dev / OpenRouter / 网关，`meta.*`）自动驱动，规则在 `services/ai/outputBudget.ts` ↔ CLI `src/cli/model_budget.py`，契约 `tests/fixtures/model-budget-cases.json`：
   输出上限 = `meta.output`（不超窗口，超限按报错重发）；输入超预算的章节按段落分段总结再合并；后处理压缩阈值按窗口计算；
   `meta.temperature/reasoning === false` 时不发对应参数，未知照常发、被拒降级重试。不要再写死 token / 字数上限
@@ -165,7 +162,7 @@ git push -u origin HEAD
 - 缓存元数据以 HTML 注释格式存储在文件头部
 
 ## Artifacts (速读 / 自测 / 笔记的跨设备持久化)
-- 花钱生成或用户亲手写的东西不能只在本机：速读 / 自测 / 答题 / 笔记都写 WebDAV 信封 `{syncPath}/.juhua/books/<bookFolder>/<kind>.json.gz`（`src/services/artifacts/`，`schema: 2`），本机 IndexedDB 仍是缓存；目录用稳定书身份 `书名|作者`，上游指纹记在 `inputsFp`（速读与自测各记各的 `kitFp`/`quizFp`），契约 `openspec/changes/add-reader-workspace/specs/artifact-store/spec.md`
+- 花钱生成或用户亲手写的东西不能只在本机：速读 / 自测 / 答题 / 笔记都写 WebDAV 信封 `{syncPath}/.juhua/books/<bookFolder>/<kind>.json.gz`（`src/services/artifacts/`，`schema: 2`），本机 IndexedDB 仍是缓存；目录用稳定书身份 `书名|作者`，上游指纹记在 `inputsFp`（速读与自测各记各的 `kitFp`/`quizFp`），契约 `openspec/specs/artifact-store/spec.md`
 - **绝不覆盖云端**的三种情形：信封 `schema` 更高（界面说明只读）、结构读不懂、这一轮读取失败；只有确知「云端还没有存档」才把本机内容推上去。写入失败留在待写队列，下次改动或换书补推
 - 笔记按条目 `id + updatedAt` 合并、删除写墓碑（30 天），`{名}-笔记.json` 只是人可读副本；细节见 `docs/artifact-store.md`
 
@@ -186,11 +183,11 @@ git push -u origin HEAD
 - 锚点定位是纯函数：`src/notes/anchor.ts` 的 exact → tolerant（折叠掉标点空白）→ fuzzy（bigram Dice ≥ 0.6）三级，`resolveNote` 与批量复用的 `createNoteResolver` 同语义；fuzzy 先反查 rare bigram 得候选窗口，再用「多重集交集上限」预筛把注定找不到的引文挡在全篇扫描之前
 - 正文高亮是 remark 插件 `src/notes/remarkNoteMark.ts`：把整章各块拼成一段**一次**定位（与笔记页签同口径），每条笔记只画一处、只画起点所在的块级单元；同段内跨行内格式逐段切开，引文确实覆盖行内代码时整段包住 `<code>`，围栏代码块不参与
 - 页签判「还能不能定位」必须用 `noteText.ts` 的 `noteSearchText()` 取可定位正文——它用**与正文渲染同一条 unified 链**解析后走同一个「不可定位块」判定（`NOTE_SKIP_TYPES`：围栏/缩进代码块、原始 HTML 与注释、图片、定义），因此页签与正文的块集合逐字一致；否则会出现「页签说已定位、正文一处都画不出来」
-- `.note-mark`（`src/index.css`）用 `data-color` 选语义色槽位；**不要给它水平内边距**——重叠笔记是嵌套的 mark，每层内边距会把文字推开。行为契约见 `openspec/changes/add-reader-workspace/specs/notes/spec.md` 的「划线与批注」
+- `.note-mark`（`src/index.css`）用 `data-color` 选语义色槽位；**不要给它水平内边距**——重叠笔记是嵌套的 mark，每层内边距会把文字推开。行为契约见 `openspec/specs/notes/spec.md` 的「划线与批注」
 
 ## Deployment
 - `wrangler.toml` 声明 `pages_build_output_dir = "dist"` 与 KV 绑定 `FASTREADER_KV`
-- 环境变量：`APP_PASSWORD`（缺省 `123456a`）、`SESSION_SECRET`（可选，缺省由密码派生）、`ALLOWED_ORIGINS`（可选）
+- 环境变量：`APP_PASSWORD`（正式环境必填，未配置时公网登录返回 503；本机缺省 `123456a`）、`SESSION_SECRET`（可选，缺省由密码派生）、`ALLOWED_ORIGINS`（可选）
 - 本地开发只能用 `wrangler pages dev`（见 `docs/deploy.md`）；`vite.config.ts` 不再有 dev proxy
 - 改密码会让所有已签发的会话立即失效（Cookie 签名里带密码指纹）
 - 改 `functions/` 后跑 `pnpm check:functions`：单测不经过打包器，相对 import 写错只有它能提前发现
@@ -208,7 +205,7 @@ git push -u origin HEAD
 - 错误处理：仅 408/429/5xx/网络错误按配置重试并遵循 Retry-After；仅支持 summary 模式
 
 ## Constraints
-- Browser-only (no backend)
+- 有服务端：Cloudflare Pages Functions + KV + D1（登录、共享状态、AI / WebDAV 代理、封面库）；原书与结果文件在用户自己的 WebDAV 上
 - AI APIs require online access
 - Environment variables: `VITE_*` prefix (browser), `*` prefix (CLI)
 - Tests: `tests/` directory

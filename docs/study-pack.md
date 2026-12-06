@@ -4,7 +4,7 @@
 双击就能看，打印出来也像样。入口是结果页标题栏里与「MD」并列的「HTML」按钮。
 
 对应 openspec 任务 7.2；契约见
-`openspec/changes/add-reader-workspace/specs/notes/spec.md` 的「导出」Requirement。
+`openspec/specs/notes/spec.md` 的「导出」Requirement。
 
 ## 分工
 

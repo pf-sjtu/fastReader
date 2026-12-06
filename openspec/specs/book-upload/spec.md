@@ -1,7 +1,7 @@
 # book-upload Specification
 
 ## Purpose
-TBD - created by archiving change fix-settings-overflow-and-extract-action. Update Purpose after archive.
+约束上传与选书之后的入口行为：「获取章节」必须以已经选中的文件作为输入，不得把点击事件或其它无关对象当作文件传入提取流程，以免误报「文件格式不支持」。
 
 ## Requirements
 

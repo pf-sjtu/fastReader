@@ -74,7 +74,7 @@
 
 ### 架构变更
 - 配置与状态从 localStorage 迁到 Cloudflare KV（分节 + `rev` 乐观锁 + 409 三方合并），见 `docs/deploy.md`
-- 共享密码登录；`APP_PASSWORD` 缺省 `123456a`，会话签名绑定密码指纹 → 改密码全端失效
+- 共享密码登录；`APP_PASSWORD` 正式环境必填（未配置时只有本机请求可用缺省 `123456a`，公网登录返回 503），会话签名绑定密码指纹 → 改密码全端失效
 - API Key / WebDAV 密码只在服务端，`/api/ai`、`/api/dav` 按 id 注入；客户端状态里只有 `{hasSecret}`
 - 章节缓存仍在浏览器 IndexedDB（体积大，且不属于「配置」）
 

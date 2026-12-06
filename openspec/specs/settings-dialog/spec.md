@@ -1,7 +1,7 @@
 # settings-dialog Specification
 
 ## Purpose
-TBD - created by archiving change fix-settings-overflow-and-extract-action. Update Purpose after archive.
+约束设置对话框在窄屏下的布局：不得横向溢出、页签条换行而非撑宽、页签条常驻滚动区之外，以及模态对话框的单列基础轨道。
 
 ## Requirements
 

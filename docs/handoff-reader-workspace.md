@@ -1,6 +1,7 @@
 # 阅读工作台 · 交接说明
 
-> 对应 openspec 变更：`openspec/changes/add-reader-workspace/`（任务勾选见 `tasks.md`，规格见 `specs/*`）。
+> **历史文档（2026-12-06 标注）**：本文停在 2026-10-31，其中的「尚未开始」「未做」多数已在之后完成，不要据此判断现状。
+> 该变更已归档到 `openspec/changes/archive/2026-12-06-add-reader-workspace/`，现行规格在 `openspec/specs/`，在途工作与差距见 `docs/roadmap.md`。
 > 最后更新：2026-10-31。分支 `master`，均已推送。
 
 ## 1. 已完成（均有测试，已在真实浏览器验证）

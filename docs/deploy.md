@@ -4,7 +4,7 @@
 
 - **所有配置与状态**（AI 服务商、处理选项、WebDAV、提示词、处理历史、批量队列、Token 用量）保存在 Cloudflare D1，全员共用一份。
 - **API Key / WebDAV 密码只存在于服务端**，由 `/api/ai` 与 `/api/dav` 代理在转发时注入；浏览器只拿得到 `{ hasSecret: true }`。
-- **访问控制**：共享密码登录，密码来自环境变量 `APP_PASSWORD`（缺省 `123456a`），会话 Cookie 有效期 30 天。
+- **访问控制**：共享密码登录，密码来自环境变量 `APP_PASSWORD`（正式环境必填；未配置时只有本机请求可用缺省 `123456a`，公网登录返回 503），会话 Cookie 有效期 30 天。
 
 > 只跑 `pnpm dev`（纯 vite）已经不能工作：`/api/*` 全部由 Pages Functions 提供。
 
