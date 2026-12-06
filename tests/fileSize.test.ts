@@ -7,7 +7,7 @@ const LIMIT = 400
 const EXEMPT: Record<string, number> = Object.freeze({})
 
 const lineCount = (source: string) =>
-  source.length === 0 ? 0 : source.replace(/(?:\r\n|\r|\n)$/, '').split(/\r\n|\r|\n/).length
+  source.length === 0 ? 0 : source.replace(/(?:\r\n|\r|\n|\u2028|\u2029)$/, '').split(/\r\n|\r|\n|\u2028|\u2029/).length
 
 function checkSizes(files: Record<string, number>, exempt: Record<string, number>): string[] {
   const errors: string[] = []
@@ -35,19 +35,31 @@ describe('源文件行数守卫', () => {
     expect(errors, errors.join('\n')).toEqual([])
   })
 
-  it('按换行符计行数，末尾无换行与纯 CR 分行均计入', () => {
+  it('按 TypeScript 换行规则计行数（LF/CRLF/CR/U+2028/U+2029 及无尾换行均计入）', () => {
     expect(lineCount('一\r\n二\n三')).toBe(3)
     expect(lineCount('一\r二\r三')).toBe(3)
+    expect(lineCount('一\u2028二\u2029三')).toBe(3)
     expect(lineCount('一\n二\n')).toBe(2)
     expect(lineCount('一\r二\r')).toBe(2)
     expect(lineCount('')).toBe(0)
     const noTrailingLf401 = Array.from({ length: 401 }, (_, i) => `const x${i} = ${i}`).join('\n')
     const crOnly401 = Array.from({ length: 401 }, (_, i) => `const x${i} = ${i}`).join('\r')
+    const ls401 = Array.from({ length: 401 }, (_, i) => `const x${i} = ${i}`).join('\u2028')
+    const ps401 = Array.from({ length: 401 }, (_, i) => `const x${i} = ${i}`).join('\u2029')
     expect(lineCount(noTrailingLf401)).toBe(401)
     expect(lineCount(crOnly401)).toBe(401)
-    expect(checkSizes({ 'src/noLf.ts': lineCount(noTrailingLf401), 'src/cr.ts': lineCount(crOnly401) }, {})).toEqual([
+    expect(lineCount(ls401)).toBe(401)
+    expect(lineCount(ps401)).toBe(401)
+    expect(checkSizes({
+      'src/noLf.ts': lineCount(noTrailingLf401),
+      'src/cr.ts': lineCount(crOnly401),
+      'src/ls.ts': lineCount(ls401),
+      'src/ps.ts': lineCount(ps401),
+    }, {})).toEqual([
       'src/noLf.ts: 401 行，超过上限 400',
       'src/cr.ts: 401 行，超过上限 400',
+      'src/ls.ts: 401 行，超过上限 400',
+      'src/ps.ts: 401 行，超过上限 400',
     ])
   })
 

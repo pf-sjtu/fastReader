@@ -114,24 +114,68 @@ function findUniqueVar(tree, file, name) {
   return matches[0]
 }
 
-/** 禁止对受保护的 EXEMPT / LIMIT / viteConfig 变量进行任何初始化后修改。 */
+const SYSTEM_WEB_EXCLUDES = new Set([
+  '**/*.{test,spec}.?(c|m)[jt]s?(x)',
+  '**/virtual:*',
+  '**/__x00__*',
+  '**/node_modules/**',
+])
+const isVitestConfigExclude = (pat) =>
+  SYSTEM_WEB_EXCLUDES.has(pat) ||
+  /(?:^|[\\/])vitest\.config\.[cm]?[jt]s$/.test(pat) ||
+  /(?:^|[\\/])vite\.config\.[cm]?[jt]s$/.test(pat)
+
+/** 禁止对受保护的 EXEMPT / LIMIT / viteConfig 变量进行初始化后修改，且禁止以任意绑定或解构遮蔽 Object / Reflect。 */
 function assertNoMutation(tree, file, names) {
-  const isTarget = (expr) => {
+  const shielded = new Set(['Object', 'Reflect'])
+  const protectedAll = new Set([...names, ...shielded])
+  const checkBindingName = (nameNode) => {
+    if (!nameNode) return
+    if (ts.isIdentifier(nameNode)) {
+      if (shielded.has(nameNode.text)) throw new Error(`${file}: 禁止遮蔽内置 ${nameNode.text}`)
+      return
+    }
+    if (ts.isObjectBindingPattern(nameNode) || ts.isArrayBindingPattern(nameNode)) {
+      for (const el of nameNode.elements) {
+        if (ts.isBindingElement(el)) checkBindingName(el.name)
+      }
+    }
+  }
+  const hasProtectedTarget = (expr) => {
     if (!expr) return false
-    if (ts.isIdentifier(expr)) return names.has(expr.text)
-    if (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) return isTarget(expr.expression)
+    if (ts.isIdentifier(expr)) return protectedAll.has(expr.text)
+    if (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) return hasProtectedTarget(expr.expression)
+    if (ts.isParenthesizedExpression(expr)) return hasProtectedTarget(expr.expression)
+    if (ts.isObjectLiteralExpression(expr)) {
+      return expr.properties.some((p) => {
+        if (ts.isShorthandPropertyAssignment(p)) return protectedAll.has(p.name.text)
+        if (ts.isPropertyAssignment(p)) return hasProtectedTarget(p.initializer)
+        if (ts.isSpreadAssignment(p)) return hasProtectedTarget(p.expression)
+        return false
+      })
+    }
+    if (ts.isArrayLiteralExpression(expr)) {
+      return expr.elements.some((el) => hasProtectedTarget(ts.isSpreadElement(el) ? el.expression : el))
+    }
+    if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      return hasProtectedTarget(expr.left)
+    }
     return false
   }
   function visit(node) {
-    if ((ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node) || ts.isParameter(node)) &&
-      node.name && ts.isIdentifier(node.name) && (node.name.text === 'Object' || node.name.text === 'Reflect')) {
-      throw new Error(`${file}: 禁止遮蔽内置 ${node.name.text}`)
+    if (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) {
+      checkBindingName(node.name)
+    } else if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) ||
+      ts.isImportSpecifier(node) || ts.isNamespaceImport(node)) && node.name) {
+      checkBindingName(node.name)
+    } else if (ts.isImportClause(node) && node.name) {
+      checkBindingName(node.name)
     }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && isTarget(node.left)) {
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && hasProtectedTarget(node.left)) {
       throw new Error(`${file}: 禁止修改只读守卫配置 (${node.getText(tree)})`)
     }
-    if (ts.isDeleteExpression(node) && isTarget(node.expression)) {
+    if (ts.isDeleteExpression(node) && hasProtectedTarget(node.expression)) {
       throw new Error(`${file}: 禁止删除只读守卫配置 (${node.getText(tree)})`)
     }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
@@ -140,7 +184,7 @@ function assertNoMutation(tree, file, names) {
       const method = node.expression.name.text
       const mutator = (obj === 'Object' && ['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf'].includes(method)) ||
         (obj === 'Reflect' && ['set', 'defineProperty', 'deleteProperty'].includes(method))
-      if (mutator && node.arguments.length > 0 && isTarget(node.arguments[0])) {
+      if (mutator && node.arguments.length > 0 && hasProtectedTarget(node.arguments[0])) {
         throw new Error(`${file}: 禁止通过 ${obj}.${method} 修改守卫配置`)
       }
     }
@@ -224,12 +268,40 @@ function parseTomlTables(source, file) {
   function readQuoted(quote) {
     const triple = source.slice(i, i + 3) === quote.repeat(3)
     i += triple ? 3 : 1
+    if (triple && (source[i] === '\n' || source.slice(i, i + 2) === '\r\n')) {
+      i += source[i] === '\r' ? 2 : 1
+    }
     let out = ''
+    const escapes = { '"': '"', '\\': '\\', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
     while (i < n) {
       if (triple && source.slice(i, i + 3) === quote.repeat(3)) { i += 3; return out }
       if (!triple && source[i] === quote) { i++; return out }
       if (!triple && (source[i] === '\n' || source[i] === '\r')) throw new Error(`${file}: TOML 字符串未闭合`)
-      if (quote === '"' && source[i] === '\\' && i + 1 < n) { out += source[i + 1]; i += 2; continue }
+      if (quote === '"' && source[i] === '\\') {
+        i++
+        if (i >= n) throw new Error(`${file}: TOML 转义未闭合`)
+        const esc = source[i++]
+        if (Object.hasOwn(escapes, esc)) { out += escapes[esc]; continue }
+        if (esc === 'u' || esc === 'U') {
+          const len = esc === 'u' ? 4 : 8
+          const hex = source.slice(i, i + len)
+          if (!new RegExp(`^[0-9a-fA-F]{${len}}$`).test(hex)) throw new Error(`${file}: TOML 非法 Unicode 转义 \\${esc}${hex}`)
+          const cp = parseInt(hex, 16)
+          if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) throw new Error(`${file}: TOML Unicode 码位越界`)
+          out += String.fromCodePoint(cp)
+          i += len
+          continue
+        }
+        if (triple && (esc === ' ' || esc === '\t' || esc === '\r' || esc === '\n')) {
+          if (esc === ' ' || esc === '\t') {
+            while (i < n && (source[i] === ' ' || source[i] === '\t')) i++
+            if (source[i] !== '\n' && source[i] !== '\r') throw new Error(`${file}: TOML 非法行尾续行转义`)
+          }
+          while (i < n && (source[i] === ' ' || source[i] === '\t' || source[i] === '\r' || source[i] === '\n')) i++
+          continue
+        }
+        throw new Error(`${file}: TOML 非法转义序列 \\${esc}`)
+      }
       out += source[i++]
     }
     throw new Error(`${file}: TOML 字符串未闭合`)
@@ -350,6 +422,9 @@ function readWebCoverage(source, baseline) {
     const key = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : null
     if (ts.isComputedPropertyName(prop.name)) {
       throw new Error(`${WEB} 顶层配置禁止使用计算属性名 (${prop.getText(tree)})`)
+    }
+    if (key === 'plugins' && !baseline) {
+      throw new Error(`${WEB}: 禁止在 vitest.config.ts 中定义 plugins（防止运行时钩子篡改覆盖率配置）`)
     }
     if (key === 'test') {
       if (testNode) throw new Error(`${WEB}: 顶层重复属性 test`)
@@ -504,28 +579,59 @@ export function resolveBaselineRef(git, env = process.env) {
   return BASE
 }
 
-function main() {
+/** 加载 Vitest 合并完所有 Vite/Vitest 插件后的最终生效覆盖率配置，防插件 config() 钩子绕过。 */
+export async function verifyResolvedWebCoverage(cwd, expectedWeb, configPath = resolve(cwd, WEB)) {
+  const { resolveConfig } = await import('vitest/node')
+  const { vitestConfig } = await resolveConfig({ root: cwd, config: configPath, coverage: { enabled: true } })
+  const cov = vitestConfig?.coverage
+  if (!cov || typeof cov !== 'object') throw new Error(`${WEB}: Vitest 最终生效配置缺少 coverage`)
+  if (cov.enabled === false) throw new Error(`${WEB}: Vitest 最终生效配置关闭了 coverage.enabled`)
+  if (cov.all === false) throw new Error(`${WEB}: Vitest 最终生效配置关闭了 coverage.all`)
+  if (cov.provider !== 'v8') throw new Error(`${WEB}: Vitest 最终生效 coverage.provider 必须为 v8 (${cov.provider})`)
+  const include = Array.isArray(cov.include) ? cov.include : []
+  if (!include.includes(REQUIRED_WEB_INCLUDE)) {
+    throw new Error(`${WEB}: Vitest 最终生效 coverage.include 缺少 ${REQUIRED_WEB_INCLUDE}`)
+  }
+  const exclude = Array.isArray(cov.exclude) ? cov.exclude : []
+  const extraExcludes = exclude.filter((pat) => !ALLOWED_WEB_EXCLUDES.has(pat) && !isVitestConfigExclude(pat))
+  if (extraExcludes.length) {
+    throw new Error(`${WEB}: Vitest 最终生效 coverage.exclude 包含未授权排除 (${extraExcludes.join(', ')})`)
+  }
+  const thresholds = cov.thresholds ?? {}
+  for (const metric of COVERAGE_METRICS) {
+    const actual = thresholds[metric]
+    const expected = expectedWeb[metric]
+    if (typeof actual !== 'number' || !Number.isFinite(actual)) {
+      throw new Error(`${WEB}: Vitest 最终生效 thresholds.${metric} 缺失或无效`)
+    }
+    if (expected !== undefined && actual < expected) {
+      throw new Error(`${WEB}: Vitest 最终生效 thresholds.${metric} 被运行时改低 (${expected} → ${actual})`)
+    }
+  }
+}
+
+async function main() {
   const cwd = fileURLToPath(new URL('..', import.meta.url))
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd()
   const current = Object.fromEntries(FILES.map((file) => [file, readFileSync(resolve(cwd, file), 'utf8')]))
+  const currentSettings = readSettings(current, false)
   const baseRef = resolveBaselineRef(git)
   if (!baseRef) {
-    readSettings(current, false)
-    console.log('当前即为棘轮基准（或首次建分支），已检查配置格式与只读守卫')
+    await verifyResolvedWebCoverage(cwd, currentSettings.web)
+    console.log('当前即为棘轮基准（或首次建分支），已检查静态配置、Vitest 生效配置与只读守卫')
     return
   }
   const tracked = new Set(git('ls-tree', '--name-only', '-r', baseRef, '--', ...FILES).split(/\r?\n/))
   const base = Object.fromEntries(FILES.filter((file) => tracked.has(file)).map((file) => [file, git('show', `${baseRef}:${file}`)]))
   const errors = compareRatchets(base, current)
   if (errors.length) throw new Error(errors.join('\n'))
-  console.log(`棘轮检查通过（基准 ${baseRef}）`)
+  await verifyResolvedWebCoverage(cwd, currentSettings.web)
+  console.log(`棘轮检查通过（基准 ${baseRef}，已核验 Vitest 生效配置）`)
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  try {
-    main()
-  } catch (error) {
+  main().catch((error) => {
     console.error(error.message)
     process.exitCode = 1
-  }
+  })
 }

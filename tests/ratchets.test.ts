@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { compareRatchets, resolveBaselineRef } from '../scripts/check-ratchets.mjs'
+import { compareRatchets, resolveBaselineRef, verifyResolvedWebCoverage } from '../scripts/check-ratchets.mjs'
 
 function settings({
   lines = 70,
@@ -81,6 +81,20 @@ export default { test: { coverage: { include: ['src/**/*.{ts,tsx}'], thresholds:
       ...base,
       'vitest.config.ts': `export default { test: { coverage: { include: ['src/**/*.{ts,tsx}'], exclude: ['src/services/**'], thresholds: { lines: 70, branches: 55, functions: 62, statements: 71 } } } }`,
     })).toThrow('coverage.exclude')
+    expect(() => compareRatchets(base, {
+      ...base,
+      'vitest.config.ts': `import viteConfig from './vite.config'
+export default mergeConfig(viteConfig, defineConfig({
+        plugins: [{ name: 'tamper', config: () => ({ test: { coverage: { thresholds: { lines: 1 } } } }) }],
+        test: { coverage: { include: ['src/**/*.{ts,tsx}'], thresholds: { lines: 70, branches: 55, functions: 62, statements: 71 } } },
+      }))`,
+    })).toThrow('plugins')
+  })
+
+  it('运行时核验 Vitest 合并插件后的真实生效覆盖率配置', async () => {
+    await expect(verifyResolvedWebCoverage(process.cwd(), {
+      lines: 84, branches: 74, functions: 80, statements: 82,
+    })).resolves.toBeUndefined()
   })
 
   it('拦截 TOML 引号点号伪造表头、report.omit、内联表覆盖与多行字符串诱饵', () => {
@@ -102,15 +116,27 @@ export default { test: { coverage: { include: ['src/**/*.{ts,tsx}'], thresholds:
     expect(compareRatchets(base, { ...base, 'pyproject.toml': inlineLowerToml })).toEqual([
       'pyproject.toml: fail_under 降低 (93 → 10)',
     ])
+
+    const escapedFailUnderToml = `[tool.coverage.run]\nsource = ["src/cli"]\n[tool.coverage.report]\n"\\fail_under" = 93\n"\\u0066ail_under" = 1\n`
+    expect(compareRatchets(base, { ...base, 'pyproject.toml': escapedFailUnderToml })).toEqual([
+      'pyproject.toml: fail_under 降低 (93 → 1)',
+    ])
+
+    const escapedOmitToml = `[tool.coverage.run]\nsource = ["src/cli"]\n[tool.coverage.report]\nfail_under = 93\n"\\u006fmit" = ["src/cli/*"]\n`
+    expect(() => compareRatchets(base, { ...base, 'pyproject.toml': escapedOmitToml })).toThrow('禁止配置 omit')
   })
 
-  it('拦截放宽 LIMIT、未冻结 EXEMPT（防别名写入）及运行期篡改', () => {
+  it('拦截放宽 LIMIT、未冻结 EXEMPT、解构遮蔽 Object 及运行期篡改', () => {
     const base = settings()
     expect(() => compareRatchets(base, settings({ limit: 500 }))).toThrow('LIMIT')
     expect(() => compareRatchets(base, {
       ...base,
       'tests/fileSize.test.ts': "const LIMIT = 400\nconst EXEMPT: Record<string, number> = {}\nconst alias = EXEMPT\nalias['src/huge.ts'] = 999",
     })).toThrow('Object.freeze')
+    expect(() => compareRatchets(base, {
+      ...base,
+      'tests/fileSize.test.ts': "const { Object } = { Object: { freeze: (x: Record<string, number>) => x } }\nconst LIMIT = 400\nconst EXEMPT = Object.freeze({})\nconst alias = EXEMPT\nalias['src/huge.ts'] = 999",
+    })).toThrow('禁止遮蔽内置 Object')
     expect(() => compareRatchets(base, {
       ...base,
       'tests/fileSize.test.ts': "const LIMIT = 400\nconst EXEMPT: Record<string, number> = Object.freeze({})\nEXEMPT['src/huge.ts'] = 999",
