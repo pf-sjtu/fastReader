@@ -20,8 +20,3 @@ export {
   normalizeHref,
   hrefMatches,
 } from './utils'
-
-export {
-  extractContentByAnchorImproved,
-  extractContentByAnchorRegex
-} from './anchorExtractor'

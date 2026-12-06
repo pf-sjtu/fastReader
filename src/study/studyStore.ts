@@ -112,7 +112,10 @@ interface StudyState {
   ask: (book: Book, question: string) => Promise<void>
   clearChat: () => void
   setDepth: (depth: ReadingDepth) => void
+  /** 中止全部生成（速读 / 自测 / 问书） */
   cancel: () => void
+  /** 只中止问书自己的请求，不影响后台速读 / 自测 */
+  cancelAsk: () => void
 }
 
 function readDepth(): ReadingDepth {
@@ -492,5 +495,7 @@ export const useStudyStore = create<StudyState>()((set, get) => {
     },
 
     cancel: abortAll,
+
+    cancelAsk: () => aborts.ask?.abort(),
   }
 })

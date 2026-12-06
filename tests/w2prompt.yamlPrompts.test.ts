@@ -1,6 +1,6 @@
 /**
  * 真实 YAML 模板 × AIService 全部生成方法：渲染后不含 {{，标题与正文各恰好一次
- * 维度：prompt 类型 × v1/v2 × zh/en（mock 仅在 provider 边界）
+ * 维度：prompt 类型 × v2/v3 × zh/en（mock 仅在 provider 边界）
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
@@ -49,7 +49,7 @@ const cases: Case[] = [
   { name: 'mindmap.combined', run: (s, l) => s.generateCombinedMindMap(BOOK, chapters, l), once: [BOOK, 'SUM1_MARK', 'SUM2_MARK'] },
 ]
 
-describe.each(['v1', 'v2'] as const)('真实 YAML %s', (version) => {
+describe.each(['v2', 'v3'] as const)('真实 YAML %s', (version) => {
   beforeEach(() => {
     vi.clearAllMocks()
     providerMock.generateContent.mockResolvedValue({ content: '{}' })
@@ -70,8 +70,10 @@ describe.each(['v1', 'v2'] as const)('真实 YAML %s', (version) => {
   it('YAML 模板实际引用的占位符与代码传入的变量名一一对应', () => {
     const c = loadPromptConfig(version)
     const names = (t: string) => [...new Set([...t.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]))].sort()
-    expect(names(c.chapterSummary.fiction)).toEqual(['content', 'title'])
-    expect(names(c.chapterSummary.nonFiction)).toEqual(['content', 'title'])
+    // v3 章节模板多了 {{richBlocksGuide}}（代码在 aiService 里预展开）
+    const chapterNames = version === 'v3' ? ['content', 'richBlocksGuide', 'title'] : ['content', 'title']
+    expect(names(c.chapterSummary.fiction)).toEqual(chapterNames)
+    expect(names(c.chapterSummary.nonFiction)).toEqual(chapterNames)
     expect(names(c.connectionAnalysis)).toEqual(['chapterSummaries'])
     expect(names(c.overallSummary)).toEqual(['bookTitle', 'chapterInfo', 'connections'])
     expect(names(c.mindmap.chapter)).toEqual([])
@@ -86,8 +88,8 @@ describe('占位符替换后的结构', () => {
     providerMock.generateContent.mockResolvedValue({ content: 'ok' })
   })
 
-  it('声明 v1 时回退 v2：标题/正文仍落在模板占位处，不追加「章节内容:」段', async () => {
-    // v1 模板已删除，loadPromptConfig 对任何入参都返回 v2
+  it('声明 v1 时回退默认版本：标题/正文仍落在模板占位处，不追加「章节内容:」段', async () => {
+    // v1 模板已删除，历史入参按默认版本（v3）处理
     await new AIService(cfg, () => loadPromptConfig('v1')).summarizeChapter(TITLE, BODY, 'non-fiction', 'zh')
     const { prompt } = lastRequest()
     expect(prompt).toContain(`章节标题：${TITLE}`)

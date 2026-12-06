@@ -20,7 +20,7 @@ interface Props {
  */
 export function AskPanel({ bookSummary, onJumpChapter }: Props) {
   const { t } = useTranslation()
-  const { chat, running, ask, clearChat, cancel } = useStudyStore()
+  const { chat, running, ask, clearChat, cancelAsk } = useStudyStore()
   const [text, setText] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
   const titleOf = (id: string) => bookSummary.chapters.find((c) => c.id === id)?.title ?? id
@@ -104,7 +104,7 @@ export function AskPanel({ bookSummary, onJumpChapter }: Props) {
           className="min-h-10 resize-none"
         />
         {running.ask ? (
-          <Button size="icon" variant="outline" className="size-10 shrink-0" onClick={cancel} aria-label={t('study.cancel')} title={t('study.cancel')}>
+          <Button size="icon" variant="outline" className="size-10 shrink-0" onClick={cancelAsk} aria-label={t('study.cancel')} title={t('study.cancel')}>
             <Loader2 className="size-4 animate-spin" />
           </Button>
         ) : (

@@ -424,6 +424,33 @@ describe('审查次要项：互不打断 / 云端不可写时不自动烧钱', (
     expect(kitSignal?.aborted).toBe(true)
   })
 
+  it('问书的取消（cancelAsk）只中止问书自己的请求，后台速读照常进行', async () => {
+    const book = mkBook()
+    await useStudyStore.getState().bind(book)
+    let kitSignal: AbortSignal | undefined
+    let askSignal: AbortSignal | undefined
+    ai.generateStudyKit.mockImplementation((...args: unknown[]) => {
+      kitSignal = (args[args.length - 1] as { signal: AbortSignal }).signal
+      return new Promise(() => {})
+    })
+    ai.askBook.mockImplementation(
+      (...args: unknown[]) =>
+        new Promise((_r, rej) => {
+          askSignal = (args[args.length - 1] as { signal: AbortSignal }).signal
+          askSignal.addEventListener('abort', () => rej(new Error('x')))
+        })
+    )
+    void useStudyStore.getState().generateKit(book)
+    await Promise.resolve()
+    const p = useStudyStore.getState().ask(book, '问')
+    useStudyStore.getState().cancelAsk()
+    await p
+    expect(askSignal?.aborted).toBe(true)
+    expect(useStudyStore.getState().chat[0].error).toBe('aborted')
+    expect(kitSignal?.aborted).toBe(false)
+    expect(useStudyStore.getState().running.kit).toBe(true)
+  })
+
   it('云端读失败（写不回去）：自动生成不动；手动生成不受限', async () => {
     studyDeps.artifacts = { ctx: () => ({}) as never, load: async () => ({ status: 'error', error: new Error('boom') }) as never, save: async () => true }
     const b = mkBook()

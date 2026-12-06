@@ -81,11 +81,21 @@ describe('实体表：缩写与全称归并', () => {
 })
 
 describe('v3 提示词配置', () => {
-  it('默认版本是 v3；v2 仍可加载；历史入参（v1）按 v2 处理', () => {
+  it('默认版本是 v3；v2 仍可加载；历史入参（v1）归一到默认版本 v3', () => {
     expect(DEFAULT_PROMPT_VERSION).toBe('v3')
-    expect(normalizePromptVersion('v1')).toBe('v2')
+    expect(normalizePromptVersion('v1')).toBe('v3')
     expect(normalizePromptVersion('v3')).toBe('v3')
     expect(loadPromptConfig('v2').chapterSummary.nonFiction).not.toBe(loadPromptConfig('v3').chapterSummary.nonFiction)
+  })
+
+  it('归一规则与 CLI 一致：显式 v2 保持 v2；未知 / 空 / 缺省 / 历史版本一律归默认版本', () => {
+    expect(normalizePromptVersion('v2')).toBe('v2')
+    expect(normalizePromptVersion()).toBe(DEFAULT_PROMPT_VERSION)
+    for (const v of ['', 'v0', 'v9', 'V2', 'v1']) {
+      expect(normalizePromptVersion(v)).toBe(DEFAULT_PROMPT_VERSION)
+    }
+    expect(loadPromptConfig('v1')).toBe(loadPromptConfig(DEFAULT_PROMPT_VERSION))
+    expect(loadPromptConfig('v2')).not.toBe(loadPromptConfig('v3'))
   })
 
   it('v3 章节提示词要求旁路标记，去掉了「内心推理」与安抚话术', () => {

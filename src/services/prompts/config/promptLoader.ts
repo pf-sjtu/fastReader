@@ -19,7 +19,7 @@ export interface PromptConfigWithSystem {
   }
 }
 
-/** 支持的提示词版本：v1 已废弃（读到时按 v2 处理） */
+/** 支持的提示词版本：v1 已废弃（读到时按默认版本处理） */
 export const SUPPORTED_PROMPT_VERSIONS = ['v2', 'v3'] as const
 export type PromptVersionId = (typeof SUPPORTED_PROMPT_VERSIONS)[number]
 
@@ -33,14 +33,14 @@ import v3PromptsYaml from './v3-prompts.yaml?raw'
 
 const YAML_BY_VERSION: Record<PromptVersionId, string> = { v2: v2PromptsYaml, v3: v3PromptsYaml }
 
-/** 入参归一：v3 → v3；v2 与历史入参（v1 等）→ v2；缺省 → 默认版本 */
+/** 入参归一：v2 → v2、v3 → v3；缺省、未知与历史入参（v1 等）→ 默认版本（与 CLI 的 PromptTemplates 同语义） */
 export const normalizePromptVersion = (version?: string): PromptVersionId =>
-  version === undefined ? DEFAULT_PROMPT_VERSION : version === 'v3' ? 'v3' : 'v2'
+  version === 'v2' ? 'v2' : version === 'v3' ? 'v3' : DEFAULT_PROMPT_VERSION
 
 /**
  * 加载 prompt 配置。
  *
- * `v1` 只作为历史入参被接受（旧调用方/旧测试），返回 v2 —— v1 模板已删除。
+ * `v1` 等历史入参只作为兼容被接受，按默认版本处理 —— v1 模板已删除。
  */
 export const loadPromptConfig = (version: string = DEFAULT_PROMPT_VERSION): PromptConfigWithSystem => {
   const cacheKey = normalizePromptVersion(version)

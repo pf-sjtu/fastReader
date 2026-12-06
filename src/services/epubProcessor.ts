@@ -752,7 +752,7 @@ export class EpubProcessor {
         if (!doc) continue
         if (part !== plan[0] && isNavigationLike(doc)) continue
         const { fragment } = sliceSection(doc, part.anchor, part.endAnchor)
-        // 必须先取文本：fragmentToHtml 会把节点移进临时容器，之后 fragment 就是空的
+        // fragmentToHtml 克隆节点而不移动，fragment 仍可读；这里先取文本只是习惯顺序
         const textLength = fragmentToText(fragment).length
         const html = fragmentToHtml(doc, fragment)
         // 近空页（纯插图 SVG 页等）只在文字或图片存在时保留
