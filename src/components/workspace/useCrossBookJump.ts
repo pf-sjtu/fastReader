@@ -15,12 +15,14 @@ export function crossBookChapterId(target: CrossBookTarget, chapters: BookSummar
   const at = chapters[target.chapter]
   const title = normalizeSearchText(target.chapterTitle ?? '').trim()
   if (at && (!title || normalizeSearchText(at.title).trim() === title)) return at.id
+  // 优先按唯一同名章定位，避免重新切章后旧 sourceId 被前插导言复用而跳错章
+  const named = title ? chapters.filter((chapter) => normalizeSearchText(chapter.title).trim() === title) : []
+  if (named.length === 1) return named[0].id
   if (target.sourceId) {
     const source = chapters.filter((chapter) => chapter.source?.id === target.sourceId)
-    if (source.length === 1) return source[0].id
+    if (source.length === 1 && (!title || normalizeSearchText(source[0].title).trim() === title)) return source[0].id
   }
-  const named = title ? chapters.filter((chapter) => normalizeSearchText(chapter.title).trim() === title) : []
-  return named.length === 1 ? named[0].id : undefined
+  return undefined
 }
 
 interface JumpOptions {

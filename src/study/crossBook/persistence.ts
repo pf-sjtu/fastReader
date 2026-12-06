@@ -87,10 +87,22 @@ export async function loadCompare(identity: string, ctx: SyncContext | null): Pr
 
 export type CompareSync = 'cloud' | 'local' | 'newer' | 'protected'
 
-export async function publishCompare(env: CompareEnvelope, ctx: SyncContext | null, known: ArtifactLoad<StudyData>): Promise<CompareSync> {
+export async function publishCompare(
+  env: CompareEnvelope,
+  ctx: SyncContext | null,
+  known: ArtifactLoad<StudyData>,
+  opts?: { allowReplace?: boolean },
+): Promise<CompareSync> {
   if (known.status === 'newer') return 'newer'
-  if (known.status === 'ok') return known.env.data.cacheKey === env.data.cacheKey ? 'cloud' : 'protected'
   if (known.status === 'bad') return 'protected'
+  if (known.status === 'ok') {
+    if (known.env.data.cacheKey === env.data.cacheKey) return 'cloud'
+    if (!opts?.allowReplace) return 'protected'
+    // 显式重生成允许对已验证且带强 ETag 的健康旧版执行 If-Match 替换；缺 ETag / 412 仍保护云端
+    const replaced = await writeArtifact(env, ctx, known, { allowReplaceCompare: true })
+    if (replaced === 'saved') return 'cloud'
+    return replaced === 'conflict' ? 'protected' : 'local'
+  }
   if (known.status !== 'missing') return 'local'
   const saved = await writeArtifact(env, ctx, known)
   if (saved === 'saved') return 'cloud'

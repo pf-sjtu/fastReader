@@ -45,7 +45,13 @@ export function CrossBookStudyResult({ mode, result, books, onOpenBook, opening 
   ))
   return (
     <div className="min-w-0 space-y-2 rounded-md border p-2 text-sm">
-      {cached && <p role="status" className="text-muted-foreground">{t('crossStudy.cached')}</p>}
+      {cached && (
+        <p role="status" className="text-muted-foreground">
+          {result.exactCache === false
+            ? t('crossStudy.cachedHistory', { model: result.cachedModel || '-' })
+            : t('crossStudy.cached')}
+        </p>
+      )}
       {changed.map((title, i) => <p key={i} className="break-all text-warning">{t('crossStudy.stale', { title })}</p>)}
       {storageFailed && <p role="status" className="text-warning">{t('crossStudy.storageFailed')}</p>}
       {mode === 'ask' && <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{answerParts(data.output, data.sources).map((part, i) => (

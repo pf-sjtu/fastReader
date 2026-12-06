@@ -2152,6 +2152,7 @@
     "generationFailed": "Generation did not complete. You can submit again.",
     "scopeChanged": "The library changed. Select the books again.",
     "cached": "Loaded from cache. No cost incurred.",
+    "cachedHistory": "Loaded prior result (generated with {{model}} or an earlier prompt). No cost incurred.",
     "stale": "Generated from older summaries. {{title}} was updated.",
     "storageFailed": "Saving to this device failed. The result is available in this session.",
     "unmatched": "{{title}} (no search match)",

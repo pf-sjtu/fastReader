@@ -89,6 +89,14 @@ describe('跨书引用与对比校验', () => {
     const sources = collectSources(collectMaterials('ask', index, books, cases.topic).materials)
     expect(mapCitation('【合成书 ０００ · 专题 1】', sources)?.target).toMatchObject({ chapter: 0, sourceId: 'chapter-0' })
     expect(mapCitation('【合成书 000 · 第 2 章】', [{ ...sources[0], pieces: [{ ...sources[0].pieces[1], title: '第2章 甲' }] }])?.target.chapter).toBe(1)
+    // 带实质标题且与材料标题冲突时，即便章号相同也必须拒配
+    expect(mapCitation('【合成书 000 · 第一章 海运贸易】', [{ ...sources[0], pieces: [{ ...sources[0].pieces[0], title: '第一章 公务员考核' }] }])).toBeNull()
+    // 综述只有第二段命中、首段不命中时，不得判定综述命中；无综述且零命中的对比书不得通过预算门
+    const secondParaBook = { ...books[0], chapters: [], overall: '首段不含关键词。\n第二段才出现科举。' }
+    expect(collectMaterials('ask', { ...index, books: [secondParaBook], notes: [] }, [secondParaBook], '科举').hasHits).toBe(false)
+    const emptyBook = { ...books[1], chapters: [], overall: '' }
+    const compareWithEmpty = collectMaterials('compare', { ...index, books: [books[0], emptyBook], notes: [] }, [books[0], emptyBook], cases.topic)
+    expect(fitMaterials(compareWithEmpty.materials)).toBeNull()
     const parts = answerParts('甲【合成书 000 · 专题 1】乙【书外 · 章外】丙【合成书 000 · 完全无关】', sources)
     expect(parts.filter((part) => typeof part === 'string').join('')).toBe('甲乙丙')
     expect(parts.filter((part) => typeof part !== 'string')).toHaveLength(1)

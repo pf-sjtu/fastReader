@@ -35,6 +35,9 @@ interface StudyRequest {
 export interface StudyResult {
   data: StudyData
   cached: boolean
+  /** 仅当完整键（含模型与提示词版本）一致时为 true；历史旧模型/旧提示词复用为 false */
+  exactCache?: boolean
+  cachedModel?: string
   changed: string[]
   canRefresh?: boolean
   storageFailed?: boolean
@@ -86,37 +89,52 @@ export async function prepareCrossStudy(request: StudyRequest, signal?: AbortSig
   if (!isCurrentScope(scope)) return { status: 'blocked', issue: 'scopeChanged' }
   const cloud = remote?.status === 'ok' ? remote.env : undefined
   const cloudWarning = remote?.status === 'newer' ? 'newer' : remote?.status === 'bad' ? 'protected' : undefined
-  const cached = (data: StudyData, sync?: CompareSync): Preparation => ({ status: 'result', result: {
-    data, cached: true, changed: changedBooks(data.sources, books), canRefresh: mode === 'compare' && data.cacheKey !== cacheKey, sync,
+  const cached = (data: StudyData, sync?: CompareSync, cachedModel?: string): Preparation => ({ status: 'result', result: {
+    data,
+    cached: true,
+    exactCache: data.cacheKey === cacheKey,
+    cachedModel,
+    changed: changedBooks(data.sources, books),
+    canRefresh: mode === 'compare' && data.cacheKey !== cacheKey,
+    sync,
   } })
   const latest = local.latest && (!cloud || local.latest.updatedAt > cloud.updatedAt) ? local.latest : cloud
-  if (mode === 'ask' && local.exact) return cached(local.exact)
+  if (mode === 'ask' && local.exact) return cached(local.exact, undefined, ai.model)
   if (mode === 'compare') {
-    if (cloud?.data.cacheKey === cacheKey) return cached(cloud.data, 'cloud')
+    if (cloud?.data.cacheKey === cacheKey) return cached(cloud.data, 'cloud', cloud.model)
     if (local.exact && parseCompare(local.exact.output, local.exact.sources)) {
       const sync = local.latest?.data.cacheKey === cacheKey && remote
         ? await publishCompare(local.latest, ctx, remote) : cloudWarning ?? (cloud ? 'protected' : 'local')
-      return cached(local.exact, sync)
+      return cached(local.exact, sync, local.latest?.model ?? ai.model)
     }
     if (!refresh && latest) {
       const sync = latest === cloud ? 'cloud' : remote ? await publishCompare(latest, ctx, remote) : 'local'
-      return cached(latest.data, sync)
+      return cached(latest.data, sync, latest.model)
     }
   }
 
   const collected = collectMaterials(mode, index, books, query)
   if (!collected.hasHits) return { status: 'blocked', issue: 'noHits', sync: cloudWarning }
-  const budget = resolveInputBudget(ai.contextWindow, ai.maxOutputTokens)
-  const fitted = fitMaterials(collected.materials, budget)
+  // Anthropic 未提供 maxOutputTokens 时请求层会发送默认 8192，报价与预算必须共用同一上限
+  const effectiveMaxOutput = ai.maxOutputTokens ?? (ai.provider === 'anthropic' ? 8192 : undefined)
+  const budget = resolveInputBudget(ai.contextWindow, effectiveMaxOutput)
+  const prefix = `${template.trim()}\n\n${mode === 'ask' ? '问题' : '主题'}：${query}\n\n材料（按选书顺序）：\n`
+  const schemaText = mode === 'compare' ? JSON.stringify(compareFormat.schema) : ''
+  const overheadChars = prefix.length + system.length + schemaText.length
+  const materialBudget = budget === undefined ? undefined : Math.max(0, budget - overheadChars)
+  const fitted = fitMaterials(collected.materials, materialBudget)
   if (!fitted) return { status: 'blocked', issue: 'overBudget', sync: cloudWarning }
   // Ollama 在当前项目只能浏览器直连；本功能要求所有模型请求经同源代理。
   if (!ai.model || !ai.providerId || !ai.hasCredentials || ai.provider === 'ollama') {
     return { status: 'blocked', issue: 'noModel', sync: cloudWarning }
   }
 
-  const prompt = `${template.trim()}\n\n${mode === 'ask' ? '问题' : '主题'}：${query}\n\n材料（按选书顺序）：\n${fitted.text}`
-  const inputTokens = estimatePromptTokens(prompt, system, mode === 'compare' ? JSON.stringify(compareFormat.schema) : '')
-  const outputLimit = resolveMaxOutputTokens(ai.maxOutputTokens, ai.contextWindow, inputTokens)
+  const prompt = `${prefix}${fitted.text}`
+  const inputTokens = estimatePromptTokens(prompt, system, schemaText)
+  const outputLimit = resolveMaxOutputTokens(effectiveMaxOutput, ai.contextWindow, inputTokens)
+  if (ai.contextWindow && (inputTokens >= ai.contextWindow || inputTokens + (outputLimit ?? 0) > ai.contextWindow)) {
+    return { status: 'blocked', issue: 'overBudget', sync: cloudWarning }
+  }
   const cost = outputLimit === undefined ? null : calculateCost(ai.model, inputTokens, outputLimit)
   const sources = collectSources(fitted.materials)
   let confirmed: Promise<StudyResult> | undefined
@@ -125,7 +143,13 @@ export async function prepareCrossStudy(request: StudyRequest, signal?: AbortSig
     requestSignal?.throwIfAborted()
     if (!isCurrentScope(scope)) throw new CrossStudyError('scopeChanged')
     const previous = await readLocal(scope, mode, cacheKey, identity)
-    if (previous.exact) return { data: previous.exact, cached: true, changed: [], sync: mode === 'compare' ? 'local' : undefined }
+    if (previous.exact) return { data: previous.exact, cached: true, exactCache: true, cachedModel: ai.model, changed: [], sync: mode === 'compare' ? 'local' : undefined }
+    // 确认后发请求前重读云端：若另一设备在报价间隙已写入同键结果，直接复用不再重复计费
+    const freshRemote = mode === 'compare' && ctx ? await loadCompare(identity, ctx) : remote
+    if (freshRemote?.status === 'ok' && freshRemote.env.data.cacheKey === cacheKey) {
+      await saveLocal(scope, mode, freshRemote.env.data, freshRemote.env)
+      return { data: freshRemote.env.data, cached: true, exactCache: true, cachedModel: freshRemote.env.model, changed: [], sync: 'cloud' }
+    }
     requestSignal?.throwIfAborted()
     const service = new AIService(ai, undefined, { ...options, onUsage: createUsageHandler(() => null) })
     const output = await service.generateCrossBookStudy(prompt, language, {
@@ -138,7 +162,9 @@ export async function prepareCrossStudy(request: StudyRequest, signal?: AbortSig
     const env = mode === 'compare' ? buildEnvelope({ kind: 'compare', bookKey: compareBookKey(identity),
       title: query, model: ai.model, promptVersion: templateHash, inputsFp, data, now: Date.now() }) : undefined
     const stored = await saveLocal(scope, mode, data, env)
-    const sync = env && isCurrentScope(scope) ? await publishCompare(env, ctx, remote ?? { status: 'error', error: 'offline' }) : undefined
+    const sync = env && isCurrentScope(scope)
+      ? await publishCompare(env, ctx, freshRemote ?? { status: 'error', error: 'offline' }, { allowReplace: Boolean(refresh) })
+      : undefined
     return { data, cached: false, changed: [], sync, storageFailed: !stored }
   }
 

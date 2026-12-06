@@ -28,6 +28,15 @@ export function collectSources(materials: readonly BookMaterials[]): StudySource
 
 const normalize = (value: string) => normalizeSearchText(value).trim()
 const reference = /【([^】\r\n]+)】/gu
+const chapterPrefix = /^(?:第\s*[0-9一二三四五六七八九十百千万零〇两]+\s*[章节回篇部卷节]|chapter\s*[0-9ivxlcdm]+|[0-9]+(?:\.[0-9]+)*)\s*[:：、.\-—]?\s*/iu
+
+/** 去掉章号前缀后的实质标题；若两边都带实质标题则必须相容，避免「第一章 A」误配「第一章 B」。 */
+function titleCompatible(hint: string, candidate: string): boolean {
+  const h = normalize(hint.replace(chapterPrefix, ''))
+  const c = normalize(candidate.replace(chapterPrefix, ''))
+  if (!h || !c) return true
+  return h === c || c.includes(h) || h.includes(c)
+}
 
 export function mapCitation(value: string, sources: readonly StudySourceBook[]): StudyCitation | null {
   if (!value.startsWith('【') || !value.endsWith('】')) return null
@@ -49,7 +58,8 @@ export function mapCitation(value: string, sources: readonly StudySourceBook[]):
   if (exact.length > 1) return null
   const chapterRefs = book.pieces.flatMap((piece, i) => piece.kind === 'chapter' ? [{ id: String(i), title: piece.title }] : [])
   const guessed = exact.length ? null : matchChapterHint(chapter, chapterRefs)
-  const piece = exact[0] ?? (guessed === null ? undefined : book.pieces[Number(guessed)])
+  const guessedPiece = guessed === null ? undefined : book.pieces[Number(guessed)]
+  const piece = exact[0] ?? (guessedPiece && titleCompatible(chapter, guessedPiece.title) ? guessedPiece : undefined)
   if (!piece) return null
   const { title, ...target } = piece
   return { bookId: book.id, bookTitle: book.title, title, target }

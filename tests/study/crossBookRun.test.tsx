@@ -187,3 +187,27 @@ it('总结里的旧 compare 渲染保持原来的表格，扩展出处只在新�
   expect(mounted.container.querySelector('td sup')?.textContent).toBe('[1]')
   expect(findButton('出处')).toBeDefined()
 })
+
+it('完整请求超窗口时拦截、Anthropic 缺输出上限按 8192 计报价、显式重生成可带 If-Match 更新云端', async () => {
+  // 1) 超长问题导致完整请求超过 8192 上下文窗口：必须在报价前拦截
+  const longQuery = '科举 ' + '长'.repeat(20000)
+  const over = await prepareCrossStudy({ ...request('ask', longQuery), ai: { ...ai, contextWindow: 8192, maxOutputTokens: 2048 } })
+  expect(over).toMatchObject({ status: 'blocked', issue: 'overBudget' })
+
+  // 2) Anthropic 缺 maxOutputTokens 时报价包含默认 8192 输出上限
+  const anthropic = await prepareCrossStudy({
+    ...request('ask', '科举'),
+    ai: { provider: 'anthropic', providerId: 'anth', apiUrl: 'https://api.anthropic.com/v1', hasCredentials: true, model: 'claude-haiku-4-5', temperature: 0 },
+  })
+  expect(anthropic.status).toBe('confirm')
+  if (anthropic.status === 'confirm') expect(anthropic.tokens).toBeGreaterThanOrEqual(8192)
+
+  // 3) 显式重生成允许对已验证健康旧版执行 If-Match 替换
+  const env = buildEnvelope({ kind: 'compare', bookKey: 'cross:abc', title: '主题', data: { identity: 'id', cacheKey: 'new', output: '{}', sources: [] }, now: 2 })
+  const oldEnv = buildEnvelope({ kind: 'compare', bookKey: 'cross:abc', title: '主题', data: { identity: 'id', cacheKey: 'old', output: '{}', sources: [] }, now: 1 })
+  const writeVersion = vi.fn(async () => 'saved' as const)
+  const io: ArtifactIO = { read: async () => null, readVersion: async () => null, write: async () => false, writeVersion, list: async () => [], removeDir: async () => false }
+  const ctx = { bookKey: env.bookKey, syncPath: '/fixture', io }
+  expect(await writeArtifact(env, ctx, { status: 'ok', env: oldEnv, etag: '"v1"' }, { allowReplaceCompare: true })).toBe('saved')
+  expect(writeVersion).toHaveBeenCalledWith('/fixture/.juhua/cross/compare-abc.json.gz', expect.any(String), { etag: '"v1"' })
+})

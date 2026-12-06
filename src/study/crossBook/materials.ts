@@ -1,6 +1,7 @@
 import { searchCrossBook, type CrossBookHit, type CrossBookTarget } from '@/services/crossBook/match'
 import type { IndexedBook } from '@/services/crossBook/record'
 import type { CrossBookIndex } from '@/services/crossBook/store'
+import { normalizeSearchText } from '@/services/search/fold'
 import type { CrossStudyMode } from './scope'
 
 export interface Material {
@@ -41,11 +42,16 @@ export function collectMaterials(mode: CrossStudyMode, index: CrossBookIndex, bo
   const bookCounts = new Map<string, number>()
   for (const book of index.books) bookCounts.set(book.bookKey, (bookCounts.get(book.bookKey) ?? 0) + 1)
   const notes = index.notes.filter((row) => bookCounts.get(row.bookKey) === 1)
-  const groups = new Map(searchCrossBook({ ...index, books: [...books], notes }, query, 'question').groups.map((group) => [group.book.id, group.hits]))
+  const search = searchCrossBook({ ...index, books: [...books], notes }, query, 'question')
+  const groups = new Map(search.groups.map((group) => [group.book.id, group.hits]))
   const all = books.map((book): BookMaterials => {
     const hits = groups.get(book.id) ?? []
     const pieces = chapterMaterials(book, hits)
-    const matched = pieces.length > 0 || hits.some((hit) => hit.kind === 'overall' || (mode === 'ask' && hit.kind === 'note' && hit.chapter < 0))
+    // 综述命中必须落在真正发给模型的首段内，防止第二段命中却只送首段造成「假命中」
+    const overview = firstParagraph(book.overall)
+    const overviewFolded = overview ? normalizeSearchText(overview) : ''
+    const overviewMatched = Boolean(overview && search.valid && search.terms.some((term) => overviewFolded.includes(term)))
+    const matched = pieces.length > 0 || overviewMatched || (mode === 'ask' && hits.some((hit) => hit.kind === 'note' && hit.chapter < 0))
     return { book, matched, pieces }
   })
   const ranked = all.flatMap((group) => group.pieces).sort((a, b) => b.score - a.score)
@@ -77,6 +83,8 @@ export function renderMaterials(materials: readonly BookMaterials[]): string {
 
 /** 综述保留；按跨书统一分数丢弃章节，直到每书只剩一份。 */
 export function fitMaterials(materials: readonly BookMaterials[], budget?: number) {
+  // 任一参与书一份材料都没有时拒绝继续（防止空材料列进入对比生成）
+  if (materials.some((group) => group.pieces.length === 0)) return null
   const kept = materials.map((group) => ({ ...group, pieces: [...group.pieces] }))
   let text = renderMaterials(kept)
   if (budget === undefined || text.length <= budget) return { materials: kept, text }

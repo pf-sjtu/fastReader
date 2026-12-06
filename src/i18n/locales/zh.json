@@ -2152,6 +2152,7 @@
     "generationFailed": "本次生成未完成，可以重新提交。",
     "scopeChanged": "书库已切换，请重新选书。",
     "cached": "来自缓存，未产生费用",
+    "cachedHistory": "已有历史结果（由模型 {{model}} 或旧版提示词生成），未产生费用",
     "stale": "按旧总结生成：{{title}} 已更新",
     "storageFailed": "本机存档失败，结果仍可在本次会话查看。",
     "unmatched": "{{title}}（检索未命中）",

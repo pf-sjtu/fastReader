@@ -171,10 +171,12 @@ export async function writeArtifact<T>(
   env: ArtifactEnvelope<T>,
   ctx: SyncContext | null,
   known?: ArtifactLoad<unknown> | null,
+  opts?: { allowReplaceCompare?: boolean },
 ): Promise<ArtifactWrite> {
   if (!ctx) return 'failed'
+  const compareAllowed = known?.status === 'missing' || (opts?.allowReplaceCompare && known?.status === 'ok')
   if (env.kind === 'compare' && (env.bookKey !== ctx.bookKey || !ctx.io.readVersion ||
-    !ctx.io.writeVersion || known?.status !== 'missing')) return 'failed'
+    !ctx.io.writeVersion || !compareAllowed)) return 'failed'
   if (holdsUnknown(known)) {
     logger.warn('[artifacts] 云端信封版本更高或读不懂，跳过写入', env.kind, env.bookKey, known?.status)
     return 'failed'
