@@ -28,6 +28,8 @@ export interface ObsidianSourceInfo {
   fileName?: string
   /** 导出时刻（毫秒）；不传取当前时刻 */
   now?: number
+  /** 原文笔记归位（章节映射），与学习包 / 笔记页签同一口径 */
+  sourceChapterIndex?: (note: Note) => number
 }
 
 /** 章节：只有「已处理且有可用正文」的才导出；旁路取一句话与实体 */
@@ -67,7 +69,7 @@ export function buildObsidianInput(
     },
     charts: { nodes: nodes.map((n) => ({ name: n.name, type: n.type, description: n.description })) },
     // 已删除的笔记（墓碑）在 packNotesOf 里经 visibleNotes 过滤掉，不会出现在任何文件里
-    notes: packNotesOf(notes, book.chapters),
+    notes: packNotesOf(notes, book.chapters, info.sourceChapterIndex),
     exportedAt: isoWithOffset(info.now ?? Date.now()),
     labels,
   }

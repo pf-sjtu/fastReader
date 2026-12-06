@@ -73,12 +73,56 @@ export interface ImportSaveIO {
 
 export const importPath = (dir: string, stem: string) => `${dir.replace(/\/+$/, '')}/${stem}.md`
 
-/** `标题 (2).md`、`标题 (3).md`……找第一个不存在的；查不清或 20 次都占用时返回 null */
+/**
+ * 书目录里会被当成「同一本书」的扩展名：书 id（`bookIdOf(主干)`）、云端摘要 `{名}-完整摘要.md`、标签键都只看主干名，
+ * 导入物与已有的 `书名.epub` 同主干就会共用它们——用户选「重新处理」时会覆盖那本书的摘要。
+ */
+export const BOOK_EXTS = ['epub', 'pdf', 'txt', 'md', 'markdown'] as const
+
+/** 主干名在书目录里的占用情况：任一扩展名查不清就是 unknown（不能当「不存在」） */
+async function stemStatus(io: ImportSaveIO, dir: string, stem: string, exts: readonly string[]): Promise<'free' | 'taken' | 'unknown'> {
+  const base = dir.replace(/\/+$/, '')
+  const all = await Promise.all(exts.map((ext) => io.exists(`${base}/${stem}.${ext}`)))
+  if (all.includes('unknown')) return 'unknown'
+  return all.includes('exists') ? 'taken' : 'free'
+}
+
+export type ImportTarget =
+  /** 可以写：stem 是最终主干；renamed 表示因与别的书同主干而强制改了名 */
+  | { kind: 'ok'; stem: string; renamed: boolean }
+  /** 同名 `.md` 已存在（多半是之前导入过的）：交给界面询问「打开已有 / 另存为」 */
+  | { kind: 'md-exists'; stem: string }
+  /** 书目录查不清：不写，提示重试（不依赖服务器是否支持 If-None-Match） */
+  | { kind: 'unknown' }
+
+/**
+ * 决定导入物的主干名：与已有的 `.epub/.pdf/.txt/.markdown` 同主干时强制改成「标题（网页）」之类再写；
+ * 只有同名 `.md` 时走原来的询问；任何一步查不清都返回 unknown。
+ */
+export async function resolveImportTarget(io: ImportSaveIO, dir: string, stem: string, suffix: string): Promise<ImportTarget> {
+  const others = BOOK_EXTS.filter((e) => e !== 'md')
+  const clash = await stemStatus(io, dir, stem, others)
+  if (clash === 'unknown') return { kind: 'unknown' }
+  if (clash === 'free') {
+    const md = await io.exists(importPath(dir, stem))
+    if (md === 'unknown') return { kind: 'unknown' }
+    return md === 'exists' ? { kind: 'md-exists', stem } : { kind: 'ok', stem, renamed: false }
+  }
+  const renamed = `${stem}${suffix}`
+  for (let n = 1; n <= 20; n++) {
+    const candidate = n === 1 ? renamed : `${renamed} (${n})`
+    const s = await stemStatus(io, dir, candidate, BOOK_EXTS)
+    if (s === 'unknown') return { kind: 'unknown' }
+    if (s === 'free') return { kind: 'ok', stem: candidate, renamed: true }
+  }
+  return { kind: 'unknown' }
+}
+
+/** `标题 (2).md`、`标题 (3).md`……找第一个各扩展名都没被占用的；查不清或 20 次都占用时返回 null */
 export async function alternatePath(io: ImportSaveIO, dir: string, stem: string): Promise<string | null> {
   for (let n = 2; n <= 20; n++) {
-    const p = importPath(dir, `${stem} (${n})`)
-    const s = await io.exists(p)
-    if (s === 'missing') return p
+    const s = await stemStatus(io, dir, `${stem} (${n})`, BOOK_EXTS)
+    if (s === 'free') return importPath(dir, `${stem} (${n})`)
     if (s === 'unknown') return null
   }
   return null

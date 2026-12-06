@@ -50,7 +50,7 @@ describe('钉选表与上一版', () => {
     expect(un.tombstones).toEqual({ h: 100 })
   })
 
-  it('钉选查找按原文章哈希命中，且只在配置指纹相同时采用；配置不同回报 mismatch，来源不明的版本不算 mismatch', () => {
+  it('钉选查找按原文章哈希命中，且只在配置指纹相同时采用；配置不同回报 mismatch；来源不明（第三波旧钉选 / 回退版）照常采用', () => {
     const hash = chapterHash('第二章', '正文')
     const other = chapterHash('第三章', '正文')
     const hits: string[] = []
@@ -60,9 +60,11 @@ describe('钉选表与上一版', () => {
     const pins = pinLookupOf(book, (id) => hits.push(id), (id) => miss.push(id))!
     expect(pins({ id: 'chapter-2', title: '第二章', content: '正文' }, 'cfgA')).toBe('采用版')
     expect(pins({ id: 'chapter-2', title: '第二章', content: '正文' }, 'cfgB')).toBeNull()
-    expect(pins({ id: 'chapter-3', title: '第三章', content: '正文' }, 'cfgA')).toBeNull()
+    // 不记 configFp 的钉选（第三波写下的 / 回退到重生成前那版）：用户明确采用过，任何配置下都沿用，不回报 mismatch
+    expect(pins({ id: 'chapter-3', title: '第三章', content: '正文' }, 'cfgA')).toBe('来源不明')
+    expect(pins({ id: 'chapter-3', title: '第三章', content: '正文' }, 'cfgB')).toBe('来源不明')
     expect(pins({ id: 'chapter-4', title: '第四章', content: '正文' }, 'cfgA')).toBeNull()
-    expect(hits).toEqual(['chapter-2'])
+    expect(hits).toEqual(['chapter-2', 'chapter-3', 'chapter-3'])
     expect(miss).toEqual(['chapter-2'])
     expect(pinLookupOf(emptyRevisionBook())).toBeUndefined()
   })

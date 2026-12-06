@@ -48,6 +48,11 @@ interface SectionBinding<T = unknown> {
   debounceMs: number
   /** 写入成功后回调（如清掉内存里的待提交明文密钥） */
   afterFlush?: () => void
+  /**
+   * 这份服务端数据是否来自更新的版本、本客户端只能读不能写：true 时 flush / 冲突合并 / resync 合并都不写回，
+   * 只采纳远端值（合并会把本机旧格式的改动写进新版本文档，抹掉本客户端不认识的字段）
+   */
+  isReadOnlyData?: (data: unknown) => boolean
 }
 
 const SECTIONS: SectionName[] = ['ai', 'processing', 'webdav', 'prompts', 'history', 'batch', 'usage', 'modelQuirks', 'collections']
@@ -191,6 +196,7 @@ export async function flushSection(
   if (!options.force && base !== undefined && deepEqual(local, base)) {
     return // 没有实际变化，不浪费 KV 写额度
   }
+  if (base !== undefined && binding.isReadOnlyData?.(base)) return // 远端是更新版本：只读，绝不覆盖
 
   inFlight.add(section)
   useSyncStatusStore.getState().setStatus('syncing')
@@ -237,6 +243,14 @@ async function resolveConflict(
   local: unknown,
   conflict: ConflictError
 ): Promise<void> {
+  if (binding.isReadOnlyData?.(conflict.data)) {
+    // 别的设备已升到更新版本：采纳远端，不合并也不写回
+    revs.set(section, conflict.rev)
+    binding.setData(conflict.data)
+    remoteBase.set(section, conflict.data)
+    useSyncStatusStore.getState().setStatus('conflict', { conflicts: [section] })
+    return
+  }
   const base = remoteBase.get(section)
   const merged = mergeThreeWay(base, local, conflict.data)
 
@@ -323,7 +337,7 @@ export async function resync(): Promise<void> {
 
     const local = binding.getData()
     const base = remoteBase.get(section)
-    if (base !== undefined && !deepEqual(local, base)) {
+    if (base !== undefined && !deepEqual(local, base) && !binding.isReadOnlyData?.(snapshot.data)) {
       // 本地有未同步改动：走三方合并，避免静默覆盖
       const merged = mergeThreeWay(base, local, snapshot.data)
       binding.setData(merged.value)

@@ -46,7 +46,7 @@ Cloudflare Dashboard → **Workers & Pages** → 项目 → **Settings** → **V
 | `APP_PASSWORD` | **必填** | 共享登录密码。正式环境留空时 `/api/auth/login` 直接返回 503（`password_not_configured`）——只在 `localhost`/`127.0.0.1`/`*.local` 这类本机开发环境才允许回落到缺省 `123456a` |
 | `SESSION_SECRET` | 可选 | 会话签名密钥。留空时由 `APP_PASSWORD` 派生 |
 | `RATE_LIMIT_AI_PER_MIN` / `RATE_LIMIT_DAV_PER_MIN` | 可选 | `/api/ai`、`/api/dav` 每 IP 每分钟请求上限，缺省 3000（约合法批量峰值的 2 倍），`0` 关闭。见下方「请求限速」 |
-| `RATE_LIMIT_FETCH_PER_MIN` | 可选 | `/api/fetch-page`（网页导入的服务端抓取）每 IP 每分钟请求上限，同样缺省 3000、`0` 关闭；规则同上 |
+| `RATE_LIMIT_FETCH_PER_MIN` | 可选 | `/api/fetch-page`（网页导入的服务端抓取）每 IP 每分钟请求上限，缺省 **60**（抓网页是低频操作，不按批量峰值放宽）、`0` 关闭；计数规则同上 |
 | `ALLOWED_ORIGINS` | 可选 | 额外的 CORS 白名单，逗号分隔（默认已含 `fast-read.pages.dev`、`read-app.navira.blog`、本机开发端口） |
 
 **改密码 = 让所有已登录浏览器立刻失效**（会话签名里带密码指纹），无需额外操作。

@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { useNotesStore } from '@/notes/notesStore'
 import { buildPackHtml, downloadPackHtml, packLabels } from '@/study/exportPack'
 import { useStudyStore } from '@/study/studyStore'
+import { sourceChapterIndexer, useSourceMapStore } from '@/notes/sourceGrouping'
 import type { BookSummary } from '@/types/book'
 import { logger } from '@/lib/logger'
 
@@ -21,6 +22,8 @@ export function ExportPackButton({ bookSummary, compact = false }: { bookSummary
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const notes = useNotesStore((s) => s.notes)
+  const sources = useSourceMapStore((s) => s.sources)
+  const mappings = useSourceMapStore((s) => s.mappings)
   const study = useStudyStore((s) => s.data)
   const hasSummary = bookSummary.chapters.some((chapter) => chapter.summary?.trim())
 
@@ -39,6 +42,7 @@ export function ExportPackButton({ bookSummary, compact = false }: { bookSummary
         },
         charts: bookSummary.charts,
         notes,
+        sourceChapterIndex: sourceChapterIndexer(sources, mappings, bookSummary.chapters),
         quiz: study.quiz,
         answers: study.answers,
         labels,

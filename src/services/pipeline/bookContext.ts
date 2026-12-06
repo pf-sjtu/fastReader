@@ -5,21 +5,25 @@
  * - 快照 = 书名 + 作者 + 全书目录（估算 token 截断到 1500）+ 种子章归并出的规范实体名（≤40）
  * - 种子章 = **整本书**前 3 个正文章（跳过致谢 / 版权页等与过短的章，与选章无关），只拿到不含实体的快照；
  *   种子章完成后按**章节顺序**归并实体并冻结，其余章节拿同一份快照
- * - 冻结结果每本书只存一次（流水线缓存书级条目 `book_context`，键只含书 id 与配置，不含选章范围）：
- *   已有冻结快照一律复用——改选章、单独重跑种子章、单章重生成都不会改变它，也就不会连带其余章重新付费
+ * - 冻结结果每本书只存一次（流水线缓存书级条目 `book_context`，键只含书 id 与配置，不含选章范围），
+ *   存的是**渲染好的整段文本 + 位置表**：之后所有入口只读它，书名 / 作者取值不同、改选章、改目录都不会改变章节键
+ * - 种子章全部成功才冻结；有失败时其余章本轮不送模型（失败占位），下轮再试；
+ *   单章重生成在没有冻结快照时同样不送模型——按临时上下文生成的结果，冻结后键对不上，等于白付；
+ *   「只补跑失败章」会先跑种子章冻结（已成功的种子章命中缓存），这两种失败占位都靠它补齐
  * - 不改模板文本：渲染后把「快照 + 本章位置」插到含 {{title}} 的小节之前，模板哈希不变
  * - 快照块进入章节缓存键（persistence.chapterParts），不同快照不会命中同一条缓存
  * - 快照文字跟随输出语言（zh / en）
  */
 import { renderPrompt, type PromptVar } from '../prompts/render'
-import { buildEntityTable, type ChapterMeta } from '../prompts/chapterMeta'
+import { buildEntityTable, splitChapterMeta, type ChapterMeta } from '../prompts/chapterMeta'
+import { isUsableText } from '../../utils/resultStatus'
 import { resolveAutoLanguage, type SupportedLanguage } from '../prompts/utils'
 import { matchesDefaultUnselectTitle } from '../constants'
 import { estimateRun, estimateTokens, type RunEstimate } from '../runEstimate'
 import type { PipelineCache } from './bookPipeline'
 
-/** 快照规则版本：改快照文本格式 / 冻结规则时递增（进入冻结键与 configFp） */
-export const BOOK_CONTEXT_RULE_VERSION = 1
+/** 快照规则版本：改快照文本格式 / 冻结规则时递增（进入冻结键与 configFp）。2 = 冻结整段渲染文本 + 位置表 */
+export const BOOK_CONTEXT_RULE_VERSION = 2
 export const SEED_CHAPTERS = 3
 export const MAX_SNAPSHOT_ENTITIES = 40
 export const TOC_TOKEN_BUDGET = 1500
@@ -27,6 +31,9 @@ export const TOC_TOKEN_BUDGET = 1500
 export const ENTITY_ALLOWANCE_TOKENS = 400
 /** 冻结条目的缓存输入：只有规则版本（书 id、模型、提示词、语言、书籍类型由缓存适配器带上） */
 export const FROZEN_CACHE_INPUT = `book_context:v${BOOK_CONTEXT_RULE_VERSION}`
+/** 开启快照但拿不到冻结快照时，本章不送模型的原因（写进失败占位，界面照常显示） */
+export const BOOK_CONTEXT_SEED_FAILED = '书级上下文未建立：前几章（种子章）有失败，本章未处理以免按临时上下文付费。修好后用「只补跑失败章」或重新开始处理'
+export const BOOK_CONTEXT_NOT_FROZEN = '书级上下文尚未建立：请先整书处理或用「只补跑失败章」建立，或关闭「章节附带书级上下文」后再单独处理本章'
 /** 与 AIService 的「内容太短」判定一致：这类章不会产出旁路，不当种子章 */
 const MIN_SEED_CHARS = 100
 
@@ -202,46 +209,87 @@ export interface FrozenStore {
   set(input: string, value: string): Promise<void>
 }
 
+/**
+ * 冻结记录：**渲染好的整段文本**（种子章用的无实体快照 + 其余章用的含实体快照，书名、作者、目录都已在内）
+ * 与「章 id → 位置」表。冻结之后所有入口（单书 / 批量 / 单章重生成 / 补跑）只读这一份，不再按各自的书名、
+ * 作者、目录重新渲染——入口取值不同、改切章 / 目录选项都不会让已冻结书的章节键变化
+ */
+interface FrozenRecord {
+  v: number
+  lang: ContextLang
+  /** 种子章（不含实体）的快照 */
+  base: string
+  /** 其余章（含实体）的快照 */
+  snapshot: string
+  seeds: string[]
+  positions: Record<string, [number, number]>
+}
+
+function parseFrozen(hit: unknown): FrozenRecord | null {
+  if (typeof hit !== 'string') return null
+  try {
+    const r = JSON.parse(hit) as FrozenRecord
+    return r && r.v === BOOK_CONTEXT_RULE_VERSION && typeof r.base === 'string' && typeof r.snapshot === 'string'
+      && Array.isArray(r.seeds) && r.positions && typeof r.positions === 'object' ? r : null
+  } catch {
+    return null
+  }
+}
+
 export interface BookContextPlan {
-  /** 首次冻结要跑的种子章（整本书前 3 个正文章） */
+  /** 首次冻结要跑的种子章（整本书前 3 个正文章；已冻结时以冻结记录为准） */
   seeds: readonly ChapterLike[]
   isSeed(id: string): boolean
-  /** 某章的快照块：种子章不含实体；其余章须在 load / freeze 成功之后取。index 只用于不在目录里的章的位置 */
+  /** 某章的快照块：种子章不含实体；其余章须在 load / freeze 成功之后取。index 只用于冻结表里没有的章的位置 */
   blockFor(chapter: { id: string }, index: number): string
-  /** 读已有冻结快照；有则返回 true */
+  /** 读已有冻结记录；有则返回 true */
   load(store: FrozenStore | null): Promise<boolean>
-  /** 种子章完成后：按章节顺序归并实体、冻结并写回 */
+  /** 种子章**全部成功**后：按章节顺序归并实体、冻结并写回（有失败时调用方不得调用） */
   freeze(seedMetas: ReadonlyArray<ChapterMeta | null | undefined>, store: FrozenStore | null): Promise<void>
 }
 
 export function planBookContext(input: BookContextInput, chapters: readonly { id: string }[]): BookContextPlan {
-  const lang = input.lang ?? 'zh'
-  const base = renderSnapshot(input)
   const tocPos = new Map(input.toc.map((e, i) => [e.id, i]))
-  const seedIds = new Set(input.seeds.map((s) => s.id))
-  let frozen: string | null = null
   const position = (id: string, index: number): [number, number] => {
     const p = tocPos.get(id)
     return p === undefined ? [index + 1, chapters.length] : [p + 1, input.toc.length]
   }
+  // 冻结前：本入口现渲染（只有首次冻结的这一轮会用到，冻结时原样存下）
+  const current: FrozenRecord = {
+    v: BOOK_CONTEXT_RULE_VERSION,
+    lang: input.lang ?? 'zh',
+    base: renderSnapshot(input),
+    snapshot: '',
+    seeds: input.seeds.map((s) => s.id),
+    positions: Object.fromEntries(input.toc.map((e) => [e.id, position(e.id, 0)])),
+  }
+  let rec: FrozenRecord | null = null
+  const isSeed = (id: string) => (rec ?? current).seeds.includes(id)
   return {
     seeds: input.seeds,
-    isSeed: (id) => seedIds.has(id),
+    isSeed,
     blockFor(chapter, index) {
-      const seed = seedIds.has(chapter.id)
-      if (!seed && frozen === null) throw new Error('书级快照尚未冻结')
-      return contextBlock(seed ? base : frozen!, ...position(chapter.id, index), lang)
+      const seed = isSeed(chapter.id)
+      if (!seed && rec === null) throw new Error('书级快照尚未冻结')
+      const r = rec ?? current
+      const pos = r.positions[chapter.id] ?? position(chapter.id, index)
+      return contextBlock(seed ? r.base : r.snapshot, pos[0], pos[1], r.lang)
     },
     async load(store) {
-      const hit = store ? await store.get(FROZEN_CACHE_INPUT) : null
-      if (typeof hit !== 'string') return false
-      frozen = renderSnapshot(input, hit)
-      return true
+      rec = parseFrozen(store ? await store.get(FROZEN_CACHE_INPUT) : null)
+      return rec !== null
     },
     async freeze(seedMetas, store) {
+      // 写前重读、先写者胜：并发首跑（如批量与单书同时开这本书）时，已有合法记录就沿用它、不覆盖，
+      // 至少保证之后所有入口读到同一份（不加锁）
+      const existing = store ? parseFrozen(await store.get(FROZEN_CACHE_INPUT)) : null
+      if (existing) {
+        rec = existing
+        return
+      }
       const entities = buildEntityTable([...seedMetas], MAX_SNAPSHOT_ENTITIES)
-      if (store) await store.set(FROZEN_CACHE_INPUT, entities)
-      frozen = renderSnapshot(input, entities)
+      rec = { ...current, snapshot: renderSnapshot(input, entities) }
+      if (store) await store.set(FROZEN_CACHE_INPUT, JSON.stringify(rec))
     },
   }
 }
@@ -275,12 +323,13 @@ export function estimateSelection(
   selected: readonly ChapterLike[],
   model: string | undefined,
   book: BookContextInput | null,
-  opts: { frozen?: boolean } = {}
+  opts: { frozen?: boolean; cachedSeedIds?: ReadonlySet<string> } = {}
 ): RunEstimate {
   const contents = selected.map((c) => c.content ?? '')
   if (!book) return estimateRun(contents, model)
   const contextTokens = estimateBookContextTokens(book, selected)
-  const extra = extraSeedsOf(book, selected, opts.frozen === true)
+  // 本机缓存里已有可用结果的种子章不会再送模型，不计
+  const extra = extraSeedsOf(book, selected, opts.frozen === true).filter((s) => !opts.cachedSeedIds?.has(s.id))
   if (extra.length === 0) return estimateRun(contents, model, { bookContextTokens: contextTokens })
   const seedContext = estimateBookContextTokens(book, extra)
   const seedOnly = estimateRun(extra.map((c) => c.content), model, { bookContextTokens: seedContext })
@@ -298,11 +347,33 @@ export function estimateSelection(
   }
 }
 
+/**
+ * 按本机缓存收紧的预估（只补跑失败章用）：已冻结 → 不计种子章；未冻结 → 只计「不在本次章里、本机缓存也没有可用结果」的种子章
+ * （流水线首次冻结时会把它们送模型）。只读缓存，零费用；读失败按「没有」计，不低估
+ */
+export async function estimateWithSeedCache(
+  selected: readonly ChapterLike[],
+  model: string | undefined,
+  book: BookContextInput | null,
+  cache: Pick<PipelineCache, 'getBook' | 'getChapter'> | null
+): Promise<RunEstimate> {
+  if (!book) return estimateSelection(selected, model, null)
+  if (await hasFrozenSnapshot(cache)) return estimateSelection(selected, model, book, { frozen: true })
+  const plan = planBookContext(book, selected)
+  const cachedSeedIds = new Set<string>()
+  for (const seed of cache ? extraSeedsOf(book, selected, false) : []) {
+    // 与流水线首次冻结时同一个键：种子章 + 本入口的无实体快照块
+    const hit = await cache!.getChapter('summary', { ...seed, bookContext: plan.blockFor(seed, -1) }).catch(() => null)
+    if (typeof hit === 'string' && isUsableText(splitChapterMeta(hit).text)) cachedSeedIds.add(seed.id)
+  }
+  return estimateSelection(selected, model, book, { cachedSeedIds })
+}
+
 /** 本书在这套配置下是否已有冻结快照（只读一条书级缓存，零费用；读不到按「没有」处理） */
 export async function hasFrozenSnapshot(cache: Pick<PipelineCache, 'getBook'> | null): Promise<boolean> {
   if (!cache) return false
   try {
-    return typeof (await cache.getBook('book_context', FROZEN_CACHE_INPUT)) === 'string'
+    return parseFrozen(await cache.getBook('book_context', FROZEN_CACHE_INPUT)) !== null
   } catch {
     return false
   }

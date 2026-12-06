@@ -63,6 +63,8 @@ export interface RegenerateRun {
   onChapterStream?: RunBookPipelineInput['onChapterStream']
   /** 书级上下文快照（开关开启时）：流水线只复用已冻结的快照，没有冻结快照就不带 */
   bookContext?: RunBookPipelineInput['bookContext']
+  /** 没有冻结快照时先跑种子章冻结（只补跑失败章传 true；单章重生成不传） */
+  freezeBookContext?: boolean
 }
 
 export async function runChapterRegeneration(run: RegenerateRun): Promise<BookPipelineResult> {
@@ -92,6 +94,7 @@ export async function runChapterRegeneration(run: RegenerateRun): Promise<BookPi
     afterChapterAI: run.afterChapterAI,
     onChapterStream: run.onChapterStream,
     bookContext: run.bookContext,
+    freezeBookContext: run.freezeBookContext,
   })
 }
 

@@ -93,7 +93,10 @@ export function useScannedPdfOcr(file: File | null, active: boolean, onApply: (p
     })()
     return () => {
       cancelled = true
+      // 卸载 / 换书 / 换模型按「取消」处理：放开超支暂停的等待，让会话走到落盘与写回云端
       abortRef.current?.abort()
+      resumeRef.current?.(false)
+      resumeRef.current = null
       void pdfRef.current?.destroy()
       pdfRef.current = null
       session.current = null

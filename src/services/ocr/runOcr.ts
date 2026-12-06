@@ -114,9 +114,14 @@ export async function runOcr(opts: OcrRunOptions): Promise<OcrRunResult> {
     }
   }
 
+  // 暂停等确认时，取消（含界面卸载、换书）必须能把 worker 放出来，否则 finally 里的落盘永远不执行
+  const aborted = new Promise<false>((resolve) => {
+    if (signal.aborted) resolve(false)
+    else signal.addEventListener('abort', () => resolve(false), { once: true })
+  })
   const worker = async () => {
     for (;;) {
-      if (gate && !(await gate)) halt('declined')
+      if (gate && !(await Promise.race([gate, aborted]))) halt(signal.aborted ? 'cancelled' : 'declined')
       if (signal.aborted) halt('cancelled')
       if (stopped) return
       const page = queue.shift()

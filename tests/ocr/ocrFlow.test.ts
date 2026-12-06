@@ -6,12 +6,12 @@
 import { describe, it, expect, vi } from 'vitest'
 import { OcrSession, type OcrSessionDeps } from '@/services/ocr/ocrSession'
 import { addPage, alternativeKeys, emptyOcrBook, mergeOcrBooks, sanitizeOcrBook, type OcrBook, type OcrKey } from '@/services/ocr/ocrBook'
-import type { OcrLocalStore } from '@/services/ocr/ocrSync'
+import { createOcrLocalStore, legacyOcrKey, type OcrLocalStore } from '@/services/ocr/ocrSync'
 import { calibrate, estimateOcr, pagesInRange } from '@/services/ocr/estimate'
 import { MAX_IMAGE_BYTES, renderWithFallback, RENDER_PROFILE } from '@/services/ocr/renderPage'
 import { isImageUnsupportedError, normalizeOcrText } from '@/services/ocr/runOcr'
 import { ARTIFACT_SCHEMA, artifactPath, buildEnvelope, serializeEnvelope, type ArtifactIO, type SyncContext } from '@/services/artifacts'
-import { contentFingerprint } from '@/services/pipeline/cacheKeys'
+import { bookPrefix, contentFingerprint } from '@/services/pipeline/cacheKeys'
 import { ENVELOPE_FILE, classifyStalePackages } from '@/services/library/artifactCleanup'
 
 const KEY_A: OcrKey = { model: 'vision-a', promptHash: 'h1', profile: RENDER_PROFILE }
@@ -205,6 +205,31 @@ describe('识别会话', () => {
     expect(local.data.get(FP)?.pages ?? {}).toEqual({})
   })
 
+  it('超支暂停中离开（卸载 / 换书 = 取消）：已付费的页立即落盘，会话结束并写回云端', async () => {
+    const dav = memDav()
+    const local = memLocal()
+    const s = await open(local, dav.ctx, KEY_A, 10)
+    const m = mockModel()
+    const ac = new AbortController()
+    let pausedWith: number | null = null
+    // 用户一直不点「继续 / 停止」：onCalibrate 永不返回
+    const onCalibrate = vi.fn((completed: number) => {
+      pausedWith = completed
+      return new Promise<boolean>(() => {})
+    })
+    const running = s.run({ recognize: m.recognize, pages: all(10), concurrency: 1, signal: ac.signal, onCalibrate })
+    await vi.waitFor(() => expect(pausedWith).toBe(3))
+    // 暂停那一刻已落盘（不等满 5 页）
+    expect(Object.keys(local.data.get(FP)!.pages)).toHaveLength(3)
+    ac.abort()
+    const r = await running
+    expect(r.stopped).toBe('cancelled')
+    expect(m.calls).toBe(3)
+    expect(r.push).toBe('saved')
+    const cloud = JSON.parse(dav.files.get(dav.path)!.text) as { data: OcrBook }
+    expect(Object.keys(cloud.data.pages)).toHaveLength(3)
+  })
+
   it('前 3 页后校准超支：暂停；用户拒绝后不再发新请求', async () => {
     const s = await open(memLocal(), null, KEY_A, 10)
     const m = mockModel()
@@ -213,6 +238,36 @@ describe('识别会话', () => {
     expect(onCalibrate).toHaveBeenCalledWith(3)
     expect(r.stopped).toBe('declined')
     expect(m.calls).toBe(3)
+  })
+})
+
+describe('本机独立存储', () => {
+  function kvMem() {
+    const m = new Map<string, unknown>()
+    return { m, get: async (k: string) => m.get(k), set: async (k: string, v: unknown) => void m.set(k, v) }
+  }
+  it('写入独立库，不经结果缓存；旧位置数据读时迁移一次并删掉旧条目', async () => {
+    const kv = kvMem()
+    const legacyData = new Map<string, unknown>([[legacyOcrKey(FP), addPage(emptyOcrBook(), 1, { ...KEY_A, text: '旧位置', at: 1 })]])
+    const legacy = { get: vi.fn(async (k: string) => legacyData.get(k)), delete: vi.fn(async (k: string) => legacyData.delete(k)) }
+    const store = createOcrLocalStore(kv, legacy)
+    const got = await store.get(FP)
+    expect(got?.pages['1'][0].text).toBe('旧位置')
+    expect(kv.m.has(FP)).toBe(true)
+    expect(legacyData.has(legacyOcrKey(FP))).toBe(false)
+    legacy.get.mockClear()
+    expect((await store.get(FP))?.pages['1'][0].text).toBe('旧位置')
+    expect(legacy.get).not.toHaveBeenCalled()
+  })
+  it('清这本书的章节缓存（结果缓存里该书前缀）不影响识别结果', async () => {
+    const kv = kvMem()
+    const resultCache = new Map<string, unknown>()
+    const store = createOcrLocalStore(kv, { get: async (k) => resultCache.get(k), delete: async (k) => resultCache.delete(k) })
+    await store.set(FP, addPage(emptyOcrBook(), 1, { ...KEY_A, text: '识别文本', at: 1 }))
+    // 模拟「清书缓存」：删掉结果缓存里该书前缀下的全部条目
+    for (const k of [...resultCache.keys()]) if (k.startsWith(bookPrefix(FP))) resultCache.delete(k)
+    expect(resultCache.size).toBe(0)
+    expect((await store.get(FP))?.pages['1'][0].text).toBe('识别文本')
   })
 })
 
@@ -225,6 +280,15 @@ describe('产物种类 ocr', () => {
       liveBooks: [{ title: '扫描书', author: '某作者', studyFp: 'study2:new' }],
     })
     expect(out).toEqual([])
+  })
+  it('书已不在：含 ocr 的整包标「含付费识别结果」，默认不勾选', () => {
+    const env = buildEnvelope({ kind: 'ocr', bookKey: BOOK_KEY, title: '扫描书', author: '某作者', inputsFp: FP, data: emptyOcrBook(), now: 1 })
+    const out = classifyStalePackages({
+      packages: [{ path: '/p', folder: 'f', files: [{ path: '/p/ocr.json.gz', basename: 'ocr.json.gz', size: 1, kind: 'ocr', parsed: { status: 'ok', env } }] }],
+      liveBooks: [{ title: '别的书', author: '别人', studyFp: 'study2:x' }],
+    })
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ reason: 'orphan', recommended: false, hasPaidOcr: true })
   })
 })
 
@@ -265,15 +329,37 @@ describe('纯函数', () => {
     expect(r.failed).toEqual([{ page: 1, reason: 'too-large' }])
   })
 
-  it('合并：同键取先写入的（文本永不改写），不同键并存', () => {
-    const local = addPage(emptyOcrBook(), 1, { ...KEY_A, text: '先', at: 1 })
-    const remote = addPage(addPage(emptyOcrBook(), 1, { ...KEY_A, text: '后', at: 2 }), 1, { ...KEY_B, text: 'B', at: 3 })
+  it('合并：base 已有的同键条目永不被替换（即使对方写入时间更早），只补缺；不同键并存', () => {
+    const local = addPage(emptyOcrBook(), 1, { ...KEY_A, text: '本机已用', at: 50 })
+    const remote = addPage(
+      addPage(addPage(emptyOcrBook(), 1, { ...KEY_A, text: '云端更早', at: 1 }), 1, { ...KEY_B, text: 'B', at: 3 }),
+      2,
+      { ...KEY_A, text: '第二页', at: 4 }
+    )
     const m = mergeOcrBooks(local, remote)
-    expect(m.book.pages['1'].map((r) => r.text).sort()).toEqual(['B', '先'])
-    expect(m.changedLocal).toBe(true)
-    expect(m.changedRemote).toBe(true)
+    expect(m.added).toBe(true)
+    expect(m.book.pages['1'].find((r) => r.model === KEY_A.model)?.text).toBe('本机已用')
+    expect(m.book.pages['1'].map((r) => r.text).sort()).toEqual(['B', '本机已用'])
+    expect(m.book.pages['2'][0].text).toBe('第二页')
+    expect(mergeOcrBooks(m.book, remote).added).toBe(false)
     expect(addPage(local, 1, { ...KEY_A, text: '改写', at: 9 })).toBe(local)
     expect(alternativeKeys(m.book, KEY_A, [1])).toEqual([KEY_B])
+  })
+
+  it('两台设备各自识别了同一页：本机文本不被云端替换，写回云端也不改写云端已有条目', async () => {
+    const dav = memDav()
+    const other = addPage(emptyOcrBook(), 1, { ...KEY_A, text: '设备乙的文本', at: 1 })
+    dav.files.set(dav.path, { text: serializeEnvelope(buildEnvelope({ kind: 'ocr', bookKey: BOOK_KEY, title: '扫描书', inputsFp: FP, data: other, now: 1 })), etag: '"0"' })
+    const mine = addPage(addPage(emptyOcrBook(), 1, { ...KEY_A, text: '设备甲的文本', at: 99 }), 2, { ...KEY_A, text: '甲的第二页', at: 99 })
+    const local = memLocal(mine)
+    const s = await open(local, dav.ctx, KEY_A, 2)
+    expect(s.covered().get(1)).toBe('设备甲的文本')
+    const r = await s.run({ recognize: mockModel().recognize, pages: all(2), concurrency: 1, signal: new AbortController().signal })
+    expect(r.push).toBe('saved')
+    const cloud = JSON.parse(dav.files.get(dav.path)!.text) as { data: OcrBook }
+    expect(cloud.data.pages['1'][0].text).toBe('设备乙的文本')
+    expect(cloud.data.pages['2'][0].text).toBe('甲的第二页')
+    expect(local.data.get(FP)!.pages['1'][0].text).toBe('设备甲的文本')
   })
 
   it('清洗：坏页码、坏记录丢弃', () => {

@@ -5,6 +5,7 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { bookKeyOf, syncContextFor, type SyncContext } from '@/services/artifacts'
 import { bookIdentity } from '@/services/pipeline/cacheKeys'
+import { parseFileName } from '@/services/library/libraryIndex'
 import { OcrSession } from './ocrSession'
 import { idbOcrStore, type OcrLocalStore } from './ocrSync'
 import { ocrPromptHash } from './prompt'
@@ -33,8 +34,12 @@ export interface OpenedOcr {
 export async function openOcrSession(file: File, model: string, deps: OpenOcrDeps = defaultOpenOcrDeps): Promise<OpenedOcr> {
   const pdf = await deps.openPdf(file)
   try {
+    // 书身份与书库条目同一规则（元数据补全 > libraryIndex.parseFileName 的「书名 - 作者」）：能取到就取，取不到作者留空——
+    // 不写死「未知作者」，否则清理时与书库条目对不上，付费识别结果会被列成「书已不在」
     const info = (await pdf.getMetadata()).info as { Title?: string; Author?: string } | undefined
-    const meta = { title: info?.Title || file.name.replace('.pdf', '') || '未知标题', author: info?.Author || '未知作者' }
+    const clean = (s?: string) => (s ?? '').replace(/\s+/g, ' ').trim()
+    const fromName = parseFileName(file.name)
+    const meta = { title: clean(info?.Title) || fromName.title, author: clean(info?.Author) || fromName.author || '' }
     const session = await OcrSession.open(
       {
         fp: await bookIdentity(file),

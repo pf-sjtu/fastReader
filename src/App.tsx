@@ -16,6 +16,7 @@ import { detectBookFormat } from '@/utils/file'
 import { useLibraryOpen } from '@/hooks/useLibraryOpen'
 import { useSourceReader } from '@/hooks/useSourceReader'
 import type { EpubChapterData } from '@/types/chapter'
+import type { PreviewSourceProps } from '@/components/sections/PreviewPanel'
 import { SourceStatusPanel } from '@/components/source/SourceStatusPanel'
 import { findPathByFileName } from '@/services/library/libraryIndex'
 import { useLibraryStore } from '@/services/library/libraryStore'
@@ -280,6 +281,13 @@ function App() {
   const processedNavCount = mindmapNavChapters.filter((ch) => ch.processed).length
   const totalNavCount = mindmapNavChapters.length
 
+  // 桌面侧栏 / 对照栏与移动端抽屉共用：跳到原文位置、书内链接跳转、原文反查总结
+  const previewSourceProps: PreviewSourceProps = {
+    jumpTarget: sourceReader.jumpTarget,
+    sourceNav: epubSourceNav,
+    onFindSummary: workspaceMode ? dispatchFindSummary : undefined,
+  }
+
   const previewPanel = (variant: 'sidebar' | 'dock') =>
     rightPanelContent ? (
       <Suspense fallback={<PanelSkeleton />}>
@@ -295,9 +303,7 @@ function App() {
           onDecreaseFontSize={book.decreasePreviewFontSize}
           onToggleFullscreen={book.togglePreviewFullscreen}
           variant={variant}
-          jumpTarget={sourceReader.jumpTarget}
-          sourceNav={epubSourceNav}
-          onFindSummary={workspaceMode ? dispatchFindSummary : undefined}
+          {...previewSourceProps}
         />
       </Suspense>
     ) : null
@@ -536,7 +542,7 @@ function App() {
             currentProcessingChapter={currentProcessingChapter}
             onChapterClick={handleMobileChapterNavClick}
           />}
-          {isMobile && rightPanelContent && <MobilePreviewSheet open={previewSheetOpen} onOpenChange={setPreviewSheetOpen} book={book} />}
+          {isMobile && rightPanelContent && <MobilePreviewSheet open={previewSheetOpen} onOpenChange={setPreviewSheetOpen} book={book} sourceProps={previewSourceProps} />}
         </Suspense>
 
         {/* 页脚：构建号（YYYYMMDD.bN，提交前自动 bump）；典故已在页头副标题里，这里不重复 */}

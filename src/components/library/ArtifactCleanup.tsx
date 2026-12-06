@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Folder, Loader2, StickyNote } from 'lucide-react'
+import { Folder, Loader2, ScanText, StickyNote } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -56,6 +56,7 @@ export function ArtifactCleanup() {
   const chosen = items.filter((i) => picked.has(i.path))
   const chosenBytes = chosen.reduce((n, i) => n + i.size, 0)
   const chosenNotes = chosen.some((i) => i.hasNotes)
+  const chosenOcr = chosen.some((i) => i.hasPaidOcr)
   const toggle = (path: string, on: boolean) => setPicked((p) => new Set(on ? [...p, path] : [...p].filter((x) => x !== path)))
 
   const doDelete = async () => {
@@ -125,6 +126,11 @@ export function ArtifactCleanup() {
                             <StickyNote className="size-3.5" aria-hidden />
                           </span>
                         ) : null}
+                        {i.hasPaidOcr ? (
+                          <span className="shrink-0 text-warning" title={t('library.artifacts.ocrWarn')}>
+                            <ScanText className="size-3.5" aria-hidden />
+                          </span>
+                        ) : null}
                         <span className="min-w-0 flex-1 truncate" title={i.path}>
                           {i.basename}
                         </span>
@@ -155,6 +161,7 @@ export function ArtifactCleanup() {
             <AlertDialogDescription>{t('library.artifacts.confirmBody')}</AlertDialogDescription>
           </AlertDialogHeader>
           {chosenNotes ? <p className="text-xs text-warning">{t('library.artifacts.notesWarn')}</p> : null}
+          {chosenOcr ? <p className="text-xs text-warning" data-testid="ocr-delete-warn">{t('library.artifacts.ocrWarn')}</p> : null}
           <AlertDialogFooter>
             <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={() => void doDelete()}>{t('library.artifacts.confirmDelete')}</AlertDialogAction>

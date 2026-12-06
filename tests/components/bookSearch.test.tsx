@@ -45,9 +45,9 @@ describe('书内搜索入口与对话框', () => {
   const jumpToSource = vi.fn()
   const openTab = vi.fn()
 
-  function Harness({ state = { status: 'ready' } as SourceState, building = false }: { state?: SourceState; building?: boolean }) {
+  function Harness({ state = { status: 'ready' } as SourceState, building = false, title = '搜索测试书' }: { state?: SourceState; building?: boolean; title?: string }) {
     const { overlay } = useReadingCommands({
-      book: { title: '搜索测试书', author: '甲' },
+      book: { title, author: '甲' },
       chapters,
       processing: true, // 不触发断点续读
       currentChapterId: 'c1',
@@ -173,6 +173,35 @@ describe('书内搜索入口与对话框', () => {
     await wait(30)
     expect(searchInput()!.value).toBe('地动仪')
     expect(document.querySelector('[data-testid="search-results"]')?.textContent).toContain('地动仪')
+  })
+
+  it('原文笔记命中：直接跳原文位置，不跳总结章、不开笔记页签', async () => {
+    const srcNote: Note = { ...note, id: 's1', chapterId: 'chapter-1', chapterTitle: '第一章', quote: '发明了地动仪', comment: '', surface: 'source', block: 0 }
+    useNotesStore.setState({ notes: [srcNote], allNotes: [srcNote] })
+    m = mount(<Harness />)
+    key('/')
+    typeInto(searchInput()!, '发明了')
+    await wait()
+    const sec = Array.from(document.querySelectorAll('[data-testid="search-results"] section')).find((s) => s.textContent?.startsWith('笔记'))!
+    click(sec.querySelector('button'))
+    await wait(20)
+    expect(jumpToSource).toHaveBeenCalledWith(expect.objectContaining({ chapter: 'chapter-1', block: 0, quote: '发明了地动仪' }))
+    expect(nav).not.toHaveBeenCalled()
+    expect(openTab).not.toHaveBeenCalled()
+  })
+
+  it('换书后清空上一本书的查询与结果', async () => {
+    m = mount(<Harness />)
+    key('/')
+    typeInto(searchInput()!, '张衡')
+    await wait()
+    key('Escape')
+    await flush(2)
+    m.rerender(<Harness title="另一本书" />)
+    await flush(2)
+    key('/')
+    expect(searchInput()!.value).toBe('')
+    expect(document.querySelector('[data-testid="search-results"]')?.textContent).not.toContain('地动仪')
   })
 
   it('点总结命中：展开并跳到该章', async () => {

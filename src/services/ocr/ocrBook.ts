@@ -56,29 +56,24 @@ export function sanitizeOcrBook(raw: unknown): OcrBook {
 }
 
 /**
- * 合并两份：按页、按键取并集；同键两边都有时取 `at` 更早的（先写入者胜）。
- * changedLocal：合并结果比本机多了东西；changedRemote：比云端多了东西（需要写回）。
+ * 合并：`base` 里已有的同键条目**永不被替换**，`extra` 只补 base 缺的键。
+ * 本机合并云端用 merge(本机, 云端)——本机用过的页文本不会被换掉（换掉会让已处理章节的键失效）；
+ * 写回云端用 merge(云端, 本机)——只追加云端缺的，不改写别的设备已写入的条目。
+ * added：结果比 base 多了条目。
  */
-export function mergeOcrBooks(local: OcrBook, remote: OcrBook): { book: OcrBook; changedLocal: boolean; changedRemote: boolean } {
-  const pages: Record<string, OcrPageRecord[]> = {}
-  let changedLocal = false
-  let changedRemote = false
-  for (const page of new Set([...Object.keys(local.pages), ...Object.keys(remote.pages)])) {
-    const merged: OcrPageRecord[] = []
-    const l = local.pages[page] ?? []
-    const r = remote.pages[page] ?? []
-    for (const rec of [...l, ...r]) {
-      const i = merged.findIndex((m) => sameKey(m, rec))
-      if (i < 0) merged.push(rec)
-      else if (rec.at < merged[i].at) merged[i] = rec
+export function mergeOcrBooks(base: OcrBook, extra: OcrBook): { book: OcrBook; added: boolean } {
+  const pages: Record<string, OcrPageRecord[]> = { ...base.pages }
+  let added = false
+  for (const [page, recs] of Object.entries(extra.pages)) {
+    const list = [...(pages[page] ?? [])]
+    for (const rec of recs) {
+      if (list.some((m) => sameKey(m, rec))) continue
+      list.push(rec)
+      added = true
     }
-    pages[page] = merged
-    const same = (side: OcrPageRecord[]) =>
-      side.length === merged.length && merged.every((m) => side.some((s) => sameKey(s, m) && s.at === m.at && s.text === m.text))
-    if (!same(l)) changedLocal = true
-    if (!same(r)) changedRemote = true
+    pages[page] = list
   }
-  return { book: { pages }, changedLocal, changedRemote }
+  return { book: { pages }, added }
 }
 
 /** 当前键覆盖了哪些页 */

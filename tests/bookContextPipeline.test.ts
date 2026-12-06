@@ -15,8 +15,15 @@ import cases from './fixtures/book-context/cases.json'
 import { runBookPipeline, type ChapterInput, type PipelineAI } from '../src/services/pipeline/bookPipeline'
 import { createLocalPipelineCache, hasLocalSummaryEntries, type LocalCacheContext } from '../src/services/pipeline/persistence'
 import { buildEntryKey, sha256Hex } from '../src/services/pipeline/cacheKeys'
-import { bookContextFrom, estimateSelection, hasFrozenSnapshot } from '../src/services/pipeline/bookContext'
-import { runChapterRegeneration } from '../src/services/regeneration/regenerate'
+import {
+  BOOK_CONTEXT_NOT_FROZEN,
+  BOOK_CONTEXT_SEED_FAILED,
+  bookContextFrom,
+  estimateSelection,
+  estimateWithSeedCache,
+  hasFrozenSnapshot,
+} from '../src/services/pipeline/bookContext'
+import { findFailedTargets, runChapterRegeneration } from '../src/services/regeneration/regenerate'
 import { AIService } from '../src/services/ai/aiService'
 import { renderPrompt } from '../src/services/prompts/render'
 import { chapterVars } from '../src/services/ai/promptInputs'
@@ -152,9 +159,14 @@ describe('开启', () => {
     const { ai, calls } = fakeAI()
     await full(ai, { cache: await onCache(off) })
     expect(calls).toHaveLength(8)
+    // 冻结后换入口的书名：只读冻结的整段文本，键不变、零调用
     const renamed = fakeAI()
     await full(renamed.ai, { bookContext: { ...book(), title: '另一个书名' }, cache: await onCache(on) })
-    expect(renamed.calls).toHaveLength(8)
+    expect(renamed.calls).toHaveLength(0)
+    // 不同快照（另一套冻结：换语言即换了冻结键）不命中同一条缓存
+    const otherLang = fakeAI()
+    await full(otherLang.ai, { bookContext: book('en'), cache: await onCache(on, { outputLanguage: 'en' }) })
+    expect(otherLang.calls).toHaveLength(8)
   })
 })
 
@@ -177,7 +189,7 @@ describe('每本书只冻结一次（改选章不重新付费）', () => {
     const store = memStore()
     const { ai, calls } = fakeAI()
     const r = await full(ai, { chapters: many.slice(4, 20), bookContext: manyBook(), cache: await onCache(store) })
-    expect(calls.slice(0, 3).map((c) => c.title)).toEqual(['第1章', '第2章', '第3章'])
+    expect(calls.slice(0, 3).map((c) => c.title).sort()).toEqual(['第1章', '第2章', '第3章'])
     expect(calls).toHaveLength(19)
     expect(r.chapters.map((c) => c.id)).toEqual(many.slice(4, 20).map((c) => c.id))
     // 之后再选 1–3 章：种子章已在缓存里，零调用
@@ -214,11 +226,147 @@ describe('单章重生成 / 补跑（chaptersOnly）', () => {
     expect(retry.calls).toHaveLength(0)
   })
 
-  it('没有冻结快照时不带快照（也不为冻结去跑种子章）', async () => {
+  it('没有冻结快照时不送模型（不为冻结去跑种子章，也不按无快照付费）', async () => {
     const store = memStore()
     const { ai, calls } = fakeAI()
-    await run(ai, { chapters: [chapters[5]], bookContext: book(), cache: await onCache(store) })
-    expect(calls).toEqual([{ title: chapters[5].title, bookContext: undefined }])
+    const r = await run(ai, { chapters: [chapters[5]], bookContext: book(), cache: await onCache(store) })
+    expect(calls).toHaveLength(0)
+    expect(r.chapters[0].processed).toBe(false)
+    expect(r.chapters[0].summary).toContain(BOOK_CONTEXT_NOT_FROZEN)
+  })
+})
+
+describe('种子章失败不冻结', () => {
+  it('种子章 429：不写冻结记录，其余章本轮不送模型；修好后重跑才冻结，已成功的种子章命中缓存', async () => {
+    const store = memStore()
+    const calls: string[] = []
+    const flaky = fakeAI()
+    const failing = {
+      ...flaky.ai,
+      summarizeChapter: async (...args: Parameters<PipelineAI['summarizeChapter']>) => {
+        calls.push(args[0])
+        if (args[0] === cases.basic.chapters[0].title) throw Object.assign(new Error('429 Too Many Requests'), { status: 429 })
+        return flaky.ai.summarizeChapter(...args)
+      },
+    } as PipelineAI
+    const r = await full(failing, { cache: await onCache(store) })
+    expect(calls.sort()).toEqual(cases.basic.chapters.slice(0, 3).map((c) => c.title).sort())
+    expect(await hasFrozenSnapshot(await onCache(store))).toBe(false)
+    for (const ch of r.chapters.slice(3)) {
+      expect(ch.processed).toBe(false)
+      expect(ch.summary).toContain(BOOK_CONTEXT_SEED_FAILED)
+    }
+    const again = fakeAI()
+    await full(again.ai, { cache: await onCache(store) })
+    expect(await hasFrozenSnapshot(await onCache(store))).toBe(true)
+    // 先补第一章（种子），冻结后才轮到第 4–8 章；后者之间的先后取决于缓存读取时机
+    expect(again.calls[0].title).toBe(cases.basic.chapters[0].title)
+    expect(again.calls.slice(1).map((c) => c.title).sort()).toEqual(cases.basic.chapters.slice(3).map((c) => c.title).sort())
+  })
+})
+
+describe('失败占位能被「只补跑失败章」补齐', () => {
+  const retryCtx = (store: ReturnType<typeof memStore>, ai: PipelineAI, targets: readonly ChapterInput[]) =>
+    runChapterRegeneration({
+      chapters: targets, force: false, ai, bookTitle: cases.basic.book.title, bookType: 'non-fiction', outputLanguage: 'zh',
+      cacheCtx: { ...ctx, bookContext: true }, store, bookContext: book(), freezeBookContext: true,
+    })
+
+  it('种子章 429 后补跑：先补失败的种子章并冻结，其余失败章随之处理，已成功的种子章不重付', async () => {
+    const store = memStore()
+    const base = fakeAI()
+    const failing = {
+      ...base.ai,
+      summarizeChapter: async (...args: Parameters<PipelineAI['summarizeChapter']>) => {
+        if (args[0] === cases.basic.chapters[0].title) throw new Error('429 Too Many Requests')
+        return base.ai.summarizeChapter(...args)
+      },
+    } as PipelineAI
+    const first = await full(failing, { cache: await onCache(store) })
+    const targets = findFailedTargets(first.chapters, chapters, [], 8)
+    expect(targets.map((t) => t.source.id)).toEqual(['c1', 'c4', 'c5', 'c6', 'c7', 'c8'])
+    const retry = fakeAI()
+    const r = await retryCtx(store, retry.ai, targets.map((t) => t.source))
+    expect(retry.calls.map((c) => c.title).sort()).toEqual(targets.map((t) => t.source.title).sort())
+    expect(r.chapters.every((c) => c.processed)).toBe(true)
+    expect(await hasFrozenSnapshot(await onCache(store))).toBe(true)
+  })
+
+  it('补跑预估：种子章未选中且失败 → 预估含它；已成功（命中缓存）的种子章不计；冻结后不再计', async () => {
+    const store = memStore()
+    const many = Array.from({ length: 10 }, (_, i) => ({ id: `s${i + 1}`, title: `第${i + 1}章`, content: body(`第${i + 1}章`) }))
+    const b = bookContextFrom('合成长书', '', many, 'zh')
+    const base = fakeAI()
+    const failing = {
+      ...base.ai,
+      summarizeChapter: async (...args: Parameters<PipelineAI['summarizeChapter']>) => {
+        if (args[0] === '第1章') throw new Error('429 Too Many Requests')
+        return base.ai.summarizeChapter(...args)
+      },
+    } as PipelineAI
+    // 只选第 5–10 章：种子（第 1–3 章）都不在选章里，第 1 章失败
+    const first = await full(failing, { chapters: many.slice(4), bookContext: b, cache: await onCache(store) })
+    const targets = findFailedTargets(first.chapters, many, [], null).map((t) => t.source)
+    expect(targets.map((c) => c.id)).toEqual(many.slice(4).map((c) => c.id))
+    const est = await estimateWithSeedCache(targets, undefined, b, await onCache(store))
+    expect(est.bookContextSeeds?.positions).toEqual([1])
+    expect(est.inputTokens).toBeGreaterThan(estimateSelection(targets, undefined, b, { frozen: true }).inputTokens)
+    // 实际补跑：送模型的正好是预估里的第 1 章 + 补跑目标
+    const retry = fakeAI()
+    await runChapterRegeneration({
+      chapters: targets, force: false, ai: retry.ai, bookTitle: '合成长书', bookType: 'non-fiction', outputLanguage: 'zh',
+      cacheCtx: { ...ctx, bookContext: true }, store, bookContext: b, freezeBookContext: true,
+    })
+    expect(retry.calls.map((c) => c.title).sort()).toEqual(['第1章', ...targets.map((c) => c.title)].sort())
+    // 冻结之后：补跑预估不再计入种子章
+    expect((await estimateWithSeedCache(targets, undefined, b, await onCache(store))).bookContextSeeds).toBeUndefined()
+    // 关闭快照：与从前的 estimateRun 相同
+    expect(await estimateWithSeedCache(targets, undefined, null, null)).toEqual(estimateSelection(targets, undefined, null))
+  })
+
+  it('单章重生成留下的「尚未建立」占位：补跑同样先冻结再处理', async () => {
+    const store = memStore()
+    const regen = await run(fakeAI().ai, { chapters: [chapters[5]], bookContext: book(), cache: await onCache(store) })
+    const targets = findFailedTargets(regen.chapters, chapters, [], null)
+    expect(targets.map((t) => t.source.id)).toEqual(['c6'])
+    const retry = fakeAI()
+    const r = await retryCtx(store, retry.ai, targets.map((t) => t.source))
+    // 3 个种子章（冻结用）+ 第 6 章
+    expect(retry.calls.map((c) => c.title).sort()).toEqual(['c1', 'c2', 'c3', 'c6'].map((id) => chapters.find((c) => c.id === id)!.title).sort())
+    expect(r.chapters[0].processed).toBe(true)
+  })
+})
+
+describe('跨入口一致（冻结整段文本）', () => {
+  it('批量（书名取文件名、无作者）冻结后，单书（元数据书名 + 作者）处理：章节键逐字相同、零调用', async () => {
+    const store = memStore()
+    const batchBook = bookContextFrom('文件名主干', undefined, chapters, 'zh')
+    const first = fakeAI()
+    await full(first.ai, { bookContext: batchBook, cache: await onCache(store) })
+    const keysAfterBatch = new Set(store.m.keys())
+    const single = fakeAI()
+    const r = await full(single.ai, { bookContext: bookContextFrom('元数据书名', '某作者', chapters, 'zh'), cache: await onCache(store) })
+    expect(single.calls).toHaveLength(0)
+    expect(r.stats.cached).toBe(8)
+    expect(new Set(store.m.keys())).toEqual(keysAfterBatch)
+    // 单章重生成（bookSummary 里的书名又是另一种）同样拿到批量冻结的那段文本
+    const regen = fakeAI()
+    await runChapterRegeneration({
+      chapters: [chapters[6]], instruction: '更详细', force: false, ai: regen.ai, bookTitle: '摘要头书名',
+      bookType: 'non-fiction', outputLanguage: 'zh', cacheCtx: { ...ctx, bookContext: true }, store,
+      bookContext: bookContextFrom('摘要头书名', '另一作者', chapters, 'zh'),
+    })
+    expect(regen.calls[0].bookContext).toBe(first.calls.find((c) => c.title === chapters[6].title)!.bookContext)
+    expect(regen.calls[0].bookContext).toContain('文件名主干')
+  })
+
+  it('冻结后目录变化（层级、多出条目）不影响章节键', async () => {
+    const store = memStore()
+    await full(fakeAI().ai, { cache: await onCache(store) })
+    const changed = { ...book(), toc: [{ id: 'x0', title: '新增的扉页', level: 0 }, ...book().toc.map((e) => ({ ...e, level: 1 }))] }
+    const again = fakeAI()
+    await full(again.ai, { bookContext: changed, cache: await onCache(store) })
+    expect(again.calls).toHaveLength(0)
   })
 })
 

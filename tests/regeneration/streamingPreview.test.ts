@@ -14,7 +14,7 @@ vi.mock('../../src/stores/configStore', () => ({
 import { runBookPipeline, type ChapterInput, type ChapterStreamEvent, type PipelineAI } from '../../src/services/pipeline/bookPipeline'
 import { createLocalPipelineCache, type LocalCacheContext } from '../../src/services/pipeline/persistence'
 import { runChapterRegeneration } from '../../src/services/regeneration/regenerate'
-import { startRegenPreview, useRegenPreviewStore } from '../../src/services/regeneration/regenPreview'
+import { clearRegenPreviewExcept, previewFor, startRegenPreview, useRegenPreviewStore } from '../../src/services/regeneration/regenPreview'
 import type { AICallOptions } from '../../src/services/ai/types'
 import { memStore } from './helpers'
 
@@ -107,9 +107,9 @@ describe('整书 / 批量路径不传增量回调', () => {
 
 describe('regenPreview 状态', () => {
   it('生成 → 重试清空 → 重写清空 → 修复保持文字；结束后移除', () => {
-    const sink = startRegenPreview('c5')
+    const sink = startRegenPreview('书A|甲', 'c5')
     const get = () => useRegenPreviewStore.getState().preview
-    expect(get()).toEqual({ chapterId: 'c5', phase: 'generating', text: '' })
+    expect(get()).toEqual({ bookKey: '书A|甲', chapterId: 'c5', phase: 'generating', text: '' })
     sink.onChapterStream({ phase: 'generating', text: '第一段' })
     expect(get()).toMatchObject({ phase: 'generating', text: '第一段' })
     sink.onChapterStream({ phase: 'retrying', text: '' })
@@ -122,5 +122,36 @@ describe('regenPreview 状态', () => {
     expect(get()).toMatchObject({ phase: 'repairing', text: '重写稿' })
     sink.end()
     expect(get()).toBeNull()
+  })
+
+  it('换书：同 id 的章不认领别的书的预览；换书时清掉旧书预览，旧书动作后续的增量也不再写入', () => {
+    const sink = startRegenPreview('书A|甲', 'chapter-3')
+    sink.onChapterStream({ phase: 'generating', text: 'A 书的新稿' })
+    const get = () => useRegenPreviewStore.getState().preview
+    // 面板按「书 + 章」认领：B 书的 chapter-3 看不到 A 书的预览
+    expect(previewFor(get(), '书A|甲', 'chapter-3')?.text).toBe('A 书的新稿')
+    expect(previewFor(get(), '书B|乙', 'chapter-3')).toBeNull()
+    expect(previewFor(get(), null, 'chapter-3')).toBeNull()
+    // 切到 B 书：A 的预览被清掉；同一本书重复绑定不清
+    clearRegenPreviewExcept('书A|甲')
+    expect(get()).not.toBeNull()
+    clearRegenPreviewExcept('书B|乙')
+    expect(get()).toBeNull()
+    // A 的动作还在跑：即使再写进 store，B 书的面板也不认领；动作结束后不再写入
+    sink.onChapterStream({ phase: 'rewriting', text: '' })
+    expect(previewFor(get(), '书B|乙', 'chapter-3')).toBeNull()
+    sink.end()
+    expect(get()).toBeNull()
+    sink.onChapterStream({ phase: 'retrying', text: '' })
+    expect(get()).toBeNull()
+  })
+
+  it('旧书动作结束时不会清掉新书的预览', () => {
+    const a = startRegenPreview('书A|甲', 'chapter-3')
+    const b = startRegenPreview('书B|乙', 'chapter-3')
+    a.end()
+    expect(useRegenPreviewStore.getState().preview).toMatchObject({ bookKey: '书B|乙' })
+    b.end()
+    expect(useRegenPreviewStore.getState().preview).toBeNull()
   })
 })

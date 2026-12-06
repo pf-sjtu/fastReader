@@ -8,6 +8,7 @@ import { checkPageUrl, resolvesToPublic } from '../_lib/pageGuard.js'
 export const MAX_PAGE_BYTES = 5 * 1024 * 1024
 export const MAX_REDIRECTS = 3
 export const TIMEOUT_MS = 15_000
+export const DEFAULT_FETCH_LIMIT_PER_MIN = 60
 const MAX_REQUEST_BYTES = 4096
 const USER_AGENT = 'Mozilla/5.0 (compatible; JuhuaReader/1.0; +article-import)'
 const HTML_TYPES = ['text/html', 'application/xhtml+xml']
@@ -157,7 +158,10 @@ export async function onRequest(context) {
   if (origin && !isAllowedOrigin(origin, requestOrigin, allowedOrigins) && !isSameOriginRequest(request, origin)) {
     return fail('origin_not_allowed', 403, cors)
   }
-  const limited = checkProxyRate(request, env, 'fetch-page', 'RATE_LIMIT_FETCH_PER_MIN', cors)
+  // 抓网页是低频操作：缺省 60 次/分（AI / DAV 代理缺省 3000），环境变量可覆盖，0 关闭
+  const configured = env?.RATE_LIMIT_FETCH_PER_MIN
+  const fetchLimit = configured === undefined || configured === null || String(configured).trim() === '' ? DEFAULT_FETCH_LIMIT_PER_MIN : configured
+  const limited = checkProxyRate(request, { RATE_LIMIT_FETCH_PER_MIN: fetchLimit }, 'fetch-page', 'RATE_LIMIT_FETCH_PER_MIN', cors)
   if (limited) return limited
 
   const target = await readTargetUrl(request)

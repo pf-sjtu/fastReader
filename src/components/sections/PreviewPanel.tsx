@@ -13,6 +13,9 @@ import type { AnyBookData } from '@/services/pipeline/extract'
 import type { SourceJumpTarget } from '@/services/source/jumpDom'
 import type { EpubSourceNav } from '@/components/epub/EpubLinkLayer'
 
+/** 原文面板与工作台联动的三个入口；桌面侧栏 / 对照栏 / 移动端抽屉由 App 组装一次、同源传入，避免漂移 */
+export type PreviewSourceProps = Pick<PreviewPanelProps, 'jumpTarget' | 'sourceNav' | 'onFindSummary'>
+
 interface PreviewPanelProps {
   chapter: ChapterData
   title: string

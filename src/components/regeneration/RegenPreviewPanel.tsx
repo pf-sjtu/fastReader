@@ -5,7 +5,7 @@ import remarkGfm from 'remark-gfm'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import { Loader2 } from 'lucide-react'
 import { cleanStreamPreview } from '@/services/ai/streamPreview'
-import { useRegenPreviewStore, type RegenPreviewPhase } from '@/services/regeneration/regenPreview'
+import { previewFor, useRegenPreviewStore, type RegenPreviewPhase } from '@/services/regeneration/regenPreview'
 import { prepareMarkdownForRender } from '@/lib/markdown'
 
 const REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly]
@@ -22,9 +22,10 @@ const LABEL: Record<RegenPreviewPhase, string> = {
  * 结束后预览移除、最终结果一次性替换旧总结（卡片顶部之上的内容不变，顶部位置不跳）。
  * 预览不渲染富内容块（占位），不渲染原始 HTML。
  */
-export function RegenPreviewPanel({ chapterId }: { chapterId: string }) {
+export function RegenPreviewPanel({ bookKey, chapterId }: { bookKey: string | null; chapterId: string }) {
   const { t } = useTranslation()
-  const preview = useRegenPreviewStore((s) => (s.preview?.chapterId === chapterId ? s.preview : null))
+  // 只认领当前书的这一章：章 id 在不同书之间会撞
+  const preview = useRegenPreviewStore((s) => previewFor(s.preview, bookKey, chapterId))
   const clean = useMemo(() => (preview ? cleanStreamPreview(preview.text, t('streaming.placeholder')) : null), [preview, t])
   if (!preview || !clean) return null
   return (

@@ -59,7 +59,7 @@ export function useReadingCommands(p: Params): { overlay: ReactNode; openPalette
     live.current.navigateChapter(id)
   }, [])
 
-  const { dialog: searchDialog, openSearch } = useBookSearch({ chapters: p.chapters, source: p.search, goChapter, openTab: p.openTab })
+  const { dialog: searchDialog, openSearch } = useBookSearch({ bookKey: `${p.book.title ?? ''}|${p.book.author ?? ''}`, chapters: p.chapters, source: p.search, goChapter, openTab: p.openTab })
   const openSearchRef = useRef(openSearch)
   openSearchRef.current = openSearch
 

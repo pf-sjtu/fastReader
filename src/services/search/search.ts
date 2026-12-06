@@ -7,7 +7,7 @@
  * - 总结：剔除旁路与富内容块后的段落；笔记：未删除笔记的「引文 + 批注」
  * - 一块（原文块 / 总结段落 / 一条笔记）算一条命中；每个范围最多列出 200 条，章内命中数按全部统计
  */
-import { resolveChapterIndex, type Note } from '@/notes/notes'
+import { isSourceNote, resolveChapterIndex, type Note } from '@/notes/notes'
 import { splitBlocks, type SourceLocator } from '@/services/source/locator'
 import { queryBookIndex, type BookIndex } from '@/services/textIndex/query'
 import { indexTokens } from '@/services/textIndex/tokenize'
@@ -28,6 +28,8 @@ export interface SearchHit {
   /** 块序号（总结是章内段落序号，笔记为 0） */
   block: number
   noteId?: string
+  /** 原文笔记（surface: 'source'）：chapterId 是原文章 id */
+  sourceNote?: boolean
   /** 命中块的文本与其中的命中区间 */
   text: string
   ranges: Range[]
@@ -157,6 +159,11 @@ function searchNotes(notes: readonly Note[], chapters: SearchInput['summaryChapt
     const text = n.comment ? `${n.quote}\n${n.comment}` : n.quote
     const ranges = matchBlock(text, terms, ignorePunct)
     if (!ranges) continue
+    // 原文笔记记的是原文章：不用总结章映射，按原文章单列，跳转走「跳到原文位置」
+    if (isSourceNote(n)) {
+      col.add(n.chapterId, { key: `n:${n.id}`, scope: 'note', chapterId: n.chapterId, block: n.block ?? 0, noteId: n.id, sourceNote: true, text, ranges }, n.chapterTitle)
+      continue
+    }
     const at = resolveChapterIndex(n, refs)
     const chapterId = at >= 0 ? chapters[at].id : ''
     col.add(chapterId, { key: `n:${n.id}`, scope: 'note', chapterId, block: 0, noteId: n.id, text, ranges }, n.chapterTitle)

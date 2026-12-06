@@ -8,6 +8,7 @@ import {
   MAX_TAGS,
   addTagToBook,
   addToList,
+  applyTombstones,
   createList,
   deleteTag,
   emptyCollections,
@@ -188,7 +189,8 @@ describe('三方合并夹具（mergeThreeWay）', () => {
       const r = mergeThreeWay<CollectionsDoc>(full(c.base as never), full(c.local as never), full(c.remote as never))
       expect(r.value).toEqual(full(c.expected as never))
       expect(r.conflicts).toEqual(c.conflicts)
-      if ('afterPrune' in c) expect(pruneDangling(r.value)).toEqual(full(c.afterPrune as never))
+      // 读入（sanitize）与本机下一次写入（done）都会走「墓碑 → 悬挂引用」这两步；now 取小值让夹具里的墓碑不过期
+      if ('afterPrune' in c) expect(pruneDangling(applyTombstones(r.value, 1000))).toEqual(full(c.afterPrune as never))
     })
   }
 })
@@ -224,6 +226,7 @@ describe('store 与共享状态接线', () => {
 
   beforeEach(() => {
     vi.resetModules()
+    localStorage.clear()
     puts = []
     const remote: Record<string, { rev: number; updatedAt: string; data: unknown }> = {
       // 一个本客户端不认识的分区：不应报错、不应被写

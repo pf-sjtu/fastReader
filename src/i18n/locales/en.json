@@ -74,6 +74,10 @@
     "downloadFailed": "Failed to download the existing file",
     "conflict": "\"{{name}}\" already exists in the books folder. Open it, or save another copy? The existing file won't be changed.",
     "conflictAgain": "The target was just taken; please retry",
+    "suffixWeb": " (web)",
+    "suffixFile": " (imported)",
+    "renamed": "A book with the same name already exists in the books folder, so this was saved as \"{{name}}\" to avoid sharing its cache and cloud summary.",
+    "checkUnknown": "Couldn't confirm whether a book with the same name already exists (network or permission issue). Nothing was written to avoid overwriting; please retry.",
     "openExisting": "Open existing",
     "saveAs": "Save as {{name}}",
     "fetchError": {
@@ -90,7 +94,12 @@
       "too_many_redirects": "Too many redirects",
       "upstream_status": "The site returned an error",
       "upstream_unreachable": "Can't reach the site",
-      "unauthorized": "Session expired, please sign in again"
+      "unauthorized": "Session expired, please sign in again",
+      "rate_limited": "Too many fetches; please try again later",
+      "bad_redirect": "The site returned an invalid redirect",
+      "origin_not_allowed": "Request origin not allowed (import from this site's page)",
+      "invalid_request": "Malformed request; check the URL and retry",
+      "method_not_allowed": "Request method not allowed"
     }
   },
   "bookContext": {
@@ -829,8 +838,11 @@
     "moveTop": "Move to top",
     "remove": "Remove",
     "missing": "No longer in library",
-    "cleanMissing": "Clean up stale references ({{count}})",
-    "cleanMissingConfirm": "Remove {{count}} books that are no longer in the library from all lists and tags?",
+    "cleanMissing": "Clean up stale references in all lists and tags ({{count}})",
+    "cleanMissingConfirm": "This removes {{count}} books that are no longer in the library from ALL lists and ALL tags, and cannot be undone. Will be removed:",
+    "cleanMore": "… and {{count}} more",
+    "cleanTagOnly": "· {{count}} more books that only carry tags",
+    "cleanNeedScan": "Some books are no longer in the library; cleanup is available after a successful library scan",
     "deleteList": "Delete list",
     "deleteListConfirm": "Delete list \"{{name}}\"? The books themselves are not affected.",
     "renameList": "Rename list",
@@ -838,6 +850,7 @@
     "errors": {
       "invalid-name": "Name must be 1–40 characters",
       "limit": "Limit reached",
+      "too-large": "Tags and lists are close to the size limit; this change was not saved. Remove some lists or tags first",
       "duplicate": "Already exists",
       "missing": "No longer exists",
       "readonly": "Data comes from a newer version and is read-only"
@@ -1028,6 +1041,7 @@
         "stale": "These were generated from an older set of chapter summaries and no longer match the current text; delete them and regenerate from the current summaries."
       },
       "notesWarn": "A bundle may contain highlights and comments you wrote yourself. Deleting cannot be undone, so review each item.",
+      "ocrWarn": "A bundle contains paid text recognition results for a scanned book. Deleting means paying to recognize every page again, and different text would make the book's chapter summaries paid again too. The book may only have been renamed, so review each item.",
       "delete": "Delete {{count}} selected ({{size}})",
       "confirmTitle": "Delete {{count}} files?",
       "confirmBody": "This cannot be undone. Only the selected outputs are removed (a bundle deletes every file inside it); your book files are untouched.",

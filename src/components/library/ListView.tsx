@@ -6,15 +6,23 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { isReadOnly, missingBookIds, sortedItems } from '@/services/library/collections'
+import { describeRemoval } from '@/services/library/collectionsSafety'
 import type { LibraryEntry } from '@/services/library/types'
 import { useCollectionsStore } from '@/stores/collections'
+
+/** 清理确认里最多列出几本 */
+const CONFIRM_LIST_MAX = 10
 
 interface Props {
   listId: string
   /** 书架上的书，按 bookId 索引 */
   shelfById: ReadonlyMap<string, LibraryEntry>
-  /** 云端书目已成功加载且非空：只有此时才判定「已不在书库」 */
+  /** 书架上认得出的书 id 全集（含 catalogId 与按路径算的 id 两种，避免 id 漂移被误判失效） */
+  shelfIds: ReadonlySet<string>
+  /** 云端书目已成功加载且非空：只有此时才标注「已不在书库」 */
   catalogReady: boolean
+  /** 在 catalogReady 之上还要求 WebDAV 书库本轮扫描成功且扫到了书：只有此时才允许执行「清理」 */
+  cleanupAllowed: boolean
   onBack: () => void
   onOpenBook: (entry: LibraryEntry) => void
   disabled?: boolean
@@ -24,7 +32,7 @@ interface Props {
  * 书单视图：严格按书单顺序展示，不受书架排序影响。
  * 排序：上移 / 下移 / 置顶按钮（键盘可操作）+ 鼠标拖放。失效成员保留快照书名，由用户逐项移除或整体清理。
  */
-export function ListView({ listId, shelfById, catalogReady, onBack, onOpenBook, disabled }: Props) {
+export function ListView({ listId, shelfById, shelfIds, catalogReady, cleanupAllowed, onBack, onOpenBook, disabled }: Props) {
   const { t } = useTranslation()
   const doc = useCollectionsStore((s) => s.doc)
   const { renameList, deleteList, removeFromList, moveInList, purgeBooks } = useCollectionsStore.getState()
@@ -41,7 +49,7 @@ export function ListView({ listId, shelfById, catalogReady, onBack, onOpenBook, 
     )
   }
   const items = sortedItems(list)
-  const missing = missingBookIds(doc, new Set(shelfById.keys()), catalogReady)
+  const missing = missingBookIds(doc, shelfIds, catalogReady)
   const missingCount = missing.size
   const fail = (error: string | null) => {
     if (error) toast.error(t(`collections.errors.${error}`))
@@ -96,15 +104,26 @@ export function ListView({ listId, shelfById, catalogReady, onBack, onOpenBook, 
             </Button>
           </>
         )}
-        {!readonly && missingCount > 0 && (
+        {!readonly && missingCount > 0 && cleanupAllowed && (
           <Button
             variant="outline"
             size="xs"
             className="ml-auto"
-            onClick={() => window.confirm(t('collections.cleanMissingConfirm', { count: missingCount })) && fail(purgeBooks(missing))}
+            onClick={() => {
+              // 范围是全部书单与标签，不只当前书单：确认前把将移除的条目列出来
+              const { titles, tagOnly } = describeRemoval(doc, missing)
+              const shown = titles.slice(0, CONFIRM_LIST_MAX).map((n) => `· ${n}`)
+              const more = titles.length > CONFIRM_LIST_MAX ? [t('collections.cleanMore', { count: titles.length - CONFIRM_LIST_MAX })] : []
+              const tags = tagOnly > 0 ? [t('collections.cleanTagOnly', { count: tagOnly })] : []
+              const text = [t('collections.cleanMissingConfirm', { count: missingCount }), ...shown, ...more, ...tags].join('\n')
+              if (window.confirm(text)) fail(purgeBooks(missing))
+            }}
           >
             {t('collections.cleanMissing', { count: missingCount })}
           </Button>
+        )}
+        {!readonly && missingCount > 0 && !cleanupAllowed && (
+          <p className="t-note ml-auto text-muted-foreground">{t('collections.cleanNeedScan')}</p>
         )}
       </div>
 

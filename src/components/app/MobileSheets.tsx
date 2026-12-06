@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { TimelineNavigation } from '@/components/TimelineNavigation'
-import { PreviewPanel } from '@/components/sections/PreviewPanel'
+import { PreviewPanel, type PreviewSourceProps } from '@/components/sections/PreviewPanel'
 import type { BookProcessing } from './types'
 
 type NavProps = Pick<React.ComponentProps<typeof TimelineNavigation>, 'chapters' | 'currentStepIndex' | 'processingMode' | 'processing' | 'currentProcessingChapter'> & {
@@ -35,10 +35,12 @@ interface PreviewSheetProps {
     BookProcessing,
     'rightPanelContent' | 'file' | 'fullBookData' | 'previewFontSize' | 'isPreviewFullscreen' | 'increasePreviewFontSize' | 'decreasePreviewFontSize' | 'togglePreviewFullscreen'
   >
+  /** 与桌面同源的原文联动入口（跳到原文位置 / 书内链接 / 看这段的总结） */
+  sourceProps?: PreviewSourceProps
 }
 
 /** 移动端：原文预览抽屉（关闭时保留 rightPanelContent，便于「预览」按钮再次打开） */
-export function MobilePreviewSheet({ open, onOpenChange, book }: PreviewSheetProps) {
+export function MobilePreviewSheet({ open, onOpenChange, book, sourceProps }: PreviewSheetProps) {
   const { t } = useTranslation()
   const { rightPanelContent: panel } = book
   return (
@@ -61,6 +63,7 @@ export function MobilePreviewSheet({ open, onOpenChange, book }: PreviewSheetPro
             onDecreaseFontSize={book.decreasePreviewFontSize}
             onToggleFullscreen={book.togglePreviewFullscreen}
             variant="sheet"
+            {...sourceProps}
           />
         )}
       </SheetContent>

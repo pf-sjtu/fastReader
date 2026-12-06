@@ -11,7 +11,7 @@ export function ChapterRegenSlot({ chapterId }: { chapterId: string }) {
   return chapter ? (
     <>
       <ChapterRegenActions chapter={chapter} regen={ctx.regen} />
-      <RegenPreviewPanel chapterId={chapterId} />
+      <RegenPreviewPanel bookKey={ctx.regen.bookKey} chapterId={chapterId} />
     </>
   ) : null
 }

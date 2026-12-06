@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react'
 import { isSourceNote, resolveChapterIndex, type Note } from '@/notes/notes'
 import { createPdfPageLocator, createSourceNoteLocator, sourceNoteStatus, type SourceNoteLocator, type SourceNoteStatus } from '@/notes/sourceNote'
+import { sourceChapterIndexer } from '@/notes/sourceGrouping'
 import type { TraceSourceProps } from '@/components/workspace/useSummaryTraceback'
 import type { SourceState } from '@/services/source/availability'
 
@@ -56,14 +57,10 @@ export function useSourceNotes(
   }, [notes, state, sourceChapterOf])
 
   /** 原文章 → 总结章下标（章节映射）；映射不出 -1 */
-  const sourceChapterIndex = useCallback(
-    (note: Note): number => {
-      const chapter = sourceChapterOf(note)
-      if (!chapter || !trace) return -1
-      const m = trace.mappings.find((x) => x.sourceId === chapter.id)
-      return m ? summaryChapters.findIndex((c) => c.id === m.resultId) : -1
-    },
-    [sourceChapterOf, trace, summaryChapters]
+  // 与学习包 / Obsidian 导出共用同一个口径（`sourceChapterIndexer`）
+  const sourceChapterIndex = useMemo(
+    () => sourceChapterIndexer(sources, trace?.mappings, summaryChapters),
+    [sources, trace?.mappings, summaryChapters]
   )
 
   const jump = useCallback(

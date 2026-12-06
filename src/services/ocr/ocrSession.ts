@@ -82,7 +82,13 @@ export class OcrSession {
         concurrency: opts.concurrency,
         signal: opts.signal,
         onProgress: opts.onProgress,
-        onCalibrate: opts.onCalibrate,
+        // 暂停等用户确认前先把已付费的页落盘：用户可能就此离开
+        onCalibrate: opts.onCalibrate
+          ? async (completed) => {
+              await flush()
+              return opts.onCalibrate!(completed)
+            }
+          : undefined,
         deps: {
           cached: (page) => findPage(this.book, page, key)?.text,
           encoder: (page) => this.deps.encoder(page),

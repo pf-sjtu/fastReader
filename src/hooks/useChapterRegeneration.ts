@@ -29,8 +29,9 @@ import { emptyRevisionBook, revisionDeps, sourceHashOf, unpinChapter, type Chapt
 import { pullRevisions, saveAndPushRevisions } from '@/services/regeneration/revisionSync'
 import { regenerateChapterAction, retryFailedAction, rollbackChapterAction, type ActionContext, type ActionResult } from '@/services/regeneration/chapterActions'
 import { chapterNotes, countLostNotes } from '@/services/regeneration/notesImpact'
-import { startRegenPreview } from '@/services/regeneration/regenPreview'
-import { bookContextFrom } from '@/services/pipeline/bookContext'
+import { clearRegenPreviewExcept, startRegenPreview } from '@/services/regeneration/regenPreview'
+import { bookContextFrom, estimateSelection, estimateWithSeedCache } from '@/services/pipeline/bookContext'
+import { createLocalPipelineCache, type LocalCacheContext } from '@/services/pipeline/persistence'
 
 export type RegenBlock = 'processing' | 'busy' | 'loading' | 'unavailable' | 'unmapped'
 
@@ -84,6 +85,8 @@ export function useChapterRegeneration(deps: Deps) {
   // 换书：读本机钉选表与上一版，再与云端 revisions 信封合并（换设备也能对比与回退）
   useEffect(() => {
     setRevisions(emptyRevisionBook())
+    // 换书：别的书的流式预览不再显示（那本书的动作若还在跑，结果写入仍有代际校验）
+    clearRegenPreviewExcept(bookKey)
     setLocalOnly(false)
     if (!bookKey) return
     let alive = true
@@ -134,10 +137,48 @@ export function useChapterRegeneration(deps: Deps) {
     () => (sourceState.status === 'ready' ? findFailedTargets(chapters, sources, mappings, deps.expectedTotal) : []),
     [chapters, sources, mappings, sourceState.status, deps.expectedTotal]
   )
-  const failedEstimate = useMemo(
-    () => (failedTargets.length ? estimateRun(failedTargets.map((f) => f.source.content), model) : null),
-    [failedTargets, model]
-  )
+  /** 本机章节缓存上下文：动作与补跑预估共用，保证预估查的就是补跑会用的键 */
+  const resolveCacheCtx = useCallback(async (): Promise<LocalCacheContext | null> => {
+    const { aiConfig, processingOptions, promptConfig } = useConfigStore.getState()
+    const cloudKey = deps.resolveUploadKey(null)
+    const bookId = (await deps.getBookId()) ?? (cloudKey && canHash() ? await nameBookId(cloudKey) : null)
+    if (!bookId) return null
+    return {
+      bookId,
+      modelId: pipelineModelId(aiConfig),
+      bookType: processingOptions.bookType,
+      outputLanguage: processingOptions.outputLanguage,
+      customPrompt: deps.customPrompt,
+      readingPurpose: useReadingPurposeStore.getState().activePurpose,
+      promptConfig,
+      ...(processingOptions.bookContextSnapshot === true ? { bookContext: true } : {}),
+    }
+  }, [deps])
+
+  // 补跑预估：书级快照开启且尚未冻结时，补跑会先跑种子章——不在补跑范围、本机缓存也没有的种子章计入。
+  // 先给不低估的保守值（种子章都算），查完本机缓存再收紧；关闭时与从前的 estimateRun 相同
+  const contextOn = useConfigStore((s) => s.processingOptions.bookContextSnapshot === true)
+  const contextLang = useConfigStore((s) => s.processingOptions.outputLanguage)
+  const [failedEstimate, setFailedEstimate] = useState<RunEstimate | null>(null)
+  useEffect(() => {
+    if (!failedTargets.length) {
+      setFailedEstimate(null)
+      return
+    }
+    const selected = failedTargets.map((f) => f.source)
+    const book = contextOn && bookSummary ? bookContextFrom(bookSummary.title, bookSummary.author, sources, contextLang) : null
+    setFailedEstimate(estimateSelection(selected, model, book))
+    if (!book) return
+    let live = true
+    void resolveCacheCtx()
+      .then((c) => (c ? createLocalPipelineCache(c) : null))
+      .then((cache) => estimateWithSeedCache(selected, model, book, cache))
+      .then((e) => live && setFailedEstimate(e))
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [failedTargets, model, contextOn, contextLang, bookSummary, sources, resolveCacheCtx])
 
   const stepEstimate = useCallback(
     (kind: BookStepKind): RunEstimate => {
@@ -154,7 +195,7 @@ export function useChapterRegeneration(deps: Deps) {
       if (!bookSummary || !bookKey) return null
       const { aiConfig, aiServiceOptions, processingOptions, promptConfig } = useConfigStore.getState()
       const cloudKey = deps.resolveUploadKey(null)
-      const bookId = (await deps.getBookId()) ?? (cloudKey && canHash() ? await nameBookId(cloudKey) : null)
+      const cacheCtx = await resolveCacheCtx()
       const readingPurpose = useReadingPurposeStore.getState().activePurpose
       const settings = {
         model: aiConfig.model,
@@ -166,24 +207,23 @@ export function useChapterRegeneration(deps: Deps) {
         concurrency: clampConcurrency(processingOptions.chapterConcurrency ?? 3),
       }
       const usageBook = { title: bookSummary.title, author: bookSummary.author }
-      // 书级上下文快照：与整书处理同一份输入；流水线只复用已冻结的快照（没有就不带）
-      const contextOn = processingOptions.bookContextSnapshot === true
+      // 书级上下文快照：与整书处理同一份输入；流水线读冻结记录（单章重生成没有冻结时记失败占位，补跑会先冻结）
       return {
-        ...(contextOn ? { bookContext: bookContextFrom(bookSummary.title, bookSummary.author, sources, processingOptions.outputLanguage) } : {}),
+        ...(processingOptions.bookContextSnapshot === true ? { bookContext: bookContextFrom(bookSummary.title, bookSummary.author, sources, processingOptions.outputLanguage) } : {}),
         book: bookSummary,
         bookKey,
         sources,
         mappings,
         revisions,
         ai: new AIService(aiConfig, () => useConfigStore.getState().promptConfig, { ...aiServiceOptions, onUsage: createUsageHandler(() => usageBook, isCurrent) }),
-        cacheCtx: bookId ? { bookId, modelId: pipelineModelId(aiConfig), ...settings, ...(contextOn ? { bookContext: true } : {}) } : null,
+        cacheCtx,
         settings,
         cloudKey: useConfigStore.getState().webdavConfig.enabled ? cloudKey : null,
         artifacts: syncContextFor(bookKey),
         signal,
       }
     },
-    [bookSummary, bookKey, sources, mappings, revisions, deps]
+    [bookSummary, bookKey, sources, mappings, revisions, deps, resolveCacheCtx]
   )
 
   /** 跑一个动作：同一时间只跑一个；换书后丢弃结果；结果写回界面并给出提示 */
@@ -233,7 +273,7 @@ export function useChapterRegeneration(deps: Deps) {
         chapterId,
         (ctx) => {
           // 流式预览只在动作真正开始后才建立；结束（成功 / 失败 / 取消）即移除，旧总结一直保留到最终结果写入
-          const live = startRegenPreview(chapterId)
+          const live = startRegenPreview(ctx.bookKey, chapterId)
           return regenerateChapterAction({ ...ctx, onChapterStream: live.onChapterStream }, chapterId, instruction).finally(live.end)
         },
         chapterId
@@ -280,6 +320,8 @@ export function useChapterRegeneration(deps: Deps) {
   )
 
   return {
+    /** 当前书身份：流式预览只显示同一本书的 */
+    bookKey,
     dialog,
     setDialog,
     running,

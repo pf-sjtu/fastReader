@@ -102,6 +102,17 @@ describe('cachedOcrPatch：零调用地取已缓存的识别结果', () => {
     expect(await cachedOcrPatch(scanned, MODEL, deps(null, fp))).toBeNull()
   })
 
+  it('书身份与书库条目同一规则：元数据缺失时按「书名 - 作者」文件名拆，不写死「未知作者」', async () => {
+    const seen: string[] = []
+    const named = new File([new Uint8Array(16)], '某扫描书 - 甲作者.pdf', { type: 'application/pdf' })
+    const pdf = { numPages: 1, getMetadata: async () => ({ info: {} }), destroy: vi.fn(async () => {}) } as unknown as PDFDocumentProxy
+    await cachedOcrPatch(named, MODEL, { openPdf: async () => pdf, local: { get: async () => null, set: async () => {} }, ctxFor: (k) => (seen.push(k), null) })
+    expect(seen).toEqual(['某扫描书|甲作者'])
+    const plain = new File([new Uint8Array(16)], '无作者扫描书.pdf', { type: 'application/pdf' })
+    await cachedOcrPatch(plain, MODEL, { openPdf: async () => pdf, local: { get: async () => null, set: async () => {} }, ctxFor: (k) => (seen.push(k), null) })
+    expect(seen[1]).toBe('无作者扫描书|')
+  })
+
   it('打不开 PDF 按 null 处理，不抛错', async () => {
     const broken: OpenOcrDeps = { openPdf: async () => Promise.reject(new Error('bad pdf')), local: { get: async () => null, set: async () => {} }, ctxFor: () => null }
     expect(await cachedOcrPatch(scanned, MODEL, broken)).toBeNull()

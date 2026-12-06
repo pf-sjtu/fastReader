@@ -15,6 +15,7 @@ import {
   importDirOf,
   importPath,
   pickImportTitle,
+  resolveImportTarget,
   sanitizeImportTitle,
   saveImported,
   titleFromUrl,
@@ -192,6 +193,20 @@ describe('网页导入（mock /api/fetch-page）', () => {
   })
 })
 
+describe('抓取错误文案', () => {
+  it('/api/fetch-page 会返回的每个错误码都有中英文案', () => {
+    const code = ['../functions/api/fetch-page.js', '../functions/_lib/pageGuard.js', '../functions/_lib/rateLimit.js']
+      .map((p) => readFileSync(resolve(__dirname, p), 'utf8'))
+      .join('\n')
+    const codes = new Set([...code.matchAll(/(?:fail\(|error: )'([a-z_]+)'/g)].map((m) => m[1]))
+    for (const c of ['rate_limited', 'bad_redirect', 'origin_not_allowed', 'invalid_request', 'method_not_allowed', 'not_html']) expect(codes.has(c), c).toBe(true)
+    for (const lang of ['zh', 'en']) {
+      const msgs = JSON.parse(readFileSync(resolve(__dirname, `../src/i18n/locales/${lang}.json`), 'utf8')).docImport.fetchError as Record<string, string>
+      expect([...codes].filter((c) => !msgs[c]), lang).toEqual([])
+    }
+  })
+})
+
 describe('留存', () => {
   function memIO(existing: string[] = [], opts: { unknown?: boolean; fail?: boolean } = {}) {
     const files = new Map<string, string>(existing.map((p) => [p, 'old']))
@@ -221,6 +236,25 @@ describe('留存', () => {
     expect(await saveImported(io, '/EBook/人工智能简史.md', '新')).toEqual({ kind: 'conflict', path: '/EBook/人工智能简史.md' })
     expect(files.get('/EBook/人工智能简史.md')).toBe('old')
     expect(await alternatePath(io, '/EBook', '人工智能简史')).toBe('/EBook/人工智能简史 (2).md')
+  })
+  it('与已有 .epub/.pdf/.txt 同主干：强制改名为「标题（网页）」，改名后仍冲突再加序号', async () => {
+    const { io } = memIO(['/EBook/人工智能简史.epub'])
+    expect(await resolveImportTarget(io, '/EBook', '人工智能简史', '（网页）')).toEqual({ kind: 'ok', stem: '人工智能简史（网页）', renamed: true })
+    const both = memIO(['/EBook/甲.pdf', '/EBook/甲（导入）.txt']).io
+    expect(await resolveImportTarget(both, '/EBook', '甲', '（导入）')).toEqual({ kind: 'ok', stem: '甲（导入） (2)', renamed: true })
+  })
+  it('只有同名 .md：交给界面询问；都没有：原名写入', async () => {
+    expect(await resolveImportTarget(memIO(['/EBook/乙.md']).io, '/EBook', '乙', '（网页）')).toEqual({ kind: 'md-exists', stem: '乙' })
+    expect(await resolveImportTarget(memIO().io, '/EBook', '丙', '（网页）')).toEqual({ kind: 'ok', stem: '丙', renamed: false })
+  })
+  it('书目录查不清（unknown）：不写，返回 unknown', async () => {
+    const { io, files } = memIO([], { unknown: true })
+    expect(await resolveImportTarget(io, '/EBook', '丁', '（网页）')).toEqual({ kind: 'unknown' })
+    expect(files.size).toBe(0)
+  })
+  it('另存为的序号也避开其它扩展名的同主干书', async () => {
+    const { io } = memIO(['/EBook/戊.md', '/EBook/戊 (2).epub'])
+    expect(await alternatePath(io, '/EBook', '戊')).toBe('/EBook/戊 (3).md')
   })
   it('存在性查不清时不给另存路径；写入失败如实返回', async () => {
     expect(await alternatePath(memIO([], { unknown: true }).io, '/d', 'x')).toBeNull()

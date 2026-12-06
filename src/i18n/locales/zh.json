@@ -74,6 +74,10 @@
     "downloadFailed": "下载已有文件失败",
     "conflict": "书目录里已有「{{name}}」。打开已有的，还是另存一份？已有文件不会被改动。",
     "conflictAgain": "目标文件刚被占用，请重试",
+    "suffixWeb": "（网页）",
+    "suffixFile": "（导入）",
+    "renamed": "书目录里已有同名的书，已改名保存为「{{name}}」，避免与它共用缓存和云端摘要。",
+    "checkUnknown": "无法确认书目录里是否已有同名的书（网络或权限问题），为避免覆盖没有写入，请稍后重试。",
     "openExisting": "打开已有的",
     "saveAs": "另存为 {{name}}",
     "fetchError": {
@@ -90,7 +94,12 @@
       "too_many_redirects": "重定向次数过多",
       "upstream_status": "目标网站返回错误",
       "upstream_unreachable": "连不上目标网站",
-      "unauthorized": "登录已失效，请重新登录"
+      "unauthorized": "登录已失效，请重新登录",
+      "rate_limited": "抓取太频繁，请稍后再试",
+      "bad_redirect": "目标网站的重定向无效",
+      "origin_not_allowed": "请求来源不被允许（请从本站页面导入）",
+      "invalid_request": "请求格式不对，请检查网址后重试",
+      "method_not_allowed": "请求方式不被允许"
     }
   },
   "bookContext": {
@@ -838,8 +847,11 @@
     "moveTop": "置顶",
     "remove": "移除",
     "missing": "已不在书库",
-    "cleanMissing": "清理失效引用（{{count}}）",
-    "cleanMissingConfirm": "从所有书单与标签里移除 {{count}} 本已不在书库的书？",
+    "cleanMissing": "清理全部书单与标签里的失效引用（{{count}}）",
+    "cleanMissingConfirm": "将从「所有书单与所有标签」里移除 {{count}} 本已不在书库的书，且无法撤销。将移除：",
+    "cleanMore": "……另有 {{count}} 本",
+    "cleanTagOnly": "· 另有 {{count}} 本只带标签、没有书单记录的书",
+    "cleanNeedScan": "有书已不在书库；等书库完成一次成功的扫描后才能清理",
     "deleteList": "删除书单",
     "deleteListConfirm": "删除书单「{{name}}」？书本身不受影响。",
     "renameList": "重命名书单",
@@ -847,6 +859,7 @@
     "errors": {
       "invalid-name": "名称需要 1–40 个字",
       "limit": "已达数量上限",
+      "too-large": "标签与书单的数据量已接近上限，这次改动没有保存；请先清理一些书单或标签",
       "duplicate": "已存在同名项",
       "missing": "对象已不存在",
       "readonly": "数据来自更新的版本，当前只读"
@@ -1037,6 +1050,7 @@
         "stale": "速读 / 自测是按旧一轮章节总结生成的，与当前内容不符；删掉后可用当前总结重新生成。"
       },
       "notesWarn": "整包里可能含你亲手写的划线与批注，删除不可恢复，请逐项确认。",
+      "ocrWarn": "整包里含扫描件的付费识别结果；删掉后要重新逐页付费识别，且新识别文本不同会让这本书的章节总结也重新付费。书可能只是改了名，请逐项确认。",
       "delete": "删除所选 {{count}} 个（{{size}}）",
       "confirmTitle": "确认删除 {{count}} 个文件？",
       "confirmBody": "删除后无法恢复。只会删除上面勾选的产物（整包会连同包内文件一起删除），书籍文件不受影响。",

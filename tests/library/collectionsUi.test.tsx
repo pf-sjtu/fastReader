@@ -17,7 +17,7 @@ import { useConfigStore } from '@/stores/configStore'
 import { useCollectionsStore } from '@/stores/collections'
 import { bookIdOf } from '@/services/library/bookId'
 import { emptyCollections, sortedItems } from '@/services/library/collections'
-import { emptyIndex } from '@/services/library/libraryIndex'
+import { applyScan, emptyIndex } from '@/services/library/libraryIndex'
 import type { CoverIndex } from '@/services/library/cloudCovers'
 import type { LibraryEntry } from '@/services/library/types'
 
@@ -124,17 +124,47 @@ describe('书单视图', () => {
     expect(sortedItems(store().doc.lists[id]).map((i) => i.title)).toEqual(['乙书', '甲书', '丙书'])
   })
 
-  it('目录就绪后，不在书架上的成员标「已不在书库」，清理后移除；目录为空时不判定', () => {
+  /** WebDAV 本轮扫描成功且扫到了真实条目 */
+  const scanned = () => {
+    const index = applyScan(emptyIndex(0), [{ path: '/s/甲书.epub', size: 1, mtime: 'm' }], { now: 1, summaryNameOf: (n) => `${n}-s.md`, summaryNames: new Set() }).index
+    useLibraryStore.setState({ index, fresh: true, scannedAt: 1 })
+  }
+
+  it('云端书目就绪且 WebDAV 本轮扫描成功后：失效成员标注，清理前列出将移除的条目，确认后移除', () => {
+    const id = setup()
+    store().addToList(id, 'bk_gone', '旧书')
+    scanned()
+    mounted = mount(<LibraryView onOpenBook={() => {}} />)
+    click(pressed('明清史'))
+    expect(mounted.container.textContent).toContain('已不在书库')
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    click(findButton(/清理全部书单与标签里的失效引用/))
+    const text = String(confirm.mock.calls[0][0])
+    expect(text).toContain('所有书单与所有标签')
+    expect(text).toContain('· 旧书')
+    expect(Object.keys(store().doc.lists[id].items)).not.toContain('bk_gone')
+    expect(Object.keys(store().doc.lists[id].items)).toHaveLength(3)
+  })
+
+  it('用户取消确认：什么都不删', () => {
+    const id = setup()
+    store().addToList(id, 'bk_gone', '旧书')
+    scanned()
+    mounted = mount(<LibraryView onOpenBook={() => {}} />)
+    click(pressed('明清史'))
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    click(findButton(/清理全部书单与标签里的失效引用/))
+    expect(Object.keys(store().doc.lists[id].items)).toContain('bk_gone')
+  })
+
+  it('WebDAV 本轮没有扫描成功（书架可能不全）：只标注、没有清理按钮，给出原因', () => {
     const id = setup()
     store().addToList(id, 'bk_gone', '旧书')
     mounted = mount(<LibraryView onOpenBook={() => {}} />)
     click(pressed('明清史'))
-    expect(mounted.container.textContent).toContain('旧书')
     expect(mounted.container.textContent).toContain('已不在书库')
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
-    click(findButton(/清理失效引用/))
-    expect(Object.keys(store().doc.lists[id].items)).not.toContain('bk_gone')
-    expect(Object.keys(store().doc.lists[id].items)).toHaveLength(3)
+    expect(findButton(/清理全部书单与标签里的失效引用/)).toBeUndefined()
+    expect(mounted.container.textContent).toContain('成功的扫描后才能清理')
   })
 
   it('云端书目加载失败（空）时不把任何成员判为失效，也没有清理按钮', () => {

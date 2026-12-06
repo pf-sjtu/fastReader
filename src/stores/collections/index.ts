@@ -3,6 +3,10 @@
  *
  * 不使用 zustand persist；变更经 markDirty 防抖写回。数据形状与规则见 services/library/collections.ts。
  * 不碰 WebDAV 的 library.json，也不碰云端书目（/api/covers）。
+ *
+ * 写入失败（离线、413、5xx 重试用尽）不能让用户的改动无声消失：每次变更都把当前文档存进 localStorage 待写槽，
+ * 写入成功才清；下次启动首次拿到服务端数据时与它做「并集」恢复并重新提交（见 unionPending）。
+ * 另外序列化体积超过 MAX_DOC_BYTES 的变更会被拒绝并提示，而不是等服务端 413 后丢掉。
  */
 import { create } from 'zustand'
 import { markDirty, registerSection } from '../../services/shared/sharedState'
@@ -24,8 +28,10 @@ import {
   type CollectionsError,
   type Result,
 } from '../../services/library/collections'
+import { MAX_DOC_BYTES, docBytes, isReadOnlyData, unionPending } from '../../services/library/collectionsSafety'
 
 export const COLLECTIONS_SECTION = 'collections' as const
+export const PENDING_KEY = 'juhua:collections:pending'
 
 export interface CollectionsState {
   doc: CollectionsDoc
@@ -45,18 +51,47 @@ export interface CollectionsState {
 
 const newListId = () => `l_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
+/* ---------------- 本机待写槽 ---------------- */
+
+function readPending(): CollectionsDoc | null {
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(PENDING_KEY)
+    return raw ? sanitizeCollections(JSON.parse(raw)) : null
+  } catch {
+    return null
+  }
+}
+function writePending(doc: CollectionsDoc | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    if (doc) localStorage.setItem(PENDING_KEY, JSON.stringify(doc))
+    else localStorage.removeItem(PENDING_KEY)
+  } catch {
+    /* 配额 / 隐私模式：待写槽只是兜底，写不进去就算了 */
+  }
+}
+
+/** 变更序号：flush 读数据时记下，写成功后只有「期间没有新变更」才清待写槽 */
+let seq = 0
+let flushedSeq = -1
+/** 启动恢复只在首次拿到服务端数据时做一次；之后的 setData（resync / 冲突合并）已经带着本机改动合并过 */
+let restored = false
+const startupPending = readPending()
+
 export const useCollectionsStore = create<CollectionsState>()((set, get) => {
-  /** 应用一次变更：成功才落 store 并标脏；文档没变（引用相等）不写 */
+  /** 应用一次变更：成功才落 store 并标脏；文档没变（引用相等）不写；过大的拒绝 */
   const apply = (r: Result): CollectionsError | null => {
     if (!r.ok) return r.error
-    if (r.doc !== get().doc) {
-      set({ doc: r.doc })
-      markDirty(COLLECTIONS_SECTION)
-    }
+    if (r.doc === get().doc) return null
+    if (docBytes(r.doc) > MAX_DOC_BYTES) return 'too-large'
+    seq++
+    set({ doc: r.doc })
+    writePending(r.doc)
+    markDirty(COLLECTIONS_SECTION)
     return null
   }
   return {
-    doc: emptyCollections(),
+    doc: startupPending ?? emptyCollections(),
     addTag: (bookId, name) => apply(addTagToBook(get().doc, bookId, name)),
     removeTag: (bookId, tagId) => apply(removeTagFromBook(get().doc, bookId, tagId)),
     renameTag: (tagId, name) => apply(renameTag(get().doc, tagId, name)),
@@ -76,8 +111,37 @@ export const useCollectionsStore = create<CollectionsState>()((set, get) => {
 })
 
 registerSection<CollectionsDoc>(COLLECTIONS_SECTION, {
-  getData: () => useCollectionsStore.getState().doc,
-  // 服务端数据进来只落 store、不 markDirty：hydrate 本身不该触发写回
-  setData: (data) => useCollectionsStore.setState({ doc: sanitizeCollections(data) }),
+  getData: () => {
+    flushedSeq = seq
+    return useCollectionsStore.getState().doc
+  },
+  setData: (data) => {
+    let doc = sanitizeCollections(data)
+    if (!restored) {
+      restored = true
+      // 上次没写成功的改动：并进服务端文档并重新提交（只并集，绝不因为一次写入失败丢用户加的东西）
+      const pending = startupPending
+      if (pending && !isReadOnlyData(data)) {
+        const merged = unionPending(doc, pending)
+        if (JSON.stringify(merged) !== JSON.stringify(doc)) {
+          doc = merged
+          queueMicrotask(() => markDirty(COLLECTIONS_SECTION))
+        } else writePending(null)
+      }
+    }
+    useCollectionsStore.setState({ doc })
+  },
   debounceMs: 800,
+  // 写入成功：期间没有新变更才清待写槽（有新变更时槽里已是更新的那份，留着）
+  afterFlush: () => {
+    if (flushedSeq === seq) writePending(null)
+  },
+  isReadOnlyData,
 })
+
+/** 测试用：重置模块级状态 */
+export function __resetCollectionsRestore(): void {
+  restored = false
+  seq = 0
+  flushedSeq = -1
+}

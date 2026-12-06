@@ -201,6 +201,17 @@ describe('种子章与冻结', () => {
     expect(store.sets).toBe(1)
   })
 
+  it('并发首跑：写前重读、先写者胜，后冻结的入口改用已有记录、不覆盖', async () => {
+    const store = memFrozen()
+    const a = planBookContext(bookContextFrom('入口甲书名', '', basicChapters(), 'zh'), basicChapters())
+    const b = planBookContext(bookContextFrom('入口乙书名', '某作者', basicChapters(), 'zh'), basicChapters())
+    await a.freeze(cases.basic.seedMetas.map(asMeta), store)
+    await b.freeze([null, null, null], store)
+    expect(store.sets).toBe(1)
+    expect(b.blockFor(at(5), 5)).toBe(a.blockFor(at(5), 5))
+    expect(b.blockFor(at(0), 0)).toContain('入口甲书名')
+  })
+
   it('不在目录里的章：位置按本次处理列表', () => {
     const plan = planBookContext({ title: 't', toc: [], seeds: [{ id: 'x', title: 'x', content: 'x' }] }, [{ id: 'x' }])
     expect(plan.blockFor({ id: 'x' }, 0)).toContain('本章位置：第 1 / 1 章')

@@ -36,6 +36,7 @@ vi.mock('../src/services/pipeline/batchItem', () => ({
 }))
 
 import { BatchProcessingEngine } from '../src/services/batchProcessingEngine'
+import { BOOK_CONTEXT_RULE_VERSION } from '../src/services/pipeline/bookContext'
 import type { BatchProcessingConfig, BatchQueueItem } from '../src/stores/batchQueueStore'
 
 // 只选第 5–8 章：种子章（第 1–3 章）不在选章里
@@ -68,7 +69,8 @@ describe('批量开书前预估：书级快照', () => {
   it('尚无冻结快照：没选中的种子章计入；已有冻结快照：不计；两者都比关闭时多出快照本身', async () => {
     const off = await estimateOf({})
     const firstRun = await estimateOf({ bookContextSnapshot: true })
-    frozen.value = '- 张三（人物）'
+    // 合法的冻结记录（整段文本 + 位置表）
+    frozen.value = JSON.stringify({ v: BOOK_CONTEXT_RULE_VERSION, lang: 'zh', base: '快照', snapshot: '快照 + 实体', seeds: [], positions: {} })
     const alreadyFrozen = await estimateOf({ bookContextSnapshot: true })
     expect(alreadyFrozen).toBeGreaterThan(off)
     expect(firstRun).toBeGreaterThan(alreadyFrozen)

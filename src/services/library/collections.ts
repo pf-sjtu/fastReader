@@ -35,9 +35,17 @@ export interface CollectionsDoc {
   tags: Record<string, CollectionTag>
   bookTags: Record<string, Record<string, 1>>
   lists: Record<string, BookList>
+  /**
+   * 墓碑：被删的标签 / 书单 id → 删除时间（毫秒）。三方合并里「一端删除、另一端改名 / 往里加书」按「改动胜出」会让它复活，
+   * 有墓碑就以删除为准（同笔记墓碑，30 天后清掉）。重新创建同名标签（id 相同）时清掉对应墓碑。
+   */
+  deleted?: Record<string, number>
 }
 
-export type CollectionsError = 'readonly' | 'invalid-name' | 'limit' | 'duplicate' | 'missing'
+/** 墓碑保留期：与笔记墓碑一致 */
+export const TOMBSTONE_TTL_MS = 30 * 24 * 3600 * 1000
+
+export type CollectionsError = 'readonly' | 'invalid-name' | 'limit' | 'duplicate' | 'missing' | 'too-large'
 export type Result = { ok: true; doc: CollectionsDoc } | { ok: false; error: CollectionsError }
 
 export const emptyCollections = (): CollectionsDoc => ({ version: COLLECTIONS_VERSION, tags: {}, bookTags: {}, lists: {} })
@@ -125,8 +133,28 @@ export function sanitizeCollections(raw: unknown): CollectionsDoc {
       doc.lists[id] = { name, createdAt: Number(l.createdAt) || 0, items }
     }
   }
-  return doc
+  if (isObj(raw.deleted)) {
+    const deleted: Record<string, number> = {}
+    for (const [id, at] of Object.entries(raw.deleted)) if (typeof at === 'number' && Number.isFinite(at)) deleted[id] = at
+    if (Object.keys(deleted).length) doc.deleted = deleted
+  }
+  // 合并后可能复活了已被墓碑标记的标签 / 书单：读入时就剔除，界面永远看不到
+  return pruneDangling(applyTombstones(doc))
 }
+
+/** 按墓碑剔除标签与书单，并清掉过期墓碑 */
+export function applyTombstones(doc: CollectionsDoc, now = Date.now()): CollectionsDoc {
+  if (!doc.deleted) return doc
+  const live = Object.fromEntries(Object.entries(doc.deleted).filter(([, at]) => now - at < TOMBSTONE_TTL_MS))
+  const tags = Object.fromEntries(Object.entries(doc.tags).filter(([id]) => !live[id]))
+  const lists = Object.fromEntries(Object.entries(doc.lists).filter(([id]) => !live[id]))
+  const { deleted: _old, ...rest } = doc
+  void _old
+  return { ...rest, tags, lists, ...(Object.keys(live).length ? { deleted: live } : {}) }
+}
+
+/** 加一条墓碑（同时顺手清过期的） */
+const bury = (doc: CollectionsDoc, id: string, now: number): CollectionsDoc => ({ ...doc, deleted: { ...doc.deleted, [id]: now } })
 
 /* ---------------- 悬挂引用 ---------------- */
 
@@ -145,7 +173,7 @@ export function pruneDangling(doc: CollectionsDoc): CollectionsDoc {
 }
 
 const guard = (doc: CollectionsDoc): Result | null => (isReadOnly(doc) ? { ok: false, error: 'readonly' } : null)
-const done = (doc: CollectionsDoc): Result => ({ ok: true, doc: pruneDangling(doc) })
+const done = (doc: CollectionsDoc): Result => ({ ok: true, doc: pruneDangling(applyTombstones(doc)) })
 
 /* ---------------- 标签 ---------------- */
 
@@ -170,19 +198,27 @@ export function tagCounts(doc: CollectionsDoc, knownBookIds?: ReadonlySet<string
 }
 
 /** 给书加标签；标签名按归一规则匹配已有标签，没有才新建 */
-export function addTagToBook(doc: CollectionsDoc, bookId: string, rawName: string, now = Date.now()): Result & { tagId?: string } {
+export function addTagToBook(doc: CollectionsDoc, bookId: string, rawName: string): Result & { tagId?: string } {
   const bad = guard(doc)
   if (bad) return bad
   const name = cleanName(rawName)
   if (!name) return { ok: false, error: 'invalid-name' }
   let tags = doc.tags
+  let deleted = doc.deleted
   let tagId = findTagByName(doc, name)
   if (!tagId) {
     if (Object.keys(tags).length >= MAX_TAGS) return { ok: false, error: 'limit' }
     tagId = newTagId(doc, name)
-    tags = { ...tags, [tagId]: { name, createdAt: now } }
+    // createdAt 恒为 0：同名标签的 id 由名字确定，两台设备各自新建时值必须逐字相同，否则合并会把「时间戳不同」误报成冲突
+    tags = { ...tags, [tagId]: { name, createdAt: 0 } }
+    // 用户重新建了被删过的同名标签：以这次为准，清掉旧墓碑
+    if (deleted?.[tagId]) {
+      const { [tagId]: _old, ...rest } = deleted
+      void _old
+      deleted = rest
+    }
   }
-  const next = { ...doc, tags, bookTags: { ...doc.bookTags, [bookId]: { ...doc.bookTags[bookId], [tagId]: 1 as const } } }
+  const next = { ...doc, tags, ...(deleted ? { deleted } : {}), bookTags: { ...doc.bookTags, [bookId]: { ...doc.bookTags[bookId], [tagId]: 1 as const } } }
   return { ...done(next), tagId } as Result & { tagId: string }
 }
 
@@ -210,12 +246,12 @@ export function renameTag(doc: CollectionsDoc, tagId: string, rawName: string): 
 }
 
 /** 删标签：同时从所有书上摘掉 */
-export function deleteTag(doc: CollectionsDoc, tagId: string): Result {
+export function deleteTag(doc: CollectionsDoc, tagId: string, now = Date.now()): Result {
   const bad = guard(doc)
   if (bad) return bad
   const { [tagId]: _drop, ...tags } = doc.tags
   void _drop
-  return done({ ...doc, tags })
+  return done(bury({ ...doc, tags }, tagId, now))
 }
 
 /* ---------------- 书单 ---------------- */
@@ -251,12 +287,12 @@ export function renameList(doc: CollectionsDoc, listId: string, rawName: string)
   return done({ ...doc, lists: { ...doc.lists, [listId]: { ...list, name } } })
 }
 
-export function deleteList(doc: CollectionsDoc, listId: string): Result {
+export function deleteList(doc: CollectionsDoc, listId: string, now = Date.now()): Result {
   const bad = guard(doc)
   if (bad) return bad
   const { [listId]: _drop, ...lists } = doc.lists
   void _drop
-  return done({ ...doc, lists })
+  return done(bury({ ...doc, lists }, listId, now))
 }
 
 /** 加入书单（排到末尾）；已在书单里返回 duplicate */

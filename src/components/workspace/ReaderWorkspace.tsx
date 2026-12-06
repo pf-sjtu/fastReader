@@ -52,6 +52,7 @@ import { useWorkspaceLinking } from './useWorkspaceLinking'
 import { useSummaryTraceback, type TraceSourceProps } from './useSummaryTraceback'
 import { NotesPanel } from '@/components/notes/NotesPanel'
 import { OPEN_NOTES_EVENT } from '@/notes/sourceNoteEvents'
+import { useSourceMapStore } from '@/notes/sourceGrouping'
 import { SelectionToolbar } from '@/components/notes/SelectionToolbar'
 import { useReadingCommands } from './useReadingCommands'
 import { StepRetryNote } from '@/components/sections/StepRetryNote'
@@ -388,6 +389,13 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     window.addEventListener(OPEN_NOTES_EVENT, openNotes)
     return () => window.removeEventListener(OPEN_NOTES_EVENT, openNotes)
   }, [openNotes])
+  // 导出（学习包 / Obsidian）在别的组件树里，经内存 store 拿到原文章与章节映射来归位原文笔记
+  const traceSources = trace?.sources
+  const traceMappings = trace?.mappings
+  useEffect(() => {
+    useSourceMapStore.getState().set(traceSources, traceMappings)
+    return () => useSourceMapStore.getState().set(null, null)
+  }, [traceSources, traceMappings])
   const selectionToolbar = <SelectionToolbar bodyEl={bodyEl} chapters={chapters} onOpenNotes={openNotes} />
 
   const tabs = useMemo<DockTab[]>(() => {

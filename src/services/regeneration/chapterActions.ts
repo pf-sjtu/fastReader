@@ -206,6 +206,8 @@ export async function retryFailedAction(ctx: ActionContext, expectedTotal?: numb
     concurrency: ctx.settings.concurrency,
     signal: ctx.signal,
     bookContext: ctx.bookContext,
+    // 书级快照的两种失败占位（种子章失败 / 尚未冻结）都要靠补跑先冻结才能补齐
+    freezeBookContext: true,
   })
   const at = (ctx.now ?? Date.now)()
   const promptFp = await summaryPromptFp(ctx.settings).catch(() => '')

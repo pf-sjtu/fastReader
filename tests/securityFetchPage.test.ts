@@ -4,7 +4,7 @@
  * 类型与大小限制、不转发客户端头、Origin 与登录。上游 fetch 全部 mock。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { onRequest } from '../functions/api/fetch-page.js'
+import { onRequest, DEFAULT_FETCH_LIMIT_PER_MIN } from '../functions/api/fetch-page.js'
 import { isBlockedIp, isBlockedPageHost, checkPageUrl } from '../functions/_lib/pageGuard.js'
 import { onRequest as middleware } from '../functions/_middleware.js'
 import { SESSION_COOKIE, createSessionToken } from '../functions/_lib/session.js'
@@ -147,6 +147,32 @@ describe('DNS 解析到私网（重绑定类）', () => {
       vi.useRealTimers()
     }
   })
+  /** 按记录类型返回指定 DoH Status / 答案 */
+  function dohBy(byType: Record<'A' | 'AAAA', { Status: number; ips?: string[] }>) {
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
+      const url = String(input)
+      if (!url.startsWith('https://cloudflare-dns.com/dns-query')) return base(input, init)
+      const type = new URL(url).searchParams.get('type') as 'A' | 'AAAA'
+      const r = byType[type]
+      return new Response(JSON.stringify({ Status: r.Status, Answer: (r.ips ?? []).map((data) => ({ type: type === 'A' ? 1 : 28, data })) }))
+    })
+  }
+  it('AAAA 为 NXDOMAIN / NODATA 视为空集：只有 IPv4 的站照常抓取', async () => {
+    dohBy({ A: { Status: 0, ips: ['93.184.216.34'] }, AAAA: { Status: 3 } })
+    expect((await call('https://example.com/a')).status).toBe(200)
+    dohBy({ A: { Status: 0, ips: [] }, AAAA: { Status: 0, ips: ['2606:4700::1111'] } })
+    expect((await call('https://example.com/a')).status).toBe(200)
+  })
+  it('任一查询 SERVFAIL → 整体拒绝（502），不抓页面', async () => {
+    dohBy({ A: { Status: 0, ips: ['93.184.216.34'] }, AAAA: { Status: 2 } })
+    expect((await call('https://example.com/a')).status).toBe(502)
+    expect(pageCalls()).toEqual([])
+  })
+  it('A 与 AAAA 都明确为空 → 拒绝', async () => {
+    dohBy({ A: { Status: 3 }, AAAA: { Status: 0 } })
+    expect((await call('https://example.com/a')).status).toBe(400)
+  })
   it('DoH 失败 → 502（fail-closed）', async () => {
     fetchMock.mockImplementationOnce(async () => new Response('x', { status: 500 }))
     expect((await call('https://example.com/a')).status).toBe(502)
@@ -269,6 +295,23 @@ describe('请求约束', () => {
   })
   it('Origin: null（沙箱 iframe）→ 403', async () => {
     expect((await call('https://example.com/a', { headers: { Origin: 'null' } })).status).toBe(403)
+  })
+  it('限速：缺省每 IP 每分钟 60 次，第 61 次 429；环境变量可覆盖', async () => {
+    const env = createEnv()
+    const once = (e: unknown) =>
+      onRequest({
+        request: new Request('https://fast-read.pages.dev/api/fetch-page', {
+          method: 'POST',
+          headers: { Origin: ORIGIN, 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.9' },
+          body: JSON.stringify({ url: 'https://example.com/a' }),
+        }),
+        env: e,
+      } as never) as Promise<Response>
+    for (let i = 0; i < DEFAULT_FETCH_LIMIT_PER_MIN; i++) expect((await once(env)).status).toBe(200)
+    expect((await once(env)).status).toBe(429)
+    resetRateLimits()
+    const off = createEnv({ RATE_LIMIT_FETCH_PER_MIN: '0' })
+    for (let i = 0; i < DEFAULT_FETCH_LIMIT_PER_MIN + 5; i++) expect((await once(off)).status).toBe(200)
   })
   it('GET → 405', async () => {
     expect((await call(null, { method: 'GET' })).status).toBe(405)

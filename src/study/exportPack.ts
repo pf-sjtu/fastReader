@@ -19,7 +19,7 @@ import { buildEntityStyles } from '@/charts/linking/entityColors'
 import { getEntityGraph, type BookCharts } from '@/charts/types'
 import i18n from '@/i18n'
 import { listRichBlocks } from '@/lib/richBlocks'
-import { isSourceNote, resolveChapterIndex, visibleNotes, type ChapterRef, type Note } from '@/notes/notes'
+import { isSourceNote, resolveNoteChapter, visibleNotes, type ChapterRef, type Note } from '@/notes/notes'
 import {
   buildStudyPackHtml,
   captureDiagramImages,
@@ -69,6 +69,8 @@ export interface PackHtmlInput {
   book: PackBookSource
   charts?: BookCharts | null
   notes: readonly Note[]
+  /** 原文笔记归位（章节映射）；缺省时只按笔记自带的章 id / 标题 / 序号 */
+  sourceChapterIndex?: (note: Note) => number
   quiz?: PackQuizSource | null
   answers?: Readonly<Record<string, PackAnswerSource>>
   labels: PackLabels
@@ -101,11 +103,16 @@ type TranslateFn = (key: string, options?: Record<string, unknown>) => string
  * 会按 id / 标题 / 序号找回来），实在找不到才退回笔记自己记的章节标题 —— 学习包按标题分组，
  * 因此「归位」这一步直接决定了笔记会落在哪一节。
  */
-export function packNotesOf(notes: readonly Note[], chapters: readonly PackChapterSource[]): PackNote[] {
+export function packNotesOf(
+  notes: readonly Note[],
+  chapters: readonly PackChapterSource[],
+  /** 原文笔记归位（原文章 → 总结章的章节映射）；与笔记页签 / Markdown 导出同一口径，见 `resolveNoteChapter` */
+  sourceChapterIndex?: (note: Note) => number
+): PackNote[] {
   const out: PackNote[] = []
   for (const note of visibleNotes(notes)) {
     if (!note.quote.trim()) continue
-    const at = resolveChapterIndex(note, chapters)
+    const at = resolveNoteChapter(note, chapters, sourceChapterIndex)
     const chapterTitle = (at >= 0 ? chapters[at]?.title : undefined) ?? note.chapterTitle
     out.push({
       chapterTitle: chapterTitle.trim(),
@@ -342,7 +349,7 @@ export async function buildPackHtml(input: PackHtmlInput): Promise<PackHtmlResul
     },
     ...(book.connections ? { connections: book.connections } : {}),
     ...(book.overallSummary ? { overallSummary: book.overallSummary } : {}),
-    notes: packNotesOf(input.notes, book.chapters),
+    notes: packNotesOf(input.notes, book.chapters, input.sourceChapterIndex),
     study: questions.length ? { quiz: { questions }, answers: answersOf(input.answers) } : null,
     people: peopleOf(input.charts, resolveColor),
     images,

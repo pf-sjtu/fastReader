@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { splitPlainText } from '@/services/pipeline/plainText'
-import { alternatePath, importDirOf, importPath, sanitizeImportTitle, saveImported, type ImportSaveIO } from '@/services/import/saveImported'
+import { alternatePath, importDirOf, importPath, resolveImportTarget, sanitizeImportTitle, saveImported, type ImportSaveIO } from '@/services/import/saveImported'
 import { webdavService } from '@/services/webdavService'
 import { useConfigStore } from '@/stores/configStore'
 import { useLibraryStore } from '@/services/library/libraryStore'
@@ -102,18 +102,30 @@ export function ImportDialog({ open, onOpenChange, onOpen }: Props) {
     const stem = sanitizeImportTitle(title) || 'untitled'
     if (!davReady) return finish(stem, markdown, false)
     setBusy(true)
+    setError(null)
     const dir = importDirOf(webdav)
-    const path = importPath(dir, stem)
-    // 先查一次：非代理连接的条件写入拿不到 412，只靠 If-None-Match 分不清冲突与失败
-    const r = (await davIO.exists(path)) === 'exists' ? ({ kind: 'conflict', path } as const) : await saveImported(davIO, path, markdown)
-    setBusy(false)
-    if (r.kind === 'saved') return finish(stem, markdown, true)
-    if (r.kind === 'conflict') {
-      setStage({ kind: 'conflict', markdown, path, alt: await alternatePath(davIO, dir, stem) })
-      return
+    // 先按主干名查书目录：与已有 .epub/.pdf/.txt 同主干就强制改名（否则共用书 id 与云端摘要）；
+    // 查不清就不写——不依赖服务器是否支持 If-None-Match
+    const target = await resolveImportTarget(davIO, dir, stem, t(source === 'url' ? 'docImport.suffixWeb' : 'docImport.suffixFile'))
+    if (target.kind === 'unknown') {
+      setBusy(false)
+      return setError(t('docImport.checkUnknown'))
     }
+    const path = importPath(dir, target.stem)
+    if (target.kind === 'md-exists') {
+      const alt = await alternatePath(davIO, dir, target.stem)
+      setBusy(false)
+      return setStage({ kind: 'conflict', markdown, path, alt })
+    }
+    const r = await saveImported(davIO, path, markdown)
+    setBusy(false)
+    if (r.kind === 'saved') {
+      if (target.renamed) toast.info(t('docImport.renamed', { name: `${target.stem}.md` }), { duration: 8000 })
+      return finish(target.stem, markdown, true)
+    }
+    if (r.kind === 'conflict') return setStage({ kind: 'conflict', markdown, path, alt: await alternatePath(davIO, dir, target.stem) })
     toast.error(t('docImport.saveFailed', { error: r.error }))
-    finish(stem, markdown, false)
+    finish(target.stem, markdown, false)
   }
 
   const openExisting = async (path: string) => {

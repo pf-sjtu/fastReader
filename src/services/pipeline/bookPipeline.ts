@@ -18,7 +18,7 @@ import { composeChapterExtra, type ReadingPurpose } from '../prompts/readingPurp
 import { withInstruction } from '../regeneration/instruction'
 import { richBlockCount } from '@/lib/richBlocks'
 import { repairRichBlocks, type RepairAnswer, type RepairItem } from './richRepair'
-import { planBookContext, type BookContextInput } from './bookContext'
+import { BOOK_CONTEXT_NOT_FROZEN, BOOK_CONTEXT_SEED_FAILED, planBookContext, type BookContextInput } from './bookContext'
 import { markChapterFailed, usableOrEmpty, promptChapters } from '@/utils/chapterResults'
 import { flattenMindMapToText } from '@/utils/mindMapText'
 import { RESULT_PREFIX, failedText, isFailedText, isPlaceholderText, isUsableText } from '@/utils/resultStatus'
@@ -118,6 +118,8 @@ export interface RunBookPipelineInput {
   chaptersOnly?: boolean
   /** 书级上下文快照（默认不传 = 关闭）：只用于 summary 模式；chaptersOnly 时只复用已冻结的快照，见 ./bookContext */
   bookContext?: BookContextInput | null
+  /** chaptersOnly 时没有冻结快照也先跑种子章冻结（只补跑失败章用：种子章失败后靠它补齐） */
+  freezeBookContext?: boolean
   concurrency?: number
   signal?: AbortSignal
   cache?: PipelineCache | null
@@ -242,9 +244,15 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
   /** 首次冻结时跑过的种子章（index = -1）：被选中的种子章直接复用，不重复调用；seedHits 记其中命中缓存的 */
   const seedDone = new Map<string, { content: string; chapter: Chapter }>()
   const seedHits = new Set<string>()
+  /** 开启快照却拿不到冻结快照时的原因：其余章不送模型（按临时上下文付费的结果下轮冻结后就对不上键，等于白付） */
+  let ctxBlocked: string | null = null
 
   const processChapter = async (raw: ChapterInput, index: number): Promise<Chapter> => {
     throwIfAborted()
+    if (ctxBlocked && index >= 0 && !seedDone.has(raw.id)) {
+      input.onChapterStart?.(raw, orderedDone, total)
+      return markChapterFailed(raw, new Error(ctxBlocked))
+    }
     const chapter = ctxActive ? { ...raw, bookContext: ctxPlan!.blockFor(raw, index) } : raw
     if (index >= 0) {
       keyed[index] = chapter
@@ -306,13 +314,17 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
       set: async (key: string, value: string) => void (await safe(() => cache.setBook('book_context', key, value))),
     } : null
     ctxActive = await ctxPlan.load(frozenStore)
-    // 单章重生成 / 补跑（chaptersOnly）没有冻结快照就不带快照；整书处理则先跑整本书前 3 个正文章再冻结
-    if (!ctxActive && !input.chaptersOnly) {
+    if (!ctxActive && input.chaptersOnly && !input.freezeBookContext) {
+      // 单章重生成：不为冻结去跑种子章；不带快照生成的结果，整书冻结后键对不上，等于白付——干脆不处理
+      ctxBlocked = BOOK_CONTEXT_NOT_FROZEN
+    } else if (!ctxActive) {
+      // 整书处理 / 只补跑失败章：先跑整本书前 3 个正文章（已成功的命中缓存）；**全部成功**才冻结（失败 / 跳过占位以外的「失败」都算没成）
       ctxActive = true
       const seeds = await mapPoolOrdered(ctxPlan.seeds, (c) => processChapter(c, -1), { concurrency: input.concurrency, signal })
       seeds.forEach((ch, i) => seedDone.set(ch.id, { content: ctxPlan.seeds[i].content, chapter: ch }))
       throwIfAborted()
-      await ctxPlan.freeze(seeds.map((c) => c.meta), frozenStore)
+      if (seeds.every((c) => c.processed)) await ctxPlan.freeze(seeds.map((c) => c.meta), frozenStore)
+      else ctxBlocked = BOOK_CONTEXT_SEED_FAILED
     }
   }
   const chapters = await mapPoolOrdered(input.chapters, processChapter, {

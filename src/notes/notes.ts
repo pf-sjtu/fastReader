@@ -225,6 +225,19 @@ export function resolveChapterIndex(note: Note, chapters: readonly ChapterRef[])
   return findIndexAt(note.chapterTitle, note.chapterIndex, chapters)
 }
 
+/**
+ * 笔记 → 总结章下标的唯一口径（笔记页签、Markdown、学习包、Obsidian 共用）：
+ * 原文笔记先走章节映射，映射不出再按笔记自带的章 id / 标题 / 序号；仍找不到 -1（未映射 / 游离）。
+ */
+export function resolveNoteChapter(
+  note: Note,
+  chapters: readonly ChapterRef[],
+  sourceChapterIndex?: (note: Note) => number
+): number {
+  const mapped = isSourceNote(note) ? (sourceChapterIndex?.(note) ?? -1) : -1
+  return mapped >= 0 ? mapped : resolveChapterIndex(note, chapters)
+}
+
 export interface NoteGroup {
   /** 当前书中的章节；游离笔记（章节找不到）为 null */
   chapter: (ChapterRef & { index: number }) | null
@@ -241,8 +254,7 @@ export function groupNotes(
   const byIndex = new Map<number, Note[]>()
   const orphans: Note[] = []
   for (const n of visibleNotes(notes)) {
-    const mapped = isSourceNote(n) ? (sourceChapterIndex?.(n) ?? -1) : -1
-    const i = mapped >= 0 ? mapped : resolveChapterIndex(n, chapters)
+    const i = resolveNoteChapter(n, chapters, sourceChapterIndex)
     if (i < 0) orphans.push(n)
     else byIndex.set(i, [...(byIndex.get(i) ?? []), n])
   }

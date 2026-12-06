@@ -8,7 +8,7 @@ import { RunEstimateLine } from '@/components/study/RunEstimateLine'
 import type { ChapterRegeneration, RegenBlock } from '@/hooks/useChapterRegeneration'
 import { splitChapterMeta } from '@/services/prompts/chapterMeta'
 import { MAX_INSTRUCTION_CHARS } from '@/services/regeneration/instruction'
-import type { RunEstimate } from '@/services/runEstimate'
+import { formatCount, type RunEstimate } from '@/services/runEstimate'
 import type { BookSummary } from '@/types/book'
 
 interface Props {
@@ -24,8 +24,25 @@ const BLOCK_KEYS: Record<RegenBlock, string> = {
   unmapped: 'regen.block.unmapped',
 }
 
-const Estimate = ({ e }: { e: RunEstimate | null }) =>
-  e ? <RunEstimateLine tokens={e.inputTokens + e.outputTokens} costRMB={e.costRMB} /> : null
+function Estimate({ e }: { e: RunEstimate | null }) {
+  const { t, i18n } = useTranslation()
+  if (!e) return null
+  const seeds = e.bookContextSeeds
+  return (
+    <>
+      <RunEstimateLine tokens={e.inputTokens + e.outputTokens} costRMB={e.costRMB} />
+      {/* 书级快照首次冻结要额外处理的种子章（已计入上面的数字） */}
+      {seeds && (
+        <p className="t-caption text-muted-foreground" data-testid="regen-estimate-book-context-seeds">
+          {t('bookContext.seedExtraLine', {
+            chapters: seeds.positions.join(i18n.language?.startsWith('zh') ? '、' : ', '),
+            tokens: formatCount(seeds.tokens),
+          })}
+        </p>
+      )}
+    </>
+  )
+}
 
 /** 确认框 + 对比视图：所有付费动作都在这里确认，取消即不发请求 */
 export function RegenerationDialogs({ regen, bookSummary }: Props) {

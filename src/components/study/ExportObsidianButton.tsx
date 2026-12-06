@@ -11,6 +11,7 @@ import { logger } from '@/lib/logger'
 import { useNotesStore } from '@/notes/notesStore'
 import { buildObsidianInput, exportObsidian, obsidianLabels } from '@/study/exportObsidian'
 import type { BookSummary } from '@/types/book'
+import { sourceChapterIndexer, useSourceMapStore } from '@/notes/sourceGrouping'
 import { triggerBlobDownload } from '@/utils/download'
 import { isUsableText } from '@/utils/resultStatus'
 
@@ -18,13 +19,18 @@ export function ExportObsidianButton({ bookSummary, fileName }: { bookSummary: B
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const notes = useNotesStore((s) => s.notes)
+  const sources = useSourceMapStore((s) => s.sources)
+  const mappings = useSourceMapStore((s) => s.mappings)
   const hasSummary = bookSummary.chapters.some((c) => c.processed && isUsableText(c.summary))
 
   const run = async () => {
     if (busy) return
     setBusy(true)
     try {
-      const input = buildObsidianInput(bookSummary, notes, obsidianLabels(t), { fileName })
+      const input = buildObsidianInput(bookSummary, notes, obsidianLabels(t), {
+        fileName,
+        sourceChapterIndex: sourceChapterIndexer(sources, mappings, bookSummary.chapters),
+      })
       const result = await exportObsidian(input)
       triggerBlobDownload(new Blob([result.bytes as BlobPart], { type: 'application/zip' }), result.filename)
       toast.success(t('study.obsidian.done', { filename: result.filename, count: result.files.length }))

@@ -22,6 +22,7 @@ import { groupLabel, reasonLabel } from './labels'
 import { Hint } from '@/components/ui/hint'
 import { bookIdOfEntry } from '@/services/library/bookId'
 import { tagCounts, tagsOfBook } from '@/services/library/collections'
+import { shelfBookIds } from '@/services/library/collectionsSafety'
 import { useCollectionsStore } from '@/stores/collections'
 import { CollectionsBar } from './CollectionsBar'
 import { ListView } from './ListView'
@@ -81,6 +82,10 @@ export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps
   const tagIdsOf = useMemo(() => (e: LibraryEntry) => tagsOfBook(collections, bookIdOfEntry(e)).map((x) => x.id), [collections])
   const inTag = useMemo(() => (activeTag ? (e: LibraryEntry) => tagIdsOf(e).includes(activeTag) : null), [activeTag, tagIdsOf])
   const catalogReady = catalogLoaded && Object.keys(catalog).length > 0
+  // 失效判定用「所有认得出的 id」：catalogId 与按路径算的 id 只要任一对上就算在书架上（id 会随模糊匹配漂移）
+  const shelfIds = useMemo(() => shelfBookIds(Object.values(shelf.entries)), [shelf])
+  // 执行清理还要求 WebDAV 书库本轮扫描成功且扫到了真实条目：只有云端书目时书架不全，不能据此删用户的标签
+  const cleanupAllowed = catalogReady && fresh && !refreshing && Object.values(index.entries).some((e) => !e.virtual)
   const allEntries = useMemo(() => listEntries(shelf, { query, filter, sort, category, inTag }), [shelf, query, filter, sort, category, inTag])
   const categories = useMemo(() => categoryCounts(Object.values(shelf.entries)), [shelf])
   const browsing = !query && filter === 'all' && !category && !activeTag
@@ -227,7 +232,7 @@ export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps
       {total > 0 && <CollectionsBar doc={collections} tags={tagList} tag={activeTag} onTag={setTag} listId={listId} onList={setListId} />}
 
       {listId ? (
-        <ListView listId={listId} shelfById={shelfById} catalogReady={catalogReady} onBack={() => setListId(null)} onOpenBook={onOpenBook} disabled={!!openingPath} />
+        <ListView listId={listId} shelfById={shelfById} shelfIds={shelfIds} catalogReady={catalogReady} cleanupAllowed={cleanupAllowed} onBack={() => setListId(null)} onOpenBook={onOpenBook} disabled={!!openingPath} />
       ) : (
       <>
       {recent.length > 0 && (

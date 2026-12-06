@@ -28,19 +28,37 @@
     {
       "name": "删标签与给书加该标签并发：残留引用渲染时忽略，下次写入清除",
       "base": { "tags": { "t": { "name": "T", "createdAt": 1 } } },
-      "local": { "tags": {} },
+      "local": { "tags": {}, "deleted": { "t": 5 } },
       "remote": { "tags": { "t": { "name": "T", "createdAt": 1 } }, "bookTags": { "x": { "t": 1 } } },
-      "expected": { "tags": {}, "bookTags": { "x": { "t": 1 } } },
-      "afterPrune": { "tags": {}, "bookTags": {} },
+      "expected": { "tags": {}, "bookTags": { "x": { "t": 1 } }, "deleted": { "t": 5 } },
+      "afterPrune": { "tags": {}, "bookTags": {}, "deleted": { "t": 5 } },
       "conflicts": []
     },
     {
-      "name": "删标签与改名并发：远端胜出，标签复活并报冲突",
+      "name": "删标签与改名并发：合并值里标签暂时复活并报冲突，墓碑在读入时把它剔除（删除为准）",
       "base": { "tags": { "t": { "name": "AI", "createdAt": 1 } } },
-      "local": { "tags": {} },
+      "local": { "tags": {}, "deleted": { "t": 5 } },
       "remote": { "tags": { "t": { "name": "人工智能", "createdAt": 1 } } },
-      "expected": { "tags": { "t": { "name": "人工智能", "createdAt": 1 } } },
+      "expected": { "tags": { "t": { "name": "人工智能", "createdAt": 1 } }, "deleted": { "t": 5 } },
+      "afterPrune": { "tags": {}, "deleted": { "t": 5 } },
       "conflicts": ["tags.t"]
+    },
+    {
+      "name": "删书单与往里加书并发：墓碑让书单保持删除",
+      "base": { "lists": { "L": { "name": "S", "createdAt": 1, "items": {} } } },
+      "local": { "lists": {}, "deleted": { "L": 5 } },
+      "remote": { "lists": { "L": { "name": "S", "createdAt": 1, "items": { "z": { "pos": 1, "title": "Z" } } } } },
+      "expected": { "lists": { "L": { "name": "S", "createdAt": 1, "items": { "z": { "pos": 1, "title": "Z" } } } }, "deleted": { "L": 5 } },
+      "afterPrune": { "lists": {}, "deleted": { "L": 5 } },
+      "conflicts": ["lists.L"]
+    },
+    {
+      "name": "两端各自新建同名标签：id 与内容逐字相同，不报冲突",
+      "base": {},
+      "local": { "tags": { "t": { "name": "待读", "createdAt": 0 } }, "bookTags": { "a": { "t": 1 } } },
+      "remote": { "tags": { "t": { "name": "待读", "createdAt": 0 } }, "bookTags": { "b": { "t": 1 } } },
+      "expected": { "tags": { "t": { "name": "待读", "createdAt": 0 } }, "bookTags": { "a": { "t": 1 }, "b": { "t": 1 } } },
+      "conflicts": []
     },
     {
       "name": "一端改书单名、另一端往里加书：两边都保留",

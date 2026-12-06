@@ -26,7 +26,7 @@ export interface ChapterVersion {
   provenance: ChapterProvenance
   /**
    * 生成这一版时的章节配置指纹（不含指示，与整书处理的 `PipelineCache.configFp` 同值）。
-   * 缺失 = 不知道（例如重生成前屏幕上那版）：整书重跑时不用它，也不算「配置不同」。
+   * 缺失 = 不知道（第三波写下的钉选，或重生成前屏幕上那版）：整书重跑时照常采用，不算「配置不同」。
    */
   configFp?: string
 }
@@ -113,9 +113,11 @@ export function pinLookupOf(
   return (ch, configFp) => {
     const hit = book.chapters[chapterHash(ch.title, ch.content)]?.current
     if (!hit) return null
-    if (!hit.configFp || hit.configFp !== configFp) {
-      // 来源不明（configFp 缺失）的版本不算「配置不同」：它本来就是按键查缓存能拿到的那版
-      if (hit.configFp) onMismatch?.(ch.id, hit)
+    // configFp 缺失：第三波写下的钉选（当时还不记指纹），或回退到「重生成前屏幕上那版」。
+    // 两者都是用户明确采用的版本，且不一定能按默认键查到（带指示重写 / 默认键已被 LRU 淘汰），
+    // 忽略它会在整书重跑时把采用版换掉并覆盖云端、甚至重新付费——所以沿用旧语义照常采用。
+    if (hit.configFp && hit.configFp !== configFp) {
+      onMismatch?.(ch.id, hit)
       return null
     }
     onHit?.(ch.id, hit)
