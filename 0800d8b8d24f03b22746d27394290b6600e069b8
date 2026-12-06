@@ -1,0 +1,1 @@
+完成时 2026-12-06 23:38 +08:00：第三波 8 个 change。验证：typecheck、lint 通过；vitest 224 文件 3035 项全过（前一次全量有 1 项性能断言偶发超时，已放宽余量）；build、check:functions、pytest 710、openspec validate 68 通过。未做：浏览器实测与 390px、真模型评测（需批准付费）、PDF 阈值真书校准。
