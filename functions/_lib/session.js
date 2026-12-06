@@ -1,5 +1,6 @@
 // 会话 Cookie 的签发与校验
-// 密码来自环境变量 APP_PASSWORD（缺省 123456a）；密钥默认由密码派生，可用 SESSION_SECRET 覆盖。
+// 密码来自环境变量 APP_PASSWORD（未配置时只有本机请求可用缺省 123456a）；密钥默认由密码派生，可用 SESSION_SECRET 覆盖。
+// 漏配 APP_PASSWORD 时密钥由源码里的常量派生、谁都能算出，所以非本机请求一律不承认会话（见 isAuthenticated）。
 // 会话签名里带密码指纹：改 APP_PASSWORD 会让此前签发的所有会话立即失效。
 
 export const SESSION_COOKIE = 'fr_session'
@@ -172,6 +173,8 @@ export function clearSessionCookie() {
 
 /** 请求是否已登录 */
 export async function isAuthenticated(request, env, nowMs = Date.now()) {
+  // 漏配密码时签名密钥可被离线算出：公网请求即使签名有效也不承认
+  if (!isPasswordConfigured(env) && !isLocalRequest(request)) return false
   const token = readCookie(request, SESSION_COOKIE)
   if (!token) return false
   return (await verifySessionToken(env, token, nowMs)) !== null

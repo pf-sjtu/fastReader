@@ -32,7 +32,7 @@ async function call(env: unknown, path: string, init: RequestInit & { cookie?: s
 
 describe('/api/covers 鉴权', () => {
   it('未登录经中间件 → 401；已登录放行', async () => {
-    const env = createEnv()
+    const env = createEnv({ APP_PASSWORD: 'pw-covers' })
     const anon = await call(env, '/api/covers', {}, middleware as never)
     expect(anon.status).toBe(401)
     const cookie = await createSessionToken(env)

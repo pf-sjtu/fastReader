@@ -1,6 +1,6 @@
 // 全局中间件：/api/*（除 /api/auth/*）必须已登录；其余请求直接放行。
 // 同时给所有响应补最小安全头。
-import { isAuthenticated } from './_lib/session.js'
+import { isAuthenticated, isLocalRequest, isPasswordConfigured } from './_lib/session.js'
 import { jsonResponse } from './_lib/origin.js'
 
 const PUBLIC_API_PREFIXES = ['/api/auth/']
@@ -37,6 +37,14 @@ export async function onRequest(context) {
 
   if (PUBLIC_API_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
     return next()
+  }
+
+  // 部署漏配 APP_PASSWORD：公网请求一律 503（与登录接口同口径），不看会话
+  if (!isPasswordConfigured(env) && !isLocalRequest(request)) {
+    return jsonResponse({ error: 'password_not_configured' }, 503, {
+      'Cache-Control': 'no-store',
+      ...Object.fromEntries(securityHeaders(new Headers()).entries()),
+    })
   }
 
   const authed = await isAuthenticated(request, env)

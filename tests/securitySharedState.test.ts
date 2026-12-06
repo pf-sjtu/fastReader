@@ -209,7 +209,7 @@ describe('未配置 APP_PASSWORD 时不允许公网登录', () => {
 
 describe('中间件保护 /api/*', () => {
   it('未登录访问 /api/state 返回 401 且不含数据', async () => {
-    const env = createEnv()
+    const env = createEnv({ APP_PASSWORD: 'pw-mid' })
     const res = await middleware({
       request: new Request('https://app.example/api/state'),
       env,
@@ -220,7 +220,7 @@ describe('中间件保护 /api/*', () => {
   })
 
   it('已登录放行', async () => {
-    const env = createEnv()
+    const env = createEnv({ APP_PASSWORD: 'pw-mid' })
     const token = await tokenFor(env)
     const res = await middleware({
       request: new Request('https://app.example/api/state', {
@@ -239,6 +239,49 @@ describe('中间件保护 /api/*', () => {
       request: new Request('https://app.example/api/auth/login', { method: 'POST' }),
       env,
       next: async () => new Response('login', { status: 200 }),
+    } as never)
+    expect(res.status).toBe(200)
+  })
+
+  it('未配置 APP_PASSWORD：公网请求带着自签的有效会话也一律 503，下游不被调用', async () => {
+    const env = createEnv() // 没有 APP_PASSWORD / SESSION_SECRET：密钥由源码常量派生
+    const token = await tokenFor(env)
+    let reached = false
+    for (const [path, method] of [['/api/state', 'GET'], ['/api/ai/chat/completions', 'POST'], ['/api/dav', 'PROPFIND']] as const) {
+      const res = await middleware({
+        request: new Request(`https://app.example${path}`, {
+          method,
+          headers: { Cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}` },
+        }),
+        env,
+        next: async () => {
+          reached = true
+          return new Response(JSON.stringify({ sections: { ai: {} } }), { status: 200 })
+        },
+      } as never)
+      expect(res.status).toBe(503)
+      expect(await res.json()).toEqual({ error: 'password_not_configured' })
+    }
+    expect(reached).toBe(false)
+  })
+
+  it('未配置 APP_PASSWORD：公网 /api/auth/me 不承认自签会话', async () => {
+    const env = createEnv()
+    const res = await call(authHandler, '/api/auth/me', env, { cookie: await tokenFor(env) })
+    expect(res.status).toBe(401)
+    expect(await res.json()).toMatchObject({ authed: false })
+  })
+
+  it('未配置 APP_PASSWORD：本机开发登录后仍可访问 /api/*', async () => {
+    const env = createEnv()
+    const login = await call(authHandler, '/api/auth/login', env, { body: { password: '123456a' }, host: 'localhost:8788' })
+    expect(login.status).toBe(200)
+    const res = await middleware({
+      request: new Request('http://localhost:8788/api/state', {
+        headers: { Cookie: `${SESSION_COOKIE}=${encodeURIComponent(await tokenFor(env))}` },
+      }),
+      env,
+      next: async () => new Response('ok', { status: 200 }),
     } as never)
     expect(res.status).toBe(200)
   })

@@ -4,7 +4,7 @@
 #   1. KV namespace 已创建（fastreader-shared-state）；fork 部署需换成自己的 id
 #      注意：wrangler.toml 里的绑定会覆盖 Dashboard 里的设置
 #   2. 在 Cloudflare Dashboard → Pages → 项目 → Settings → Environment variables 设置
-#        APP_PASSWORD   共享登录密码（缺省 123456a）
+#        APP_PASSWORD   共享登录密码（正式环境必填；未配置时公网一律 503，只有本机可用缺省 123456a）
 #        SESSION_SECRET 可选，缺省由 APP_PASSWORD 派生；改密码会使所有会话失效
 #        ALLOWED_ORIGINS 可选，逗号分隔的额外 CORS 白名单
 #   3. `wrangler pages deploy dist`
