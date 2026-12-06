@@ -105,16 +105,20 @@ describe('占位符替换后的结构', () => {
     expect(prompt).not.toContain('书名:')
   })
 
-  it('自定义 prompt 不含占位符时回退追加（行为与旧版一致）', async () => {
+  // add-reading-purpose：第 5 参是「附加说明」，接在默认模板之后，不再整体替换模板
+  it('补充说明附加在默认模板之后：默认模板仍在、正文只发一次、说明在最后', async () => {
     await new AIService(cfg).summarizeChapter('标题', BODY, 'fiction', 'zh', '自定义')
-    expect(lastRequest().prompt).toBe(`自定义\n\n章节标题: 标题\n\n章节内容:\n${BODY}`)
+    const { prompt } = lastRequest()
+    await new AIService(cfg).summarizeChapter('标题', BODY, 'fiction', 'zh')
+    const plain = lastRequest().prompt
+    expect(prompt.startsWith(plain.slice(0, 40))).toBe(true)
+    expect(count(prompt, BODY)).toBe(1)
+    expect(prompt.trimEnd().endsWith('自定义')).toBe(true)
   })
 
-  it('自定义 prompt 含未知占位符：保留并告警，正文仍只发一次', async () => {
+  it('补充说明里写了占位符：不得再展开（正文只发一次，不重复计费）', async () => {
     await new AIService(cfg).summarizeChapter('标题', BODY, 'fiction', 'zh', '{{foo}} {{content}}')
     const { prompt } = lastRequest()
-    expect(prompt.startsWith('{{foo}} ')).toBe(true)
     expect(count(prompt, BODY)).toBe(1)
-    expect(warn).toHaveBeenCalledTimes(1)
   })
 })

@@ -14,6 +14,8 @@ import { isAbortError } from '../utils/runGuard'
 import { logger } from '../lib/logger'
 import { runBookPipeline } from './pipeline/bookPipeline'
 import { estimateRun } from './runEstimate'
+import { calculateCost } from './metadataFormatter'
+import { planBatchPreflight } from './preflight/batch'
 import { hasLimit, preflightCheck, type Spent } from './batch/costGuard'
 import type { ExtractionOptions } from './pipeline/extract'
 import {
@@ -35,6 +37,21 @@ export type {
 } from '../types/batch'
 
 const SUPPORTED_MODES: readonly string[] = ['summary', 'mindmap', 'combined-mindmap']
+
+/**
+ * 失败尝试的花费：只有总 token，按与云端元数据相同的 7:3 近似拆分后算价（价格未知时金额记 0）。
+ * 在失败分支里调用，自身绝不能抛：算价出错只记 token
+ */
+function failedAttemptSpend(tokens: number): { rmb: number; tokens: number } {
+  try {
+    const model = useConfigStore.getState().aiConfig?.model
+    if (!model) return { rmb: 0, tokens }
+    const input = Math.floor(tokens * 0.7)
+    return { rmb: calculateCost(model, input, tokens - input).costRMB, tokens }
+  } catch {
+    return { rmb: 0, tokens }
+  }
+}
 
 export const BATCH_UNSUPPORTED_MODE_ERROR = '批量处理不支持该处理模式'
 
@@ -98,6 +115,10 @@ export class BatchProcessingEngine {
     this.callbacks = { ...this.callbacks, ...callbacks }
   }
 
+  /**
+   * 文件级并行入口（无界面调用方）。注意：这里不传本轮已花费，`config.costLimit` 在此路径**不生效**；
+   * 费用上限只由串行的 `runBatchQueue`（批量对话框实际走的路径）执行。要在这里启用须先改成逐书串行判定
+   */
   async startProcessing(
     queueItems: BatchQueueItem[],
     config: BatchProcessingConfig
@@ -227,6 +248,9 @@ export class BatchProcessingEngine {
     const progress = (p: number, text: string) => this.callbacks.onItemProgress?.(item.id, p, text)
 
     logger.info(`[BatchEngine] 开始处理文件: ${item.fileName}`)
+    // 放在 try 外：失败 / 停止时也要把已计费的量带回去，费用上限照样累计
+    let totalTokens = 0
+    const spentOnFailure = () => (totalTokens > 0 ? failedAttemptSpend(totalTokens) : undefined)
 
     try {
       assertBatchModeSupported(mode)
@@ -255,7 +279,20 @@ export class BatchProcessingEngine {
       if (chapters.length === 0) throw new Error('未能提取到任何章节')
       logger.info(`[BatchEngine] 提取到 ${chapters.length} 个章节`)
 
-      const selectedChapters = item.selectedChapters || defaultBatchChapterSelection(chapters)
+      // 提取预检（不弹窗、不改文本）：整书阻断 → 跳过并记原因；空章 / 乱码章从默认选章去掉
+      const plan = planBatchPreflight({
+        chapters,
+        fileName: item.fileName,
+        explicitSelection: item.selectedChapters,
+        defaultSelection: defaultBatchChapterSelection(chapters),
+        tr: msg,
+      })
+      if (plan.skipReason) {
+        logger.info(`[BatchEngine] 提取预检未通过，跳过: ${item.fileName}（${plan.skipReason}）`)
+        this.callbacks.onItemSkip?.(item, plan.skipReason)
+        return { success: true, skipped: true, fileName: item.fileName, skipReason: plan.skipReason }
+      }
+      const selectedChapters = plan.selection
       // 费用上限：提取完成后、调用模型前，「已花费 + 本书预估」超限则不开始
       if (hasLimit(config.costLimit) && spent) {
         const est = estimateRun(
@@ -268,7 +305,6 @@ export class BatchProcessingEngine {
         })
         if (costBlock) return { success: false, fileName: item.fileName, costBlock: { ...costBlock, fileName: item.fileName } }
       }
-      let totalTokens = 0
       let aiService: AIService
       try {
         aiService = this.createAIService((n) => {
@@ -345,7 +381,7 @@ export class BatchProcessingEngine {
 
       const saved: { outputPath: string; content?: string } =
         mode === 'summary'
-          ? await saveBatchSummary(item.fileName, bookTitle, result, metadata, extractionOptions.chapterNamingMode)
+          ? await saveBatchSummary(item.fileName, bookTitle, result, metadata, extractionOptions.chapterNamingMode, cache?.configFp)
           : await saveBatchMindMaps(item.fileName, bookTitle, mode, result, { chapterCount: chapters.length, model: aiConfig.model })
 
       progress(100, msg('batch.progress.done', '处理完成'))
@@ -360,6 +396,7 @@ export class BatchProcessingEngine {
           skippedChapters: stats.skipped,
           failedChapters: stats.failed,
           cachedChapters: stats.cached,
+          preflightExcluded: plan.excluded || undefined,
           costUSD: metadata.costUSD ?? 0,
           costRMB: metadata.costRMB ?? 0,
           totalTokens,
@@ -370,10 +407,15 @@ export class BatchProcessingEngine {
       }
     } catch (error) {
       if (isAbortError(error) || this.shouldStop) {
-        return { success: false, fileName: item.fileName, error: STOPPED_ERROR }
+        return { success: false, fileName: item.fileName, error: STOPPED_ERROR, spentOnFailure: spentOnFailure() }
       }
       logger.error(`[BatchEngine] 处理文件失败: ${item.fileName}`, error)
-      return { success: false, fileName: item.fileName, error: error instanceof Error ? error.message : '未知错误' }
+      return {
+        success: false,
+        fileName: item.fileName,
+        error: error instanceof Error ? error.message : '未知错误',
+        spentOnFailure: spentOnFailure(),
+      }
     }
   }
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react'
-import { findTargetElement, flashElement, type SourceJumpTarget } from '@/services/source/jumpDom'
+import { findTargetElements, flashElement, type SourceJumpTarget } from '@/services/source/jumpDom'
 
 /**
  * EPUB 阅读器的「跳到原文位置」：章节内容写入 Shadow DOM 后，滚到目标块并高亮。
@@ -16,23 +16,24 @@ export function useEpubSourceJump(
   useEffect(() => {
     if (!target || target.kind !== 'block' || target.chapterId !== chapterId || !contentReady) return
     if (handledNonce.current === target.nonce) return
-    let cancelFlash: (() => void) | undefined
+    let cancelFlash: (() => void)[] | undefined
     let raf2 = 0
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
         const root = hostRef.current?.shadowRoot
         if (!root) return
         handledNonce.current = target.nonce
-        const el = findTargetElement(root, target)
-        if (!el) return
-        el.scrollIntoView?.({ block: 'center' })
-        cancelFlash = flashElement(el)
+        // 总结溯源的窗口是连续几块：整段高亮，滚到起点
+        const els = findTargetElements(root, target)
+        if (!els.length) return
+        els[0].scrollIntoView?.({ block: els.length > 1 ? 'start' : 'center' })
+        cancelFlash = els.map((el) => flashElement(el))
       })
     })
     return () => {
       cancelAnimationFrame(raf1)
       cancelAnimationFrame(raf2)
-      cancelFlash?.()
+      cancelFlash?.forEach((c) => c())
     }
   }, [target, chapterId, contentReady, hostRef])
 }

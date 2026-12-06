@@ -28,6 +28,7 @@ import { AppHeader } from '@/components/app/AppHeader'
 import { StageNav } from '@/components/app/StageNav'
 import { ResultTitle } from '@/components/sections/ResultTitle'
 import { ConfigStep } from '@/components/app/ConfigStep'
+import { dispatchFindSummary } from '@/services/traceback/events'
 
 // 重型面板懒加载，降低首屏解析体积
 const WebDAVFileBrowser = lazy(() =>
@@ -143,6 +144,15 @@ function App() {
     openChapter: handleViewChapterContent,
   })
   const handleReadChapter = sourceReader.readChapter
+  // 总结溯源：工作台据此在原文就绪后逐章对齐与核验（不调模型）
+  const { mappings: sourceMappings, jumpToSource } = sourceReader
+  const sourceStateStatus = book.sourceState.status
+  const traceSource = useMemo(
+    () => ({ sourceState: book.sourceState, sources: extractedChapters, mappings: sourceMappings, jumpToSource, readChapter: handleReadChapter }),
+    // sourceState 每次渲染都是新对象，按状态值判断即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sourceStateStatus, extractedChapters, sourceMappings, jumpToSource, handleReadChapter]
+  )
 
   const handleCloseWebDAVBrowser = useCallback(() => setIsWebDAVBrowserOpen(false), [setIsWebDAVBrowserOpen])
 
@@ -268,6 +278,7 @@ function App() {
           onToggleFullscreen={book.togglePreviewFullscreen}
           variant={variant}
           jumpTarget={sourceReader.jumpTarget}
+          onFindSummary={workspaceMode ? dispatchFindSummary : undefined}
         />
       </Suspense>
     ) : null
@@ -464,6 +475,7 @@ function App() {
                   onCancelKeyCharts={book.cancelKeyCharts}
                   onRetryStep={book.retryBookStep}
                   stepRunning={book.stepRunning}
+                  trace={traceSource}
                 />
               </Suspense>
             </ErrorBoundary>

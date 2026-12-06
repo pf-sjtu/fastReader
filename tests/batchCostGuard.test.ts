@@ -207,10 +207,56 @@ describe('批量队列费用上限（runner）', () => {
     expect(useBatchQueueStore.getState().queue.map((i) => i.status)).toEqual(['completed', 'completed'])
   })
 
-  it('spentFromQueue 只累计已完成项', () => {
+  it('spentFromQueue：已完成项的结果 + 所有项失败尝试的花费', () => {
     enqueue(['a.epub', 'b.epub'])
-    const [a] = useBatchQueueStore.getState().queue
+    const [a, b] = useBatchQueueStore.getState().queue
     useBatchQueueStore.getState().markItemCompleted(a.id, { costRMB: 2.5, totalTokens: 100 })
     expect(spentFromQueue(useBatchQueueStore.getState().queue)).toEqual({ rmb: 2.5, tokens: 100 })
+    useBatchQueueStore.getState().updateItem(b.id, { failedSpend: { rmb: 1, tokens: 40 } })
+    expect(spentFromQueue(useBatchQueueStore.getState().queue)).toEqual({ rmb: 3.5, tokens: 140 })
+  })
+
+  it('失败书已计费的量计入上限：章节已付费但保存失败，下一本不再开工（复核回归）', async () => {
+    enqueue(['a.epub', 'b.epub', 'c.epub'], { unit: 'tokens', amount: 1000 })
+    processItem
+      // 第一本：模型已花 1500 tokens，上传失败（不可重试）→ failed
+      .mockResolvedValueOnce({ success: false, fileName: 'a.epub', error: '未找到上传目录', spentOnFailure: { rmb: 0, tokens: 1500 } })
+    useBatchQueueStore.getState().startProcessing()
+
+    await runBatchQueue({ current: null })
+
+    const s = useBatchQueueStore.getState()
+    expect(s.queue.find((i) => i.fileName === 'a.epub')?.status).toBe('failed')
+    expect(s.queue.find((i) => i.fileName === 'a.epub')?.failedSpend).toEqual({ rmb: 0, tokens: 1500 })
+    // 失败书的消耗已超上限：不再开始下一本，暂停并给出原因
+    expect(processItem).toHaveBeenCalledTimes(1)
+    expect(s.isPaused).toBe(true)
+    expect(s.costPause).toMatchObject({ kind: 'actual', unit: 'tokens', spent: 1500 })
+  })
+
+  it('价格未知暂停后：按 token 设限继续，不再被同一原因拦住（复核回归）', () => {
+    enqueue(['a.epub'], { unit: 'rmb', amount: 20 })
+    const s = useBatchQueueStore.getState()
+    s.setCostPause({ kind: 'priceUnknown', unit: 'rmb', limit: 20, spent: 0 })
+    // 与 useBatchQueueControls.raiseCostLimit(amount, 'tokens') 相同的状态变更
+    const costLimit: CostLimit = { unit: 'tokens', amount: 50_000 }
+    for (const it of s.queue) if (it.status === 'pending' && it.config) s.updateItem(it.id, { config: { ...it.config, costLimit } })
+    expect(preflightCheck(useBatchQueueStore.getState().queue[0].config?.costLimit, { rmb: 0, tokens: 0 }, { rmb: null, tokens: 100 })).toBeNull()
+  })
+
+  it('重试的几次尝试逐次累加，不因重新排队清零', async () => {
+    enqueue(['a.epub'], { unit: 'tokens', amount: 1_000_000 })
+    processItem
+      .mockResolvedValueOnce({ success: false, fileName: 'a.epub', error: 'timeout', spentOnFailure: { rmb: 0.5, tokens: 300 } })
+      .mockResolvedValueOnce({ success: false, fileName: 'a.epub', error: 'timeout', spentOnFailure: { rmb: 0.5, tokens: 300 } })
+      .mockResolvedValueOnce(done('a.epub', 1, 200))
+    useBatchQueueStore.getState().startProcessing()
+
+    await runBatchQueue({ current: null })
+
+    const s = useBatchQueueStore.getState()
+    expect(s.queue[0].status).toBe('completed')
+    expect(s.queue[0].failedSpend).toEqual({ rmb: 1, tokens: 600 })
+    expect(spentFromQueue(s.queue)).toEqual({ rmb: 2, tokens: 800 })
   })
 })

@@ -59,8 +59,8 @@
     "totalChapters": "共 {{count}} 章",
     "selectedChapters": "已选择 {{count}} 章",
     "customPrompt": "补充提示词",
-    "customPromptPlaceholder": "在此输入自定义提示词，将会拼接到AI请求中...",
-    "customPromptDescription": "可选：添加自定义提示词来指导AI生成更符合您需求的内容",
+    "customPromptPlaceholder": "例如：侧重管理实践。这段话会附加在默认提示词之后，不会替换它",
+    "customPromptDescription": "可选：补充你的侧重点。它会附加在默认提示词之后（输出格式、章节旁路与质量检查照常生效），可与上方的阅读目的叠加；不同的补充说明会分别缓存。",
     "startProcessing": "开始解析",
     "processing": "处理中...",
     "apiKeyRequired": "请先在配置中填写 API Key",
@@ -1589,6 +1589,79 @@
       "sources": "出处：",
       "placeholder": "向这本书提问（Enter 发送，Shift+Enter 换行）",
       "send": "发送"
+    }
+  },
+  "preflight": {
+    "rule": {
+      "empty": "空章",
+      "tooShort": "过短",
+      "garbled": "乱码",
+      "cjkSpaced": "字间空格化",
+      "garbledBook": "全书乱码",
+      "cjkSpacedBook": "文本被空格打散",
+      "repeatedHeader": "重复页眉页脚",
+      "noSplit": "疑似未切章",
+      "extremeLength": "章长极端",
+      "overSplit": "切得过碎",
+      "scanned": "疑似扫描件"
+    },
+    "unit": {
+      "chars": "{{n}} 字",
+      "words": "{{n}} 词",
+      "count": "{{n}} 次"
+    },
+    "value": {
+      "emptyPages": "空页 {{value}}",
+      "avgChars": "有文本页平均 {{value}}",
+      "threshold": "阈值 {{value}}"
+    },
+    "incomplete": "预检未完成，可按原流程继续处理。",
+    "blockedTitle": "提取预检：建议先别处理这本书",
+    "warnTitle": "提取预检：发现一些问题",
+    "chapterFlagged": "{{count}} 章被标记；空章与乱码章已默认不勾选，仍可手动勾回。",
+    "headerLines": "命中的行：{{lines}}",
+    "confirmTitle": "提取预检建议不处理这本书",
+    "confirmBody": "继续处理会把有问题的文本送去模型，费用照付但结果大概率不可用。确认要忽略并继续吗？",
+    "confirmBack": "返回调整",
+    "confirmIgnore": "忽略并继续",
+    "excludedEstimate": "预检已排除 {{count}} 章，约 {{tokens}} tokens",
+    "batch": {
+      "allExcluded": "默认选中的章节全是空章或乱码，已跳过",
+      "skipped": "预检跳过：{{reason}}",
+      "excluded": "预检已排除 {{count}} 章"
+    }
+  },
+  "readingPurpose": {
+    "label": "阅读目的",
+    "none": "不指定",
+    "skim": "速览",
+    "argument": "论证结构",
+    "action": "实操清单",
+    "critique": "批判阅读",
+    "hint": "不指定：按默认方式提炼。选择目的后，各章会附加对应的侧重说明；换目的会重新生成各章。",
+    "desc": {
+      "skim": "只留核心结论与关键要点，次要铺垫与案例压缩。",
+      "argument": "还原作者的主张、前提、证据与推理链条。",
+      "action": "整理成可照做的方法、步骤与注意事项。",
+      "critique": "在总结之外标出假设、证据强弱与可能的遗漏。"
+    },
+    "badge": "目的：{{purpose}}"
+  },
+  "traceback": {
+    "viewSource": "看原文",
+    "findSummary": "看这段的总结",
+    "unverified": {
+      "count": "{{count}} 处未在原文中找到",
+      "hint": "引文、数字或名称在本章原文里没有找到；写法或译名不同也会出现在这里，点一项对照原文核对。"
+    },
+    "kind": {
+      "quote": "引文",
+      "number": "数字",
+      "entity": "名称"
+    },
+    "reverse": {
+      "none": "总结没有直接讲到这一段",
+      "pending": "这一章的溯源还在计算，请稍候再试"
     }
   },
   "sourceState": {

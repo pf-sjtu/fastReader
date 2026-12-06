@@ -43,6 +43,38 @@ describe('buildMetaSidecar', () => {
     expect(s.count).toBe(3)
     expect(s.chapters.map((c) => [c.index, c.title])).toEqual([[1, '二']])
   })
+
+  it('序号与 count 按写入 MD 的章计：失败占位章不占位，source 不错位（复核回归）', () => {
+    // 4 章同名，第 2 章失败：MD 只有 3 章，旁路序号必须与 MD 一一对应
+    const chs = [1, 2, 3, 4].map((n) => ({
+      id: `chapter-${n}`,
+      title: '第一章',
+      content: `正文${n}`,
+      processed: n !== 2,
+      summary: n === 2 ? '【处理失败】x' : `摘要${n}`,
+    }))
+    const s = buildMetaSidecar(chs)!
+    expect(s.count).toBe(3)
+    expect(s.chapters.map((c) => [c.index, c.source?.id])).toEqual([
+      [0, 'chapter-1'],
+      [1, 'chapter-3'],
+      [2, 'chapter-4'],
+    ])
+    const md = formatUnifiedMarkdown(
+      { title: '书', author: '', chapters: chs, overallSummary: '', connections: '', charts: null },
+      generateMetadata({ fileName: 'a.epub', model: 'm', chapterDetectionMode: 'normal', selectedChapters: [1, 2, 3, 4], chapterCount: 4, originalCharCount: 1, processedCharCount: 1 }),
+      'auto'
+    )
+    const loaded = cloudCacheService.parseUnifiedContent(md).chapters
+    expect(loaded).toHaveLength(s.count)
+    const applied = applyMetaSidecar(loaded.map((c) => ({ ...c, meta: undefined })), s)
+    expect(applied.map((c) => c.source?.id)).toEqual(['chapter-1', 'chapter-3', 'chapter-4'])
+  })
+
+  it('云端 / 历史加载的章再同步时保留已挂上的 source', () => {
+    const s = buildMetaSidecar([{ id: 'cloud-0', title: '一', content: '', summary: '摘要', source: { id: 'chapter-1', hash: 'h' } }])!
+    expect(s.chapters[0].source).toEqual({ id: 'chapter-1', hash: 'h' })
+  })
 })
 
 describe('parseMetaSidecar', () => {

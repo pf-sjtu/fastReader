@@ -12,7 +12,12 @@ import { toast } from 'sonner'
 import { useConfigStore } from '@/stores/configStore'
 import type { ChapterData } from '@/services/epubProcessor'
 import { memo, useState, useMemo } from 'react'
-import { estimateRun, formatCount } from '@/services/runEstimate'
+import { estimateRun } from '@/services/runEstimate'
+import type { PreflightState } from '@/hooks/useBookFile'
+import { usePreflightExcluded } from '@/hooks/usePreflight'
+import { ChapterFlags, PreflightConfirmDialog, PreflightSummary } from './PreflightPanel'
+import { RunEstimateNote } from './RunEstimateNote'
+import { ConnectedReadingPurposePicker } from './ReadingPurposePicker'
 
 interface ChapterSelectionSectionProps {
   extractedChapters: ChapterData[]
@@ -21,6 +26,8 @@ interface ChapterSelectionSectionProps {
   customPrompt: string
   processing: boolean
   extractingChapters: boolean
+  /** 提取预检结论（缺省 = 没跑过预检，界面与旧版一致） */
+  preflight?: PreflightState | null
   onChapterSelect: (chapterId: string, checked: boolean) => void
   onSelectAll: (checked: boolean) => void
   /** 一次性设置选中集合（筛选/范围模式用，避免 1 次清空 + N 次单选） */
@@ -37,6 +44,7 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
   customPrompt,
   processing,
   extractingChapters,
+  preflight,
   onChapterSelect,
   onSelectAll,
   onSetSelection,
@@ -55,11 +63,14 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
   const [rawThreshold, setCharThreshold] = useState(0)
   const [startChapterId, setStartChapterId] = useState<string>('')
   const [endChapterId, setEndChapterId] = useState<string>('')
+  const [confirmOpen, setConfirmOpen] = useState(false)
 
   const estimate = useMemo(
     () => estimateRun(extractedChapters.filter(c => selectedChapters.has(c.id)).map(c => c.content ?? ''), model),
     [extractedChapters, selectedChapters, model]
   )
+
+  const preflightExcluded = usePreflightExcluded(preflight, extractedChapters, selectedChapters, model)
 
   // 计算每个章节的字符数
   const chapterCharCounts = useMemo(() => {
@@ -166,6 +177,11 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
         duration: 3000,
         position: 'top-center',
       })
+      return
+    }
+    // 整书阻断（疑似扫描件、全书乱码）：先说明原因，用户选「忽略并继续」才往下走
+    if (preflight?.report?.blocked) {
+      setConfirmOpen(true)
       return
     }
     onStartProcessing()
@@ -293,6 +309,7 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        <PreflightSummary preflight={preflight ?? null} />
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
           {extractedChapters.map((chapter) => {
             const charCount = chapterCharCounts[chapter.id] || 0
@@ -307,13 +324,16 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
                   checked={selectedChapters.has(chapter.id)}
                   onCheckedChange={(checked) => onChapterSelect(chapter.id, checked as boolean)}
                 />
-                <Label
-                  htmlFor={`chapter-${chapter.id}`}
-                  className="text-sm truncate cursor-pointer flex-1"
-                  title={chapter.title}
-                >
-                  {chapter.title}
-                </Label>
+                <div className="min-w-0 flex-1">
+                  <Label
+                    htmlFor={`chapter-${chapter.id}`}
+                    className="text-sm truncate cursor-pointer block"
+                    title={chapter.title}
+                  >
+                    {chapter.title}
+                  </Label>
+                  <ChapterFlags findings={preflight?.report?.chapterFindings[chapter.id]} />
+                </div>
                 <span className="text-xs text-muted-foreground whitespace-nowrap">
                   {formatCharCount(charCount)}
                 </span>
@@ -331,7 +351,7 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
           })}
         </div>
 
-        {/* 自定义提示词输入框 */}
+        <ConnectedReadingPurposePicker disabled={processing || extractingChapters} />
         <div className="space-y-2">
           <Label htmlFor="custom-prompt" className="text-sm font-medium">
             {t('chapters.customPrompt')}
@@ -349,20 +369,7 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
           </p>
         </div>
 
-        {selectedChapters.size > 0 && (
-          <p className="text-xs text-muted-foreground" data-testid="run-estimate">
-            {estimate.costRMB !== null
-              ? t('chapters.estimateWithCost', {
-                  chapters: estimate.chapters,
-                  tokens: formatCount(estimate.inputTokens + estimate.outputTokens),
-                  cost: estimate.costRMB < 0.01 ? '<0.01' : estimate.costRMB.toFixed(2),
-                })
-              : t('chapters.estimateNoPrice', {
-                  chapters: estimate.chapters,
-                  tokens: formatCount(estimate.inputTokens + estimate.outputTokens),
-                })}
-          </p>
-        )}
+        <RunEstimateNote estimate={estimate} selectedCount={selectedChapters.size} excluded={preflightExcluded} />
 
         <Button
           onClick={handleStartProcessing}
@@ -381,6 +388,12 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
             </>
           )}
         </Button>
+        <PreflightConfirmDialog
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          findings={preflight?.report?.findings.filter(f => f.severity === 'block') ?? []}
+          onConfirm={onStartProcessing}
+        />
       </CardContent>
     </Card>
   )

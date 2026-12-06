@@ -64,7 +64,10 @@ describe('共用章节匹配：笔记归位行为不变', () => {
   const note = { chapterId: 'old', chapterTitle: '第二章 转折', chapterIndex: 5 } as never
   it('标题优先，其次序号且标题兼容', () => {
     expect(resolveChapterIndex(note, [{ id: 'a', title: '序言' }, { id: 'b', title: '第二章：转折' }])).toBe(1)
-    expect(resolveChapterIndex({ ...(note as object), chapterIndex: 0 } as never, [{ id: 'a', title: '第二章 转折（修订）' }])).toBe(0)
+    // 序号级的标题兼容已收紧为「规范化相等 / 编号相等且其余相等」：只是互相包含不再算同一章
+    expect(resolveChapterIndex({ ...(note as object), chapterIndex: 0 } as never, [{ id: 'a', title: '第2章 转折' }])).toBe(0)
+    expect(resolveChapterIndex({ ...(note as object), chapterIndex: 0 } as never, [{ id: 'a', title: '第二章 转折（修订）' }])).toBe(-1)
+    expect(resolveChapterIndex({ chapterId: 'old', chapterTitle: 'Chapter 1', chapterIndex: 0 } as never, [{ id: 'a', title: 'Chapter 10' }])).toBe(-1)
     expect(resolveChapterIndex(note, [{ id: 'a', title: '无关' }])).toBe(-1)
   })
 })

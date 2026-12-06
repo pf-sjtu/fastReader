@@ -54,6 +54,8 @@ export interface ProcessResultInfo {
   skippedChapters?: number
   isPartial?: boolean
   aiResponseInfo?: AIResponseInfo
+  /** 阅读目的预设 id；不指定（'none' / 缺省）时不写入 */
+  readingPurpose?: string
 }
 
 
@@ -194,6 +196,10 @@ export function generateMetadata(result: ProcessResultInfo): ProcessingMetadata 
     ;(metadata as ProcessingMetadata & { isPartial: boolean }).isPartial = isPartial
   }
 
+  if (result.readingPurpose && result.readingPurpose !== 'none') {
+    metadata.readingPurpose = result.readingPurpose
+  }
+
 
   return metadata
 }
@@ -237,6 +243,11 @@ export function formatAsHTMLComment(metadata: ProcessingMetadata): string {
   // 只在价格未知时才写这一行：已知价格的文件保持与 CLI 的历史契约逐字一致
   if (metadata.pricingKnown === false) {
     lines.push('pricingKnown: false')
+  }
+
+  // 同理：只在选了阅读目的时才写，未指定的文件头与以前逐字一致
+  if (metadata.readingPurpose) {
+    lines.push(`readingPurpose: ${metadata.readingPurpose}`)
   }
 
 
@@ -340,6 +351,8 @@ export function parseMetadataFromContent(content: string): ProcessingMetadata | 
       metadata[key] = parseFloat(value) || 0
     } else if (key === 'isPartial') {
       metadata.isPartial = value === 'true'
+    } else if (key === 'readingPurpose') {
+      metadata.readingPurpose = value || undefined
     } else if (key === 'epubTocDepth') {
       metadata.epubTocDepth = value === 'N/A' ? undefined : parseInt(value, 10) || undefined
     }

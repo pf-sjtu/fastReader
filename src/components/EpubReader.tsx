@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next'
 import { useIsDarkMode } from './useTheme'
 import { useEpubSourceJump } from './epub/useEpubSourceJump'
 import type { SourceJumpTarget } from '@/services/source/jumpDom'
+import { FindSummaryButton } from './traceback/FindSummaryButton'
 
 // 旧版 Safari / IE 的带前缀全屏 API
 type VendorFullscreenElement = HTMLElement & {
@@ -40,6 +41,8 @@ interface EpubReaderProps {
   onToggleFullscreen?: () => void
   /** 「跳到原文位置」目标；只在 chapterId 与当前章一致时生效 */
   jumpTarget?: SourceJumpTarget
+  /** 选中一段原文后「看这段的总结」（仅阅读工作台提供） */
+  onFindSummary?: (chapterId: string, text: string) => void
 }
 
 export function EpubReader({
@@ -51,7 +54,8 @@ export function EpubReader({
   externalFontSize, 
   externalFullscreen, 
   onToggleFullscreen,
-  jumpTarget
+  jumpTarget,
+  onFindSummary
 }: EpubReaderProps) {
   const { t } = useTranslation()
   const [chapterHtmlContent, setChapterHtmlContent] = useState<string>('')
@@ -540,6 +544,9 @@ export function EpubReader({
               )}
             </div>
           </ScrollArea>
+          {onFindSummary && (
+            <FindSummaryButton hostRef={shadowRef} ready={!isLoadingHtml} onFind={(text) => onFindSummary(chapter.id, text)} />
+          )}
         </CardContent>
       </Card>
     </div>

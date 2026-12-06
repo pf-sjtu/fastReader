@@ -151,6 +151,13 @@ def cmd_batch(args: argparse.Namespace) -> int:
                 print(f"   {i:3d}. {book.name}  ({(book.size or 0) / 1e6:.2f} MB)")
             if len(queue) > 20:
                 print(f"   … 另有 {len(queue) - 20} 本")
+            # 提取预检：逐本下载、提取并给出结论（不调用 AI、不写 output/；临时文件用完即删）
+            if queue:
+                print(f"\n🧪 提取预检（逐本下载并提取 {len(queue)} 本，书多时会花些时间）")
+                rows = processor.preflight_queue(queue)
+                blocked = sum(1 for _, line in rows if line.startswith("阻断"))
+                warned = sum(1 for _, line in rows if line.startswith("警告"))
+                print(f"\n   预检结果：阻断 {blocked} 本（正式运行会跳过）、警告 {warned} 本、其余 {len(rows) - blocked - warned} 本")
             return 0
 
         # 初始化批量处理器

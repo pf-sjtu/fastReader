@@ -24,7 +24,14 @@
 ## OpenSpec 进度
 
 - 2026-12-06 归档 6 个 change，`openspec/specs/` 由 14 个 capability 增至 37 个。归档前逐条对照代码核实约 130 条需求，订正近 50 处与实现不符的描述，未实现的需求移入下表；归档后又经独立复核抽查约 50 条，再订正 6 处。
-- 在途 31 个 change，除 `update-security-hardening` 第 1 组外均未开始实现。
+- 在途 31 个 change。2026-12-06 已实现（代码 + 单测，均**未做浏览器实测**，故未归档）：
+  - 第一波：`update-cache-identity`、`update-cli-chapter-parity`、`add-batch-cost-guard`、`add-source-locator`（缺 PDF 按页定位）；
+  - 第二波：`add-extraction-preflight`（批量 PDF 未接逐页报告）、`add-summary-traceback`、`add-reading-purpose`（预设措辞待 `add-extraction-eval` 真模型复测，需付费）；
+  - `update-security-hardening` 第 1 组。
+- 第一波独立复核修掉的问题：云端续跑只比模型名（改比配置指纹）、`.meta.json` 序号含失败章导致错指、序号回退在部分处理时错指、失败书花费不计入上限、价格未知时队列卡死。
+  遗留：开书前预估不扣缓存命中（偏保守、只会多拦）；共享切章夹具缺「部/篇边界截断上一章」的端到端用例。
+- 第二波后越过 400 行、需并入 `update-quality-gates` 拆分清单：`src/services/batchProcessingEngine.ts`（约 460 行）；`src/cli/batch_processor.py` 又增约 70 行。
+- 溯源实测（合成夹具）：对齐精确率 100%（22/22）、覆盖率 81.5%；10.18 的 11 个编造项确定性核验命中 0——零成本核验抓得到编出来的数字 / 名字 / 引文，抓不到替作者补的解读。
 
 ## 在途 change
 
@@ -90,7 +97,7 @@
 
 **已确认**
 
-5. 「补充提示词」整个替换章节模板，与界面说明「拼接」相反，旁路与质量闸随之失效（`src/services/ai/aiService.ts:342`）。归 `add-reading-purpose`。
+5. 「补充提示词」整个替换章节模板，与界面说明「拼接」相反，旁路与质量闸随之失效（`src/services/ai/aiService.ts:342`）。**已修**（`add-reading-purpose`：改为附加，旧键兜底不重新付费）。
 6. **已修**：问书的「取消」会连带中断后台生成的速读与自测（`src/study/studyStore.ts:494`，与同文件 `:135` 的注释矛盾）。
 7. 速读与自测的过期判断只看章 id 与总结长度（`src/study/persistence.ts:55-60`）。归 `add-chapter-regeneration`。
 8. 用量只记 token 总数，按模型的费用从未填过；单书写进云端摘要头部的 token 为 0，批量按 7:3 猜输入输出（`src/services/autoSyncService.ts:306-318`、`src/services/pipeline/batchItem.ts:144`）。归 `add-usage-insights`。

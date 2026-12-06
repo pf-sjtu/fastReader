@@ -153,6 +153,21 @@ git push -u origin HEAD
 - 前端与 CLI 的共享契约以 `tests/fixtures/` 下的样例为准（两端测试都读）。1.0.0 与 2.0.0 配置都能读：
   `tests/fixtures/config/legacy-export-2026-08.yaml`（1.0.0）与 `export-v2.sample.yaml`（2.0.0）
 
+- **提取预检**（付费前拦垃圾文本，`services/preflight/`：规则与阈值常量表 `rules.ts`、汇总 `report.ts`、文案 `describe.ts`、批量 `batch.ts`；CLI 镜像 `src/cli/preflight.py`）：乱码 / 空章与过短 / CJK 字间空格化 / 重复页眉页脚 / 切章异常 / 疑似扫描件，不调模型。
+  **只判断、不改文本**——改文本就改了章节缓存键，已处理的书会重新付费；去空格、去页眉、OCR 属于别的 change。整书阻断：单书需确认「忽略并继续」，批量跳过并记 `skipReason`；章级只有空章 / 乱码默认不勾选。预检自身出错返回 null（界面说「预检未完成」），绝不挡路。
+  两端读同一份夹具 `tests/fixtures/extraction-preflight/cases.json`（`scripts/gen_preflight_fixtures.py` 生成，勿手改）；CLI 的 PDF 来自 pypdf（按行），不触发扫描件规则。阈值只在合成夹具上校准过，真书误报率未测。
+- **补充提示词是「附加」不是「替换」**（`services/prompts/readingPurpose.ts#applyChapterExtra`）：说明接在默认章节模板之后，v3 旁路、富内容块指南与质量闸照常生效；没有说明时模板与缓存哈希逐字节不变（`tests/readingPurpose.test.ts` 锁死）。
+  **阅读目的**四个预设（文案只在 `config/reading-purposes.json`，改措辞会让按该目的处理过的章节缓存失效）= 预设在前、用户补充在后。缓存读取先查新键，再按旧「替换」语义的键查（仅没选预设且填了补充时），命中补写新键。
+  状态在 `stores/readingPurposeStore`（会话级、默认「不指定」）：`purpose` 是选章页的选择，`activePurpose` 是当前结果实际所用，写进云端摘要头 `readingPurpose:` 行（未指定不写）。
+
+## 总结溯源（看原文 / 未在原文中找到）
+- 纯本机、不调模型、**不改提示词**（改提示词 = 全部旧书重新付费）：`src/services/traceback/` 事后把总结单元（段落 / 引用块 / 列表项，`units.ts`）对齐到 `splitBlocks(原文)` 的块窗口——idf 加权 bigram 覆盖率 + 硬锚点（引文、斜体短语、独有数字、稀有实体名）+ 保序 DP。
+  **精确率优先**：低于 `ALIGN_PARAMS.minScore` 或与别处拉不开差距一律不给链接（错指比不指更伤信任）；夹具 `tests/fixtures/summary-traceback/`，`align.test.ts` 守精确率 ≥ 90%。
+- 入口由 remark 插件 `remarkTraceLink` 挂（放插件链最后）：段落加 `data-trace-unit`、末尾追加无文字子节点的 `<button data-trace-link>`，不碰文字节点，笔记划线不受影响；插件与渲染树按单元文字指纹 `fp` 对号，点击在正文容器统一代理（`useSummaryTraceback`）。
+- 核验只说「未在原文中找到」，不说错误 / 编造：引文、数字（`numbers.ts` 规范化全角 / 千分位 / 中文数字 / 百分比与万亿）、实体名（含别名）。**跨语言**（英文原书 + 中文总结）只核阿拉伯数字与别名里的原名，否则全是译名噪声。抓不到「替作者补的解读」。
+- 结果缓存在独立 IndexedDB 库 `juhua-traceback`（不占结果缓存配额、不上云），键 = `TRACE_VERSION` + 总结哈希 + 原文章哈希 + 实体哈希；**改算法口径要加版本号**。原文非就绪 / 处理中 / 章未映射时不出入口。
+- 反查（原文选区 →「看这段的总结」）经窗口事件 `juhua:trace-find-summary`，目前只接 EPUB 阅读器；PDF 只在页数对得上时按页对齐。
+
 ## Library Covers (Cloudflare KV)
 - 书库封面与元数据放 KV（`/api/covers`，实现 `functions/_lib/covers.js`）：`id = bookIdOf(书名主干)`，前端 `bookId.ts` ↔ 脚本 `scripts/covers_prepare.py` 同一算法，契约 `tests/fixtures/book-id-cases.json`
 - **云端书目是书架的主数据**：书架 = `buildShelf(WebDAV 书库索引, 云端目录)`（`cloudCatalog.ts`，仅内存叠加，不写 library.json）；云端有而 WebDAV 暂无记录的书是**虚拟条目**（`cloud://<id>/<文件名>`）。进入书库只读云端目录 + 本地镜像，**不扫描 WebDAV**；WebDAV 只在打开书 / 处理 / 手动刷新时才访问

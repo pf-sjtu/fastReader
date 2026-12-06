@@ -116,6 +116,8 @@ const S1_KEYS = [
   'sourceState', 'fetchSource', 'retrySource',
   'captureGeneration', 'isGenerationCurrent',
   'pdfImport', 'cancelPdfImport',
+  // add-extraction-preflight：提取预检结论
+  'preflight',
   'setCustomPrompt', 'setSelectedChapters', 'setIsWebDAVBrowserOpen', 'setBookSummary',
   'setBookMindMap', 'setCurrentViewingChapterSummary', 'fullBookData',
 ]

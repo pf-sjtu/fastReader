@@ -282,6 +282,17 @@ describe('BatchQueueStore', () => {
       expect(skippedItem?.status).toBe('skipped')
       expect(state.stats.skipped).toBe(1)
     })
+
+    it('记录跳过原因，刷新页面（restoreBatchQueue）后仍在；无原因时不覆盖已有原因', () => {
+      useBatchQueueStore.getState().addToQueue([{ fileName: 'scan.pdf', filePath: '/test/scan.pdf' }])
+      const id = useBatchQueueStore.getState().queue[0].id
+      useBatchQueueStore.getState().markItemSkipped(id, '疑似扫描件（空页 73%）')
+      useBatchQueueStore.getState().markItemSkipped(id)
+
+      const persisted = JSON.parse(JSON.stringify({ queue: useBatchQueueStore.getState().queue }))
+      const restored = restoreBatchQueue(persisted, useBatchQueueStore.getState())
+      expect(restored.queue[0]).toMatchObject({ status: 'skipped', skipReason: '疑似扫描件（空页 73%）' })
+    })
   })
 
   describe('nextItem', () => {

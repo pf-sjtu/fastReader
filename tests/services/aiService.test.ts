@@ -78,8 +78,23 @@ describe('AIService', () => {
     const [request, passedOpts] = providerMock.generateContent.mock.calls[0]
     expect(passedOpts).toBe(opts)
     expect(request.systemPrompt).toBe('请用中文回复。')
-    expect(request.prompt.startsWith('自定义')).toBe(true)
-    expect(request.prompt).toContain('章节标题: 标题')
+    // 附加说明接在默认模板之后，模板（含旁路要求）仍在
+    expect(request.prompt).toContain('自定义')
+    expect(request.prompt).toContain('juhua:meta')
+    expect(request.prompt.indexOf('juhua:meta')).toBeLessThan(request.prompt.indexOf('自定义'))
+    expect(request.prompt).toContain('章节标题：标题')
+  })
+
+  it('补充提示词不替换默认模板；没有补充时提示词不变（1.1）', async () => {
+    await new AIService(mockConfig).summarizeChapter('标题', longText, 'non-fiction', 'zh')
+    const plain = lastPrompt()
+    await new AIService(mockConfig).summarizeChapter('标题', longText, 'non-fiction', 'zh', '侧重管理实践')
+    const withExtra = lastPrompt()
+    expect(withExtra).toContain('侧重管理实践')
+    expect(withExtra.length).toBeGreaterThan(plain.length)
+    expect(withExtra).toContain('juhua:meta')
+    await new AIService(mockConfig).summarizeChapter('标题', longText, 'non-fiction', 'zh', '  ')
+    expect(lastPrompt()).toBe(plain)
   })
 
   it('未配置 prompt 时使用 YAML 默认模板（非空、无 undefined）', async () => {

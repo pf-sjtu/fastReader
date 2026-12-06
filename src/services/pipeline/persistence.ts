@@ -14,6 +14,12 @@ import {
   getOverallSummaryPrompt,
 } from '@/services/prompts'
 import { expandRichGuide } from '@/services/prompts/richGuide'
+import {
+  applyChapterExtra,
+  composeChapterExtra,
+  legacyReplaceTemplate,
+  type ReadingPurpose,
+} from '@/services/prompts/readingPurpose'
 import { resolveAutoLanguage, type SupportedLanguage } from '@/services/prompts/utils'
 import { cacheService as defaultStore, type CacheService } from '@/services/cacheService'
 import { autoSyncService } from '@/services/autoSyncService'
@@ -43,11 +49,14 @@ export function resolveOutputLanguage(lang: SupportedLanguage | undefined): stri
   return !lang || lang === 'auto' ? resolveAutoLanguage() : lang
 }
 
-/** 各处理类型实际使用的 prompt 模板（自定义 > 用户配置 > 内置默认） */
+/**
+ * 各处理类型实际使用的 prompt 模板（用户配置 > 内置默认）。
+ * extra 是已合成的附加说明（阅读目的预设 + 补充提示词），附加在章节模板之后，不替换模板
+ */
 export function resolvePromptTemplates(
   promptConfig: Partial<PromptConfig> | null | undefined,
   bookType: 'fiction' | 'non-fiction',
-  customPrompt?: string
+  extra?: string
 ): Record<CacheKind, string> {
   const pc = promptConfig ?? {}
   const chapterBase =
@@ -56,7 +65,7 @@ export function resolvePromptTemplates(
       : pc.chapterSummary?.nonFiction || getNonFictionChapterSummaryPrompt()
   return {
     // 缓存键要按「真正发给模型的文本」算：占位符展开后，改指南正文也会让章节缓存失效
-    summary: expandRichGuide(customPrompt?.trim() ? customPrompt : chapterBase),
+    summary: expandRichGuide(applyChapterExtra(chapterBase, extra)),
     mindmap: pc.mindmap?.chapter || getChapterMindMapPrompt(),
     connections: pc.connectionAnalysis || getChapterConnectionsAnalysisPrompt(),
     overall_summary: pc.overallSummary || getOverallSummaryPrompt(),
@@ -72,7 +81,10 @@ export interface LocalCacheContext {
   outputLanguage: SupportedLanguage | undefined
   bookType: 'fiction' | 'non-fiction'
   promptConfig: Partial<PromptConfig> | null | undefined
+  /** 补充提示词（附加在默认模板之后） */
   customPrompt?: string
+  /** 阅读目的预设；缺省 / 'none' = 不指定 */
+  readingPurpose?: ReadingPurpose
   /** 旧算法书 id（迁移期兜底读取）；缺省取 bookIdentity 登记的 */
   legacyBookIds?: readonly string[]
 }
@@ -84,34 +96,50 @@ export async function createLocalPipelineCache(
 ): Promise<PipelineCache | null> {
   if (!canHash() || !ctx.bookId) return null
   const language = resolveOutputLanguage(ctx.outputLanguage)
-  const templates = resolvePromptTemplates(ctx.promptConfig, ctx.bookType, ctx.customPrompt)
+  const templates = resolvePromptTemplates(ctx.promptConfig, ctx.bookType, composeChapterExtra(ctx.readingPurpose, ctx.customPrompt))
   const promptHashes = new Map<CacheKind, string>()
   for (const [kind, text] of Object.entries(templates) as Array<[CacheKind, string]>) {
     promptHashes.set(kind, await sha256Hex(text))
   }
-  const common = (kind: CacheKind) => [ctx.modelId, promptHashes.get(kind), language, ctx.bookType]
-  const chapterParts = async (kind: 'summary' | 'mindmap', ch: ChapterInput) => [
+  // 上线前「补充提示词」整个替换模板：只有这种情形（没选预设 + 填了补充）才可能有旧章节结果
+  const legacyTemplate = legacyReplaceTemplate(ctx.readingPurpose, ctx.customPrompt)
+  const legacySummaryHash = legacyTemplate ? await sha256Hex(expandRichGuide(legacyTemplate)) : null
+  const common = (kind: CacheKind, hash = promptHashes.get(kind)) => [ctx.modelId, hash, language, ctx.bookType]
+  const chapterParts = async (kind: 'summary' | 'mindmap', ch: ChapterInput, hash?: string) => [
     await sha256Hex(`${ch.title}\n${ch.content}`),
-    ...common(kind),
+    ...common(kind, hash),
   ]
   const bookParts = async (kind: BookCacheKind, input: string) => [await sha256Hex(input), ...common(kind)]
   const legacyIds = ctx.legacyBookIds ?? legacyBookIdsOf(ctx.bookId)
 
-  /** 先查新键；未命中再按旧书 id 查，旧键命中则补写新键（升级不造成重新付费） */
-  const lookup = async (kind: CacheKind, slot: string, parts: readonly unknown[]) => {
-    const hit = await store.get(await buildEntryKey(ctx.bookId, kind, slot, parts))
+  /**
+   * 先查新键；未命中再按旧书 id 查，旧键命中则补写新键（升级不造成重新付费）。
+   * altParts：旧提示词语义下的键参数，同样先按当前书 id、再按旧书 id 查
+   */
+  const lookup = async (kind: CacheKind, slot: string, parts: readonly unknown[], altParts?: readonly unknown[]) => {
+    const newKey = await buildEntryKey(ctx.bookId, kind, slot, parts)
+    const hit = await store.get(newKey)
     if (hit != null) return hit
-    for (const legacyId of legacyIds) {
-      const old = await store.get(await buildEntryKey(legacyId, kind, slot, parts))
-      if (old == null) continue
-      await store.set(await buildEntryKey(ctx.bookId, kind, slot, parts), old)
-      return old
+    for (const p of altParts ? [parts, altParts] : [parts]) {
+      for (const id of p === parts ? legacyIds : [ctx.bookId, ...legacyIds]) {
+        const old = await store.get(await buildEntryKey(id, kind, slot, p))
+        if (old == null) continue
+        await store.set(newKey, old)
+        return old
+      }
     }
     return null
   }
 
   return {
-    getChapter: async (kind, ch) => lookup(kind, ch.id, await chapterParts(kind, ch)),
+    configFp: await sha256Hex(JSON.stringify(common('summary'))),
+    getChapter: async (kind, ch) =>
+      lookup(
+        kind,
+        ch.id,
+        await chapterParts(kind, ch),
+        kind === 'summary' && legacySummaryHash ? await chapterParts(kind, ch, legacySummaryHash) : undefined
+      ),
     setChapter: async (kind, ch, value) => {
       await store.set(await buildEntryKey(ctx.bookId, kind, ch.id, await chapterParts(kind, ch)), value)
     },
@@ -212,14 +240,14 @@ export async function syncSummaryResult(
   summary: BookSummary,
   fileName: string,
   namingMode: 'auto' | 'numbered',
-  opts: { webdavEnabled: boolean; hasUsableChapters: boolean }
+  opts: { webdavEnabled: boolean; hasUsableChapters: boolean; configFp?: string }
 ): Promise<SummarySyncOutcome> {
   const outcome: SummarySyncOutcome = { mdFailed: false, chartsError: null }
   if (opts.hasUsableChapters) {
     try {
       const synced = await autoSyncService.syncSummary(summary, fileName, namingMode)
-      // 章节哈希旁路：让换设备 / 清本机缓存后的续跑能认出云端已有的章
-      if (synced) await uploadChapterHashes(fileName, summary.chapters)
+      // 章节哈希旁路：让换设备 / 清本机缓存后的续跑能认出云端已有的章（带配置指纹，换配置不误命中）
+      if (synced) await uploadChapterHashes(fileName, summary.chapters, opts.configFp)
     } catch (e) {
       logger.error('[persistence] 自动同步失败:', e)
       outcome.mdFailed = true

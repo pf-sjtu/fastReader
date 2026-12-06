@@ -16,6 +16,12 @@ export interface SourceLocator {
   prefix: string
   suffix: string
   unit?: 'block' | 'page'
+  /**
+   * 总结溯源：对应的是一段连续原文块（窗口）时，窗口末块的序号与开头一段文字。
+   * 阅读器据此把 [block, endBlock] 整段高亮；没有时只高亮起点所在的一块。
+   */
+  endBlock?: number
+  endQuote?: string
 }
 
 /** 精度：exact / tolerant / fuzzy 对应引文的匹配方式；chapter 表示只能定位到章 */
@@ -37,7 +43,7 @@ export function splitBlocks(text: string): string[] {
 }
 
 /** 每块在 `normalizeText(text)` 中的起始偏移 */
-function blockStarts(blocks: readonly string[]): number[] {
+export function blockStarts(blocks: readonly string[]): number[] {
   const out: number[] = []
   let at = 0
   for (const b of blocks) {
@@ -47,7 +53,8 @@ function blockStarts(blocks: readonly string[]): number[] {
   return out
 }
 
-function blockAt(starts: readonly number[], offset: number): number {
+/** 偏移落在哪一块（二分） */
+export function blockAt(starts: readonly number[], offset: number): number {
   let lo = 0
   let hi = starts.length - 1
   while (lo < hi) {

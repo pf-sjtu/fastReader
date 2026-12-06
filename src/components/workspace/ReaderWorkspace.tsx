@@ -48,6 +48,7 @@ import { applyDepth } from '@/study/depth'
 import { studyKeyOf } from '@/study/persistence'
 import { useStudyStore } from '@/study/studyStore'
 import { useWorkspaceLinking } from './useWorkspaceLinking'
+import { useSummaryTraceback, type TraceSourceProps } from './useSummaryTraceback'
 import { NotesPanel } from '@/components/notes/NotesPanel'
 import { SelectionToolbar } from '@/components/notes/SelectionToolbar'
 import { useReadingCommands } from './useReadingCommands'
@@ -94,6 +95,8 @@ export interface ReaderWorkspaceProps {
   topStatus?: ReactNode
   /** 提取出的完整章节清单（书目录）：处理中目录按它渲染，未开始的章节也能看到 */
   extractedChapters?: ReadonlyArray<{ id: string; title: string }>
+  /** 总结溯源所需的原文能力（三态、原文章、映射、跳到原文位置）；不传则不做溯源 */
+  trace?: TraceSourceProps
 }
 
 /** 键盘快捷键不应在输入框里触发 */
@@ -131,6 +134,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     topNav,
     topStatus,
     extractedChapters,
+    trace,
   } = props
   const { t } = useTranslation()
   // 窄于约 1000px 的窗口（小平板、缩小的桌面窗口）硬挤三栏会把正文压成窄条：改用紧凑布局（抽屉）
@@ -272,6 +276,15 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     currentChapterId: currentViewingChapter,
     navigateChapter: handleNavClick,
     expandChapter,
+  })
+  // 总结溯源：在联动插件之后追加「看原文」入口与章节卡上的核验计数
+  const chapterExtras = useSummaryTraceback({
+    chapters: bookSummary.chapters,
+    processing,
+    bodyEl,
+    expandChapter,
+    trace,
+    base: link.chapterExtras,
   })
 
   // 点「读原文」后：桌面端自动展开对照栏并切到原文页签
@@ -452,7 +465,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
         onReadChapter={onReadChapter}
         onDownloadAllMarkdown={onDownloadAllMarkdown}
         totalChapters={totalChapters}
-        chapterExtras={link.chapterExtras}
+        chapterExtras={chapterExtras}
       />
     </Suspense>
     </>

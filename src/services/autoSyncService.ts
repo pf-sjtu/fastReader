@@ -3,6 +3,7 @@ import { useConfigStore } from '../stores/configStore'
 import { metadataFormatter, type ProcessResultInfo } from './metadataFormatter'
 import { cloudCacheService } from './cloudCacheService'
 import { logger } from '../lib/logger'
+import { useReadingPurposeStore } from '../stores/readingPurposeStore'
 import { buildMetaSidecar } from './pipeline/metaSidecar'
 import type { ChapterMeta } from './prompts/chapterMeta'
 
@@ -312,7 +313,8 @@ export class AutoSyncService {
       selectedChapters: selectedChapters,
       chapterCount: bookSummary.chapters.length,
       originalCharCount: originalCharCount,
-      processedCharCount: processedCharCount
+      processedCharCount: processedCharCount,
+      readingPurpose: useReadingPurposeStore.getState().activePurpose
     }
 
     const metadata = metadataFormatter.generate(metadataInput)

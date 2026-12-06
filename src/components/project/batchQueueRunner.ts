@@ -5,7 +5,7 @@ import { useBatchQueueStore, type BatchProcessingConfig, type BatchQueueItem } f
 import { useConfigStore } from '../../stores/configStore'
 import { batchProcessingEngine, type BatchProcessingResult } from '../../services/batchProcessingEngine'
 import { cloudCacheService } from '../../services/cloudCacheService'
-import { actualCheck, hasLimit, spentFromQueue, type CostPause } from '../../services/batch/costGuard'
+import { actualCheck, hasLimit, spentFromQueue, type CostLimit, type CostPause } from '../../services/batch/costGuard'
 import { formatCount } from '../../services/runEstimate'
 
 /** 暂停原因的一句话说明（toast 与队列页共用） */
@@ -32,6 +32,27 @@ export function isRetryableFailure(message: string | undefined): boolean {
   if (permanent.some((p) => text.includes(p.toLowerCase()))) return false
   const transient = ['timeout', '超时', 'network', 'fetch', '429', 'rate', '限流', '502', '503', '504', '500', 'econn', '空内容', 'aborted']
   return transient.some((p) => text.includes(p))
+}
+
+/** 实际累计（完成书 + 失败尝试）超过上限且还有待处理项：暂停，不再开始下一本；已暂停则不重复提示 */
+function pauseIfOverrun(limit: CostLimit | undefined) {
+  const s = useBatchQueueStore.getState()
+  if (s.costPause || !hasPending()) return
+  const overrun = actualCheck(limit, spentFromQueue(s.queue))
+  if (!overrun) return
+  s.setCostPause(overrun)
+  s.pauseProcessing()
+  toast.warning(i18n.t('batch.costGuard.pausedToast'), { description: describeCostPause(overrun) })
+}
+
+/** 失败 / 停止的尝试已计费：累加到队列项上，费用上限计入（重试、重跑都不清零） */
+function recordFailedSpend(id: string, spent: { rmb: number; tokens: number } | undefined) {
+  if (!spent || (!(spent.tokens > 0) && !(spent.rmb > 0))) return
+  const store = useBatchQueueStore.getState()
+  const prev = store.queue.find((i) => i.id === id)?.failedSpend
+  store.updateItem(id, {
+    failedSpend: { rmb: (prev?.rmb ?? 0) + spent.rmb, tokens: (prev?.tokens ?? 0) + spent.tokens },
+  })
 }
 
 /** 失败时：有重试额度且属于瞬时错误 → 放回队尾；否则记为失败 */
@@ -138,6 +159,7 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
     }
 
     const failReason = result.error || i18n.t('batch.itemFailed')
+    recordFailedSpend(nextPending.id, result.spentOnFailure)
     if (result.fatal) {
       markItemFailed(nextPending.id, failReason)
       stopQueueOnFatal(failReason)
@@ -145,7 +167,7 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
     }
 
     if (isSkippedResult(result)) {
-      markItemSkipped(nextPending.id)
+      markItemSkipped(nextPending.id, result.skipReason)
     } else if (result.success) {
       markItemCompleted(nextPending.id, {
         chapterCount: result.metadata?.chapterCount || 0,
@@ -157,17 +179,12 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
         costUSD: result.metadata?.costUSD || 0,
         costRMB: result.metadata?.costRMB || 0,
         totalTokens: result.metadata?.totalTokens || 0,
-        isPartial: result.metadata?.isPartial || false
+        isPartial: result.metadata?.isPartial || false,
+        preflightExcluded: result.metadata?.preflightExcluded,
       })
 
       // 实际累计超限：正在进行的书已正常保存，只是不再开始下一本
-      const overrun = actualCheck(batchConfig.costLimit, spentFromQueue(useBatchQueueStore.getState().queue))
-      if (overrun && hasPending()) {
-        const s = useBatchQueueStore.getState()
-        s.setCostPause(overrun)
-        s.pauseProcessing()
-        toast.warning(i18n.t('batch.costGuard.pausedToast'), { description: describeCostPause(overrun) })
-      }
+      pauseIfOverrun(batchConfig.costLimit)
 
       if (result.metadata?.isPartial) {
         const failed = result.metadata.failedChapters ?? 0
@@ -189,6 +206,9 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
     const message = error instanceof Error ? error.message : i18n.t('common.unknownError')
     failOrRetry(nextPending.id, message, nextPending.fileName)
   }
+
+  // 失败书若已计费也可能把累计推过上限：同样在开始下一本之前暂停
+  pauseIfOverrun(batchConfig.costLimit)
 
   // 处理期间被用户停止：不再继续（也不报「完成」）
   const stillProcessing = useBatchQueueStore.getState().isProcessing

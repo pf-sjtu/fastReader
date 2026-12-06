@@ -14,6 +14,7 @@ import { clampConcurrency } from '@/utils/async'
 import { isAbortError, waitForSettled, type GenerationCounter } from '@/utils/runGuard'
 import { formatCount } from '@/services/runEstimate'
 import { logger } from '@/lib/logger'
+import { useReadingPurposeStore } from '@/stores/readingPurposeStore'
 import { runBookPipeline, type PipelinePhase, type PipelineWarning } from '@/services/pipeline/bookPipeline'
 import {
   createLocalPipelineCache,
@@ -100,6 +101,9 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
     runPromiseRef.current = new Promise<void>((resolve) => (finishRun = resolve))
     const isCurrentRun = () => generationRef.current.isCurrent(generation) && !signal.aborted
 
+    // 阅读目的是会话级选择：开跑时读一次并记为当前结果的目的（元数据 / 标题栏读 activePurpose）
+    const readingPurpose = useReadingPurposeStore.getState().purpose
+    useReadingPurposeStore.getState().setActivePurpose(readingPurpose)
     const mode = processingOptions.processingMode
     const title = bookData?.title || ''
     const author = bookData?.author || ''
@@ -129,14 +133,15 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         bookType: processingOptions.bookType,
         promptConfig: useConfigStore.getState().promptConfig,
         customPrompt,
+        readingPurpose,
       }).catch((e) => {
         logger.warn('[processBook] 本地缓存不可用:', e)
         return null
       })
-      // 云端已有的可用章视为已完成（读取失败 / 无存档 / 模型不同 → 只看本机缓存）
+      // 云端已有的可用章视为已完成（读取失败 / 无存档 / 配置指纹不同 → 只看本机缓存）
       const cloudResume =
-        mode === 'summary' && file && localCache && useConfigStore.getState().webdavConfig.enabled
-          ? await loadCloudResume(file.name, aiConfig.model || 'unknown')
+        mode === 'summary' && file && localCache?.configFp && useConfigStore.getState().webdavConfig.enabled
+          ? await loadCloudResume(file.name, localCache.configFp)
           : null
       const cache = withCloudResume(localCache, cloudResume, bookId)
 
@@ -163,6 +168,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         bookType: processingOptions.bookType,
         outputLanguage: processingOptions.outputLanguage,
         customPrompt,
+        readingPurpose,
         concurrency: clampConcurrency(processingOptions.chapterConcurrency ?? 3),
         signal,
         cache,
@@ -218,6 +224,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         const sync = await syncSummaryResult(summary, file.name, processingOptions.chapterNamingMode, {
           webdavEnabled: davOn,
           hasUsableChapters: result.stats.usable > 0,
+          configFp: localCache?.configFp,
         })
         if (!isCurrentRun()) return
         if (sync.mdFailed) toast.warning(t('progress.syncFailed'))

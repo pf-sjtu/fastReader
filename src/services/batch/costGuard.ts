@@ -39,6 +39,9 @@ export function spentFromQueue(queue: readonly BatchQueueItem[]): Spent {
   let rmb = 0
   let tokens = 0
   for (const item of queue) {
+    // 失败 / 重试的尝试也已计费：不论这本书最终状态如何都计入
+    rmb += item.failedSpend?.rmb ?? 0
+    tokens += item.failedSpend?.tokens ?? 0
     if (item.status !== 'completed') continue
     rmb += item.metadata?.costRMB ?? 0
     tokens += item.metadata?.totalTokens ?? 0

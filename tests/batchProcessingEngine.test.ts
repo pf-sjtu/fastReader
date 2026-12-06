@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { BatchProcessingConfig, BatchQueueItem } from '../src/stores/batchQueueStore'
+import i18n from '../src/i18n'
 
 const {
   mockState,
@@ -279,6 +280,51 @@ describe('BatchProcessingEngine 行为测试', () => {
     expect(cloudCacheServiceMock.readCacheMetadata).toHaveBeenCalledWith('book.epub')
     expect(onItemSkip).toHaveBeenCalledWith(expect.objectContaining({ id: baseItem.id }), '已有缓存')
     expect(webdavServiceMock.getFileContents).not.toHaveBeenCalled()
+  })
+
+  describe('提取预检（add-extraction-preflight）', () => {
+    const garbledBook = [
+      { id: '1', title: '第一章', content: '云'.repeat(900) + '�'.repeat(100) },
+      { id: '2', title: '第二章', content: '岭'.repeat(900) + '�'.repeat(100) },
+    ]
+
+    it('整书阻断：跳过、带原因、不调模型', async () => {
+      const engine = new BatchProcessingEngine()
+      const onItemSkip = vi.fn()
+      engine.setCallbacks({ onItemSkip })
+      vi.spyOn(internals(engine), 'extractChapters').mockResolvedValue(garbledBook)
+
+      const result = await engine.processItem(baseItem, baseConfig)
+
+      expect(result).toMatchObject({ success: true, skipped: true })
+      // 文案随界面语言：只断言带上了规则名（取当前语言下的译文）与数值
+      expect(result.skipReason).toContain(i18n.t('preflight.rule.garbledBook'))
+      expect(result.skipReason).toMatch(/10%/)
+      expect(onItemSkip).toHaveBeenCalledWith(expect.objectContaining({ id: baseItem.id }), result.skipReason)
+      expect(aiInstances).toHaveLength(0)
+      expect(webdavServiceMock.uploadFile).not.toHaveBeenCalled()
+    })
+
+    it('空章从默认选章里去掉并计数；用户显式选章时不改', async () => {
+      const engine = new BatchProcessingEngine()
+      const chapters = [
+        { id: '1', title: '第一章', content: 'A'.repeat(200) },
+        { id: '2', title: '第二章', content: '   ' },
+        { id: '3', title: '第三章', content: 'C'.repeat(220) },
+      ]
+      vi.spyOn(internals(engine), 'extractChapters').mockResolvedValue(chapters)
+
+      const auto = await engine.processItem(baseItem, baseConfig)
+      expect(auto.success).toBe(true)
+      expect(auto.metadata?.preflightExcluded).toBe(1)
+      const titles = (aiInstances[0] as MockAI).summarizeChapter.mock.calls.map((c) => c[0])
+      expect(titles).toEqual(['第一章', '第三章'])
+
+      aiInstances.length = 0
+      const explicit = await engine.processItem({ ...baseItem, selectedChapters: [1, 2, 3] }, baseConfig)
+      expect(explicit.metadata?.preflightExcluded).toBeUndefined()
+      expect(explicit.success).toBe(true)
+    })
   })
 
   it('列表未命中时用三态复核：exists 跳过，unknown 致命失败且不下载', async () => {

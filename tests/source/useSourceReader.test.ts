@@ -17,15 +17,15 @@ const sources = [
   { id: 'chapter-2', title: '第一章', content: 'b' },
 ]
 
-type Props = { state: SourceState; chapters: typeof sources | null }
+type Props = { state: SourceState; chapters: typeof sources | null; books?: typeof results }
 type Api = ReturnType<typeof useSourceReader>
 
 /** 项目没装 @testing-library：用 uiTestUtils.mount 自写最小 renderHook */
 function setup(initial: SourceState) {
   const openChapter = vi.fn()
   const result = { current: null as unknown as Api }
-  function Probe({ state, chapters }: Props) {
-    result.current = useSourceReader({ results, extractedChapters: chapters, sourceState: state, openChapter })
+  function Probe({ state, chapters, books = results }: Props) {
+    result.current = useSourceReader({ results: books, extractedChapters: chapters, sourceState: state, openChapter })
     return null
   }
   const m = mount(createElement(Probe, { state: initial, chapters: initial.status === 'ready' ? sources : null }))
@@ -55,6 +55,21 @@ describe('useSourceReader：history-N 读原文', () => {
     hook.rerender({ state: { status: 'ready' }, chapters: sources })
     expect(openChapter).toHaveBeenCalledWith(sources[0])
     expect(hook.result.current.notice).toBeNull()
+  })
+
+  it('换书时丢掉排队请求：下一本书就绪后不打开同序号的章', () => {
+    const { openChapter, hook } = setup({ status: 'loading' })
+    act(() => hook.result.current.readChapter('history-0'))
+    // 换成另一本书（结果章不同），原文仍在加载
+    const other = [{ id: 'history-0', title: '另一本书的序' }, { id: 'history-1', title: '另一本书的第一章' }]
+    const otherSources = [
+      { id: 'chapter-1', title: '另一本书的序', content: 'x' },
+      { id: 'chapter-2', title: '另一本书的第一章', content: 'y' },
+    ]
+    hook.rerender({ state: { status: 'loading' }, chapters: null, books: other })
+    expect(hook.result.current.notice).toBeNull()
+    hook.rerender({ state: { status: 'ready' }, chapters: otherSources, books: other })
+    expect(openChapter).not.toHaveBeenCalled()
   })
 
   it('不可用：不跳转并给出原因', () => {

@@ -33,6 +33,7 @@ import {
 import { parseCharts, type BookCharts } from '../../charts'
 import { extractJsonObject } from '../../charts/parseCharts'
 import sharedStrings from '../prompts/config/shared-strings.json'
+import { applyChapterExtra } from '../prompts/readingPurpose'
 import { JSON_MODE, QUIZ_FORMAT, RICH_REPAIR_FORMAT, STUDY_KIT_FORMAT, TOC_LEVELS_FORMAT } from './structured'
 import { parseQuiz, parseStudyKit, type Quiz, type StudyChapter, type StudyKit } from '../../study/schema'
 import { getLanguageInstruction } from '../prompts/utils'
@@ -339,7 +340,9 @@ export class AIService {
         ? promptConfig.chapterSummary.fiction || getFictionChapterSummaryPrompt()
         : promptConfig.chapterSummary.nonFiction || getNonFictionChapterSummaryPrompt()
 
-    const prompt = customPrompt?.trim() ? customPrompt : basePrompt
+    // customPrompt 是附加说明（阅读目的 + 补充提示词）：接在默认模板之后，不替换模板
+    // ——旁路、富内容块指南与格式约束因此照常生效
+    const prompt = applyChapterExtra(basePrompt, customPrompt)
     const withHint = opts?.rewriteHint ? `${prompt}\n\n${sharedStrings.rewriteHeader}\n${opts.rewriteHint}` : prompt
     // {{richBlocksGuide}} 在这里预展开：下面按模板长度扣输入预算时要算上它
     return this.generateForLongContent(expandRichGuide(withHint), chapterTitle, chapterContent, outputLanguage, opts)

@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "note": "自写文本（非真书）。expect 列出该章应当被提取出的全部核验项（kind + 总结里的原样文字）与「找到 / 未找到」判定；提取出的项必须与它逐项一致（不多不少）。entities 为章节旁路的实体（规范名 + 别名）。",
+  "cases": [
+    {
+      "id": "numbers-forms",
+      "source": "去年工厂的营收为12,500万元，同比增长了百分之三十。\n员工人数达到一千二百人，其中四成是新人。\n厂区占地４５００平方米，2019年开始建设。\n产品合格率为99.5%，返修率约为千分之八。",
+      "summary": "工厂营收 12500 万元，同比增长 3 成，员工 1200 人，其中 40% 是新人。\n\n厂区 4500 平方米，2019 年动工、2021 年投产；合格率 99.5%，出口额增长了 47%。",
+      "entities": [],
+      "expect": [
+        { "kind": "number", "text": "12500 万", "found": true },
+        { "kind": "number", "text": "3 成", "found": true },
+        { "kind": "number", "text": "1200", "found": true },
+        { "kind": "number", "text": "40%", "found": true },
+        { "kind": "number", "text": "4500", "found": true },
+        { "kind": "number", "text": "2019", "found": true },
+        { "kind": "number", "text": "2021", "found": false },
+        { "kind": "number", "text": "99.5%", "found": true },
+        { "kind": "number", "text": "47%", "found": false }
+      ]
+    },
+    {
+      "id": "numbers-chinese",
+      "source": "老魏在灯塔上已经住了十九年，每天爬一百一十二级台阶。\n这座岛离岸约八万米，岛上的住户不到百分之五是本地人。\n二〇〇三年，灯塔换了新的透镜。",
+      "summary": "老魏守塔 19 年，每天爬 112 级台阶；岛离岸约 8 万米，本地住户不到 5%。灯塔在 2003 年换过透镜，在 1998 年修过一次。\n\n他的十分认真让人敬佩，三心二意从来不是他的作风。",
+      "entities": [],
+      "expect": [
+        { "kind": "number", "text": "19", "found": true },
+        { "kind": "number", "text": "112", "found": true },
+        { "kind": "number", "text": "8 万", "found": true },
+        { "kind": "number", "text": "5%", "found": true },
+        { "kind": "number", "text": "2003", "found": true },
+        { "kind": "number", "text": "1998", "found": false }
+      ]
+    },
+    {
+      "id": "numbers-reverse-forms",
+      "source": "改革之后，产量提高了30%，成本下降了2成。\n项目共投入3.5亿元。",
+      "summary": "产量提高了三成，成本下降了百分之二十，共投入 35000 万元。",
+      "entities": [],
+      "expect": [
+        { "kind": "number", "text": "三成", "found": true },
+        { "kind": "number", "text": "百分之二十", "found": true },
+        { "kind": "number", "text": "35000 万", "found": true }
+      ]
+    },
+    {
+      "id": "quotes",
+      "source": "作者写道：“深睡负责保存，快速眼动负责编织。”\n他又补充说，睡眠不是停工，而是另一种形式的工作。\n最后他提醒读者：一夜不睡的代价，往往要用一周去偿还。",
+      "summary": "> 深睡负责保存，快速眼动负责编织\n\n作者强调睡眠是另一种工作。\n\n> “一夜不睡的代价，往往需要用一周来偿还。”\n\n> 睡得越少的人，越相信自己不需要睡眠。",
+      "entities": [],
+      "expect": [
+        { "kind": "quote", "text": "深睡负责保存，快速眼动负责编织", "found": true },
+        { "kind": "quote", "text": "一夜不睡的代价，往往需要用一周来偿还。", "found": true },
+        { "kind": "quote", "text": "睡得越少的人，越相信自己不需要睡眠。", "found": false }
+      ]
+    },
+    {
+      "id": "entities-aliases",
+      "source": "这一年秋天，补给船上多了一个人。她叫林岚，是气象站派来的观测员。\n老魏起初很不习惯，饭桌对面多了一双筷子。",
+      "summary": "观测员小林来到岛上，守塔人魏德明起初很不习惯；陈主任没有露面。",
+      "entities": [
+        { "name": "林岚", "aliases": ["小林"] },
+        { "name": "魏德明", "aliases": ["老魏"] },
+        { "name": "陈主任", "aliases": [] },
+        { "name": "补给船长", "aliases": ["船长"] }
+      ],
+      "expect": [
+        { "kind": "entity", "text": "小林", "found": true },
+        { "kind": "entity", "text": "魏德明", "found": true },
+        { "kind": "entity", "text": "陈主任", "found": false }
+      ]
+    },
+    {
+      "id": "cross-language",
+      "note": "英文原文 + 中文总结：译出来的引文、中文数字、只有译名的实体无从核验，不出项；阿拉伯数字与别名里的原名照常核验",
+      "source": "Marguerite climbed the two hundred and twelve steps of the lighthouse every night.\nIn 1987 the keeper's log recorded 46 storms, and Captain Hale never came back.",
+      "summary": "玛格丽特每晚爬上灯塔的二百一十二级台阶。1987 年的航海日志记下了 46 场风暴，也记下了 1990 年的大修。\n\n> 他再也没有回来。",
+      "entities": [
+        { "name": "玛格丽特", "aliases": ["Marguerite"] },
+        { "name": "黑尔船长", "aliases": ["Hale"] },
+        { "name": "灯塔", "aliases": [] },
+        { "name": "航海日志", "aliases": ["logbook"] }
+      ],
+      "expect": [
+        { "kind": "number", "text": "1987", "found": true },
+        { "kind": "number", "text": "46", "found": true },
+        { "kind": "number", "text": "1990", "found": false },
+        { "kind": "entity", "text": "玛格丽特", "found": true },
+        { "kind": "entity", "text": "航海日志", "found": false }
+      ]
+    }
+  ]
+}

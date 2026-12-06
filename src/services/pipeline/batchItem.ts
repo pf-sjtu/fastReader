@@ -168,7 +168,9 @@ export async function saveBatchSummary(
   title: string,
   result: BookPipelineResult,
   metadata: BatchMetadata,
-  namingMode: 'auto' | 'numbered'
+  namingMode: 'auto' | 'numbered',
+  /** 本书缓存的配置指纹（`PipelineCache.configFp`）；缺省则不写哈希旁路，云端续跑不会采信本次结果 */
+  configFp?: string
 ): Promise<{ outputPath: string; content: string }> {
   const content = metadataFormatter.formatUnified(
     {
@@ -197,7 +199,7 @@ export async function saveBatchSummary(
     const metaUp = await cloudCacheService.uploadMetaJson(fileName, sidecar)
     if (!metaUp.success) logger.warn('[batch] 章节旁路上传失败:', metaUp.error)
   }
-  await uploadChapterHashes(fileName, result.chapters.filter((ch) => isUsableText(ch.summary)))
+  await uploadChapterHashes(fileName, result.chapters.filter((ch) => isUsableText(ch.summary)), configFp)
   return { outputPath, content }
 }
 

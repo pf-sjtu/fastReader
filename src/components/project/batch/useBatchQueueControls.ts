@@ -5,6 +5,7 @@ import { canRetryBatchItem, useBatchQueueStore } from '../../../stores/batchQueu
 import { useConfigStore } from '../../../stores/configStore'
 import { batchProcessingEngine, assertBatchModeSupported } from '../../../services/batchProcessingEngine'
 import { getBatchItemConfig } from '../batchQueueRunner'
+import type { CostLimit } from '../../../services/batch/costGuard'
 
 export function useBatchQueueControls() {
   const { t } = useTranslation()
@@ -56,10 +57,13 @@ export function useBatchQueueControls() {
     }
   }
 
-  /** 费用上限暂停后：把待处理项（与默认配置）的上限提到 amount 并继续，从被拦下的那本接着跑 */
-  const raiseCostLimit = (amount: number) => {
+  /**
+   * 费用上限暂停后：把待处理项（与默认配置）的上限提到 amount 并继续，从被拦下的那本接着跑。
+   * unit 缺省沿用暂停时的单位；价格未知时横幅会传 'tokens'，改按 token 设限
+   */
+  const raiseCostLimit = (amount: number, nextUnit?: CostLimit['unit']) => {
     const s = store()
-    const unit = s.costPause?.unit
+    const unit = nextUnit ?? s.costPause?.unit
     if (!unit || !(amount > 0)) return
     const costLimit = { unit, amount }
     for (const item of s.queue) {

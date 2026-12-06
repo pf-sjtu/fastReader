@@ -11,6 +11,7 @@ import { Progress } from '@/components/ui/progress'
 import { canRetryBatchItem, isPartialBatchItem, useBatchQueueStore, useBatchProcessingStatus, useBatchStats } from '../../../stores/batchQueueStore'
 import { BatchStatusBadge } from './BatchStatusBadge'
 import { BatchCostPauseBanner } from './BatchCostPauseBanner'
+import type { CostLimit } from '../../../services/batch/costGuard'
 
 export function BatchQueueTab({
   onClearQueue,
@@ -19,7 +20,7 @@ export function BatchQueueTab({
 }: {
   onClearQueue: () => void
   onRetryItem: (id: string) => void
-  onRaiseCostLimit: (amount: number) => void
+  onRaiseCostLimit: (amount: number, unit: CostLimit['unit']) => void
 }) {
   const { t } = useTranslation()
   const { queue, removeFromQueue } = useBatchQueueStore(useShallow((s) => ({ queue: s.queue, removeFromQueue: s.removeFromQueue })))
@@ -106,11 +107,18 @@ export function BatchQueueTab({
                       description={
                         item.error ? (
                           <span className="text-destructive">{item.error}</span>
+                        ) : item.skipReason ? (
+                          <span className="text-warning break-words" data-testid="batch-skip-reason">
+                            {t('preflight.batch.skipped', { reason: item.skipReason })}
+                          </span>
                         ) : item.metadata ? (
                           <>
                             {t('batch.chapterCount', { count: item.metadata.chapterCount })}
                             {!!item.metadata.failedChapters && (
                               <span className="text-warning">{` · ${t('batch.failedChapters', { count: item.metadata.failedChapters })}`}</span>
+                            )}
+                            {!!item.metadata.preflightExcluded && (
+                              <span className="text-warning">{` · ${t('preflight.batch.excluded', { count: item.metadata.preflightExcluded })}`}</span>
                             )}
                             {item.metadata.costRMB ? ` • ¥${item.metadata.costRMB.toFixed(2)}` : ''}
                           </>

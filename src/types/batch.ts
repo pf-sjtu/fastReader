@@ -25,7 +25,11 @@ export interface BatchProcessingResult {
   content?: string
   /** 已有完整缓存而跳过 */
   skipped?: boolean
+  /** 提取预检整书阻断而跳过时的可见原因（规则名 + 数值），队列行直接显示 */
+  skipReason?: string
   metadata?: {
+    /** 提取预检从默认选章里去掉的章数（空章 / 乱码章） */
+    preflightExcluded?: number
     chapterCount: number
     processedChapters: number
     skippedChapters: number
@@ -46,6 +50,8 @@ export interface BatchProcessingResult {
   fatal?: boolean
   /** 逐书预估超过费用上限：这本书没有开始调用模型，调用方应放回待处理并暂停队列 */
   costBlock?: CostPause
+  /** 失败 / 停止时这次尝试已消耗的量（模型已计费）；费用上限照样累计 */
+  spentOnFailure?: { rmb: number; tokens: number }
 }
 
 /** 批量处理汇总结果 */

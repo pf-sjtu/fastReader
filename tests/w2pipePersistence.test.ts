@@ -147,7 +147,10 @@ describe('createLocalPipelineCache：版本化键', () => {
       'fiction'
     )
     expect(t2).toMatchObject({ summary: 'F', mindmap: 'M', combined_mindmap: 'C', connections: 'X', overall_summary: 'O' })
-    expect(resolvePromptTemplates(null, 'non-fiction', '我的').summary).toBe('我的')
+    // 附加说明接在模板之后，不替换模板
+    const withExtra = resolvePromptTemplates(null, 'non-fiction', '我的').summary
+    expect(withExtra.endsWith('我的')).toBe(true)
+    expect(withExtra.length).toBeGreaterThan(resolvePromptTemplates(null, 'non-fiction').summary.length)
     expect(resolvePromptTemplates({ chapterSummary: { fiction: 'F', nonFiction: 'N' } } as never, 'non-fiction').summary).toBe('N')
   })
 })

@@ -56,6 +56,8 @@ export interface ProcessingMetadata {
   skippedChapters?: number
   selectedChapterCount?: number
   isPartial?: boolean
+  /** 阅读目的预设 id（skim/argument/action/critique）；不指定时省略 */
+  readingPurpose?: string
 }
 
 

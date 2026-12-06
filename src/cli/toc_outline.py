@@ -9,7 +9,7 @@ Mobi 转 EPUB 的 NCX 常把「部 / 章 / 节」摊平在同一层。按标题�
 
 CLI 不镜像网页的 LLM 层级判定：无人值守、每本书多一次模型调用不在预期内，且网页的 LLM 结果只缓存在本机。
 拿不准的书（llm_candidate）按算法能给出的结果处理，调用方负责告警。
-契约夹具：tests/fixtures/toc-outline/cases.json（网页 tests/services/tocOutlineParity.test.ts 也读它）。
+契约夹具：tests/fixtures/toc-outline/cases.json（网页 tests/services/epubTocParity.test.ts 也读它）。
 """
 
 import math

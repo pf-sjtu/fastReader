@@ -235,17 +235,18 @@ describe('流水线：旁路、清理、一次定向重写、实体表', () => {
     ).rejects.toThrow()
   })
 
-  it('自定义提示词：不清理（保留标题）、不判质量、不重写', async () => {
-    const calls: unknown[] = []
-    const { ai } = makeAI([])
-    ;(ai.summarizeChapter as ReturnType<typeof vi.fn>).mockImplementation(async (...args: unknown[]) => {
-      calls.push(args[5])
-      return '# 我要的标题\n一句话。'
+  it('补充提示词只是附加说明：清理、质量闸与定向重写照常（与无补充时一致）', async () => {
+    const { ai, calls } = makeAI(['太短' + meta('A'), body + meta('A')])
+    const r = await runBookPipeline({
+      chapters: [chapters[0]], mode: 'summary', ai, bookTitle: '书', bookType: 'non-fiction', concurrency: 1,
+      cache: null as never, customPrompt: '侧重管理实践', readingPurpose: 'action',
     })
-    const r = await runBookPipeline({ chapters: [chapters[0]], mode: 'summary', ai, bookTitle: '书', bookType: 'non-fiction', concurrency: 1, cache: null as never, customPrompt: '一句话概括' })
-    expect(calls).toHaveLength(1)
-    expect(r.chapters[0].summary).toBe('# 我要的标题\n一句话。')
-    expect(r.chapters[0].quality).toBeUndefined()
+    expect(calls.filter((c) => c.hint)).toHaveLength(1)
+    // 发给模型的附加说明：预设在前、自定义在后
+    const extra = (ai.summarizeChapter as ReturnType<typeof vi.fn>).mock.calls[0][4] as string
+    expect(extra).toContain('实操清单')
+    expect(extra.endsWith('侧重管理实践')).toBe(true)
+    expect(r.chapters[0].meta?.entities[0].name).toBe('A')
   })
 
   it('旁路缺失（模型没按格式）不触发重写，也不使该章失败', async () => {

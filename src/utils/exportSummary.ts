@@ -17,6 +17,8 @@ export interface BuildSummaryMarkdownOptions {
   chapterDetectionMode?: string
   chapterNamingMode?: 'auto' | 'numbered'
   epubTocDepth?: number
+  /** 阅读目的预设 id；'none' / 缺省时文件头不写 */
+  readingPurpose?: string
   /** 是否做渲染前清洗（默认 true） */
   prepareForRender?: boolean
 }
@@ -45,6 +47,7 @@ export function buildSummaryMarkdown(options: BuildSummaryMarkdownOptions): stri
     chapterDetectionMode = 'normal',
     chapterNamingMode = 'auto',
     epubTocDepth,
+    readingPurpose,
     prepareForRender = true,
   } = options
 
@@ -87,6 +90,7 @@ export function buildSummaryMarkdown(options: BuildSummaryMarkdownOptions): stri
     chapterCount: bookSummary.chapters.length,
     originalCharCount,
     processedCharCount,
+    readingPurpose,
   })
 
   let markdownContent = metadataFormatter.formatUnified(

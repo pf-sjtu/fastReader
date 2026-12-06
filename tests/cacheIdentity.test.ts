@@ -175,11 +175,11 @@ describe('以云端结果续跑', () => {
     { ...chs[2], summary: '【处理失败】boom' },
   ]
 
-  async function seedCloud(model = 'm') {
-    const hashes = await buildChapterHashes(done)
+  async function seedCloud(config = 'cfg') {
+    const hashes = await buildChapterHashes(done, config)
     const md = formatUnifiedMarkdown(
       { title: '书', author: '', chapters: done.map((c) => ({ id: c.id, title: c.title, summary: c.summary })), overallSummary: '', connections: '', charts: null },
-      generateMetadata({ fileName: 'a.epub', model, chapterDetectionMode: 'normal', selectedChapters: [1, 2, 3], chapterCount: 3, originalCharCount: 1, processedCharCount: 1 }),
+      generateMetadata({ fileName: 'a.epub', model: 'm', chapterDetectionMode: 'normal', selectedChapters: [1, 2, 3], chapterCount: 3, originalCharCount: 1, processedCharCount: 1 }),
       'auto'
     )
     const sidecar = JSON.stringify(buildMetaSidecar(done.filter((c) => !c.summary.startsWith('【'))))
@@ -197,17 +197,22 @@ describe('以云端结果续跑', () => {
   })
 
   it('哈希旁路：序号按写入 MD 的章（占位章不占位），解析往返一致', async () => {
-    const f = (await buildChapterHashes(done))!
+    const f = (await buildChapterHashes(done, 'cfg'))!
     expect(f.count).toBe(2)
+    expect(f.config).toBe('cfg')
     expect(f.chapters.map((c) => c.index)).toEqual([0, 1])
     expect(parseChapterHashes(JSON.stringify(f))).toEqual(f)
     expect(parseChapterHashes('坏')).toBeNull()
     expect(parseChapterHashes(JSON.stringify({ ...f, version: 9 }))).toBeNull()
+    // v1（只能比模型名）与缺配置指纹的一律不采信
+    const { config: _drop, ...noConfig } = f
+    expect(parseChapterHashes(JSON.stringify({ ...noConfig, version: 1 }))).toBeNull()
+    expect(parseChapterHashes(JSON.stringify(noConfig))).toBeNull()
     expect(getChapterHashPath('书.epub')).toMatch(/\.hash\.json$/)
   })
 
   it('matchCloudChapters：章节数不符整体不采信；失败 / 空章不采用', async () => {
-    const f = (await buildChapterHashes(done))!
+    const f = (await buildChapterHashes(done, 'cfg'))!
     expect(matchCloudChapters(f, [{ title: 'a', summary: 'x' }]).size).toBe(0)
     const m = matchCloudChapters(f, [{ title: 'a', summary: '【处理失败】x' }, { title: 'b', summary: 'ok' }])
     expect([...m.values()].map((v) => v.summary)).toEqual(['ok'])
@@ -215,7 +220,7 @@ describe('以云端结果续跑', () => {
 
   it('换设备续跑：本机无缓存，前两章采用云端（含旁路），失败章仍要处理', async () => {
     await seedCloud()
-    const resume = await loadCloudResume('a.epub', 'm')
+    const resume = await loadCloudResume('a.epub', 'cfg')
     expect(resume?.size).toBe(2)
     const store = memStore()
     const base = (await createLocalPipelineCache(ctx({ bookId: 'B' }), store))!
@@ -231,29 +236,59 @@ describe('以云端结果续跑', () => {
 
   it('原文已变：标题相同、正文不同 -> 不采用云端旧结果', async () => {
     await seedCloud()
-    const resume = await loadCloudResume('a.epub', 'm')
+    const resume = await loadCloudResume('a.epub', 'cfg')
     const cache = withCloudResume((await createLocalPipelineCache(ctx({ bookId: 'B2' }), memStore()))!, resume, 'B2')!
     expect(await cache.getChapter('summary', { ...chs[0], content: '改过的正文'.repeat(20) })).toBeNull()
     expect(await chapterContentHash('第一章', chs[0].content)).toBeTruthy()
   })
 
-  it('模型不同 -> 不采信云端；云端读取失败 / 抛异常 -> null 不阻塞', async () => {
-    await seedCloud('other-model')
-    expect(await loadCloudResume('a.epub', 'm')).toBeNull()
+  it('配置指纹不同 -> 不采信云端；云端读取失败 / 抛异常 -> null 不阻塞', async () => {
+    await seedCloud('other-config')
+    expect(await loadCloudResume('a.epub', 'cfg')).toBeNull()
     webdavMock.getFileContents.mockResolvedValue({ success: false, error: 'down' })
-    expect(await loadCloudResume('a.epub', 'm')).toBeNull()
+    expect(await loadCloudResume('a.epub', 'cfg')).toBeNull()
     webdavMock.getFileContents.mockRejectedValue(new Error('net'))
-    expect(await loadCloudResume('a.epub', 'm')).toBeNull()
+    expect(await loadCloudResume('a.epub', 'cfg')).toBeNull()
+  })
+
+  it('配置指纹与本机章节键同口径：同配置相同；换模型 / 提示词 / 语言 / 书籍类型 / 补充说明都不同（复核回归）', async () => {
+    const fp = async (over: Partial<LocalCacheContext>) =>
+      (await createLocalPipelineCache(ctx(over), memStore()))!.configFp
+    const base = await fp({})
+    expect(base).toBeTruthy()
+    expect(await fp({ bookId: '另一本书' })).toBe(base)
+    for (const over of [
+      { modelId: 'openai:gpt-5' },
+      { outputLanguage: 'en' as const },
+      { bookType: 'fiction' as const },
+      { customPrompt: '多讲案例' },
+      { promptConfig: { chapterSummary: { nonFiction: '自定义模板', fiction: '' } } },
+    ] as Partial<LocalCacheContext>[]) {
+      expect(await fp(over)).not.toBe(base)
+    }
+  })
+
+  it('换提示词后重跑：云端旧结果不命中、也不写进新配置的本机缓存（复核回归）', async () => {
+    const oldCfg = (await createLocalPipelineCache(ctx({ bookId: 'B4' }), memStore()))!.configFp!
+    await seedCloud(oldCfg)
+    const store = memStore()
+    const fresh = (await createLocalPipelineCache(ctx({ bookId: 'B4', customPrompt: '多讲案例' }), store))!
+    const resume = await loadCloudResume('a.epub', fresh.configFp!)
+    expect(resume).toBeNull()
+    const cache = withCloudResume(fresh, resume, 'B4')!
+    expect(await cache.getChapter('summary', chs[0])).toBeNull()
+    // 同配置仍可续跑
+    expect((await loadCloudResume('a.epub', oldCfg))?.size).toBe(2)
   })
 
   it('旧存档（没有哈希旁路）-> null', async () => {
     webdavMock.getFileContents.mockResolvedValue({ success: false, error: '404' })
-    expect(await loadCloudResume('a.epub', 'm')).toBeNull()
+    expect(await loadCloudResume('a.epub', 'cfg')).toBeNull()
   })
 
   it('本机缓存优先；清缓存后本会话不再用云端顶回来', async () => {
     await seedCloud()
-    const resume = await loadCloudResume('a.epub', 'm')
+    const resume = await loadCloudResume('a.epub', 'cfg')
     const store = memStore()
     const base = (await createLocalPipelineCache(ctx({ bookId: 'B3' }), store))!
     await base.setChapter('summary', chs[0], joinChapterMeta('本机版', null))
@@ -265,9 +300,13 @@ describe('以云端结果续跑', () => {
 
   it('uploadChapterHashes：写到旁路路径；上传失败不抛', async () => {
     webdavMock.uploadFile.mockResolvedValue({ success: true })
-    await uploadChapterHashes('a.epub', done)
+    await uploadChapterHashes('a.epub', done, 'cfg')
     expect(webdavMock.uploadFile.mock.calls[0][0]).toMatch(/\.hash\.json$/)
+    expect(JSON.parse(webdavMock.uploadFile.mock.calls[0][1]).config).toBe('cfg')
+    // 没有配置指纹（本机缓存不可用）不写：写了也证明不了是同一配置
+    await uploadChapterHashes('a.epub', done, undefined)
+    expect(webdavMock.uploadFile).toHaveBeenCalledTimes(1)
     webdavMock.uploadFile.mockRejectedValue(new Error('x'))
-    await expect(uploadChapterHashes('a.epub', done)).resolves.toBeUndefined()
+    await expect(uploadChapterHashes('a.epub', done, 'cfg')).resolves.toBeUndefined()
   })
 })

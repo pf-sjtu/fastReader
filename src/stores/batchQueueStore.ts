@@ -19,9 +19,13 @@ export interface BatchQueueItem {
   status: QueueItemStatus
   progress: number // 0-100
   error?: string
+  /** 被跳过的原因（提取预检整书阻断等）；已有缓存而跳过时为空。随队列一起写回服务端，刷新后仍可见 */
+  skipReason?: string
   endTime?: string
   /** 已自动重试的次数（无人值守时，瞬时失败——网络/限流/上游 5xx——自动再排一次） */
   attempts?: number
+  /** 失败 / 被重试的那几次尝试已消耗的量，逐次累加、重试或重跑都不清零（费用上限计入） */
+  failedSpend?: { rmb: number; tokens: number }
   /** 每次入队的独立配置，追加其他书或刷新页面后仍使用原配置。 */
   config?: BatchProcessingConfig
   metadata?: {
@@ -29,6 +33,8 @@ export interface BatchQueueItem {
     processedChapters?: number
     skippedChapters?: number
     failedChapters?: number
+    /** 提取预检从默认选章里去掉的章数 */
+    preflightExcluded?: number
     isPartial?: boolean
     startTime?: string
     endTime?: string
@@ -106,7 +112,7 @@ export interface BatchProcessingState {
   /** 失败但还有重试额度时调用：放回队尾等待重跑，不计入失败数 */
   requeueItem: (id: string, error: string) => void
   retryItem: (id: string) => void
-  markItemSkipped: (id: string) => void
+  markItemSkipped: (id: string, reason?: string) => void
   nextItem: () => void
   getNextPendingItem: () => BatchQueueItem | null
   getCurrentItem: () => BatchQueueItem | null
@@ -339,6 +345,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
                   status: 'completed' as QueueItemStatus,
                   progress: 100,
                   error: undefined,
+                  skipReason: undefined,
                   endTime: new Date().toISOString(),
                   metadata: { ...i.metadata, ...metadata }
                 }
@@ -410,6 +417,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
             progress: 0,
             attempts: 0,
             error: undefined,
+            skipReason: undefined,
             endTime: undefined,
             metadata: undefined,
           }
@@ -420,7 +428,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
       },
 
       // 标记项跳过
-      markItemSkipped: (id) => {
+      markItemSkipped: (id, reason) => {
         set((state) => {
           const item = state.queue.find((i) => i.id === id)
           if (!item) return state
@@ -431,6 +439,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
                   ...i,
                   status: 'skipped' as QueueItemStatus,
                   error: undefined,
+                  skipReason: reason ?? i.skipReason,
                   endTime: new Date().toISOString()
                 }
               : i

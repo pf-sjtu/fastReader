@@ -22,6 +22,7 @@ from .checkpoint import ChapterCheckpoint
 from .formatter import ResultFormatter, build_metadata
 from .logger import Logger
 from .chapter_extractor import ChapterExtractorFactory, Chapter
+from .preflight import block_reason, format_of, run_preflight, summary_line
 from .models import BookFile, BatchResult, ProcessingResult
 from . import batch_report
 from .chapter_summarizer import (
@@ -257,7 +258,12 @@ class BatchProcessor:
                 book_result = ProcessingResult(success=False, book_name=book.name, error=f"处理异常: {e}")
 
             book_time = time.time() - book_start_time
-            if book_result.success:
+            preflight_skip = (book_result.metadata or {}).get("preflight_skip") if book_result.success else None
+            if preflight_skip:
+                result.skipped += 1
+                result.skipped_books.append({"name": book.name, "reason": preflight_skip})
+                self._log_progress(log_file, f"跳过 {tag}: {book.name} - 提取预检未通过：{preflight_skip}")
+            elif book_result.success:
                 result.success += 1
                 result.total_cost_usd += book_result.cost_usd
                 result.total_cost_cny += book_result.cost_cny
@@ -359,6 +365,17 @@ class BatchProcessor:
                 return ProcessingResult(success=True, book_name=book.name,
                                         processing_time=time.time() - start_time)
 
+            # 3.5 提取预检（只判断，不改章节文本，也不删章：断点按章节下标记账）；整书阻断则跳过，原因进批量报告
+            report = self._run_preflight(book.name, chapters)
+            if report is not None:
+                reason = block_reason(report)
+                if reason:
+                    print(f"\n⏭️  提取预检未通过，跳过: {reason}")
+                    return ProcessingResult(success=True, book_name=book.name, metadata={"preflight_skip": reason},
+                                            processing_time=time.time() - start_time)
+                if report.findings:
+                    print(f"   ⚠️  预检提示: {summary_line(report)}")
+
             # 4. 章节摘要
             print(f"\n🤖 正在调用 AI 处理（并发 {self.config.batch.concurrency}）...")
             outcomes, checkpoint = self._summarize_chapters(book, chapters, checkpoint)
@@ -459,7 +476,60 @@ class BatchProcessor:
             return None
 
     def _generate_report(self, result: BatchResult):
-        batch_report.generate_report(self.config, result, self.provider_name, self.model_name)
+        report_file = batch_report.generate_report(self.config, result, self.provider_name, self.model_name)
+        if result.skipped_books:
+            # 预检跳过的书：书名 + 原因两列（原报告生成函数只写失败列表，这里追加一节）
+            lines = ["\n## 预检跳过列表\n", "| 书名 | 原因 |", "| --- | --- |"]
+            lines += [f"| {b['name']} | {b['reason']} |" for b in result.skipped_books]
+            with open(report_file, "a", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+            print("\n⏭️  预检跳过:")
+            for b in result.skipped_books:
+                print(f"   - {b['name']}: {b['reason']}")
+
+    def _run_preflight(self, book_name: str, chapters: list[Chapter]):
+        """预检；本身出错只记日志并返回 None（照原流程继续），绝不挡路"""
+        try:
+            return run_preflight(
+                [{"title": c.title, "content": c.content} for c in chapters], format_of(book_name)
+            )
+        except Exception as e:
+            self.logger.warning(f"提取预检未完成: {e}")
+            return None
+
+    def preflight_queue(self, books: list[BookFile]) -> list[tuple[BookFile, str]]:
+        """--dry-run：逐本下载并提取，输出预检结论。不调模型、不写 output/（临时文件用完即删）"""
+        self._temp_dir = tempfile.mkdtemp(prefix="fastreader_preflight_")
+        rows: list[tuple[BookFile, str]] = []
+        proc = self.config.processing
+        try:
+            for i, book in enumerate(books, 1):
+                local_path = self._download_book(book)
+                if not local_path:
+                    line = "下载失败"
+                else:
+                    try:
+                        extractor = ChapterExtractorFactory.create(
+                            local_path, proc.chapterDetectionMode, proc.epubTocDepth,
+                            toc_restructure=proc.epubTocRestructure,
+                            skip_non_essential=proc.skipNonEssentialChapters)
+                        chapters = extractor.extract(local_path).chapters
+                        report = self._run_preflight(book.name, chapters)
+                        line = "预检未完成" if report is None else (
+                            "未提取到任何章节" if not chapters else summary_line(report))
+                    except Exception as e:
+                        line = f"提取失败: {e}"
+                    finally:
+                        try:
+                            os.remove(local_path)
+                        except OSError:
+                            pass
+                print(f"   {i:3d}/{len(books)}  {book.name}  →  {line}")
+                rows.append((book, line))
+            return rows
+        finally:
+            shutil.rmtree(self._temp_dir, ignore_errors=True)
+            self._temp_dir = None
 
     def _format_time(self, seconds: float) -> str:
         return batch_report.format_time(seconds)

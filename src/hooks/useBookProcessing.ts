@@ -27,6 +27,8 @@ import { useBookSteps } from './useBookSteps'
 import { useProcessingRun } from './useProcessingRun'
 import { useReaderPanel } from './useReaderPanel'
 import { useSourceFetch } from './useSourceFetch'
+import { useReadingPurposeStore } from '@/stores/readingPurposeStore'
+import { isReadingPurposeId } from '@/services/prompts/readingPurpose'
 
 // 类型已迁到 src/types/book.ts，这里保留导出兼容既有引用
 export type { Chapter, BookSummary, BookMindMap, ProcessingMode } from '@/types/book'
@@ -126,6 +128,7 @@ export function useBookProcessing() {
     setBookSummary(null)
     setBookMindMap(null)
     setCustomPrompt('')
+    useReadingPurposeStore.getState().setActivePurpose('none')
     resetTokenUsage()
   }, [resetRun, resetCharts, resetFile, resetSource, resetPanel, resetTokenUsage])
 
@@ -191,6 +194,9 @@ export function useBookProcessing() {
   const applyLoadedBook = useCallback(
     async (loaded: LoadedCloudBook, fileName: string | null, model: string) => {
       setBookSummary(loaded.summary)
+      // 当前结果按哪个目的生成：以文件头为准，否则再同步会把上一本书的目的写到这本头上
+      const purpose = loaded.metadata?.readingPurpose
+      useReadingPurposeStore.getState().setActivePurpose(isReadingPurposeId(purpose) ? purpose : 'none')
       if (loaded.notices.includes('chartsParseFailed')) toast.warning(t('cloudCache.chartsParseFailed'))
       if (loaded.notices.includes('partial')) toast.warning(t('cloudCache.partialLoaded'))
       await persistLoadedBook(loaded, {
@@ -408,6 +414,7 @@ export function useBookProcessing() {
     extractingChapters: book.extractingChapters,
     pdfImport: book.pdfImport,
     cancelPdfImport: book.cancelPdfImport,
+    preflight: book.preflight,
     progress: run.progress,
     currentStep: run.currentStep,
     currentProcessingChapter: run.currentProcessingChapter,

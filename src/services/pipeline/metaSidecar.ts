@@ -10,6 +10,7 @@ import { chapterHash } from '@/services/source/chapterHash'
 import { titlesCompatible } from '@/services/source/chapterMatch'
 import type { SourceRef } from '@/services/source/mapping'
 import type { Chapter } from '@/types/book'
+import { isPlaceholderText } from '@/utils/resultStatus'
 
 export const META_SIDECAR_VERSION = 1
 
@@ -32,23 +33,32 @@ export interface MetaSidecar {
   chapters: MetaSidecarEntry[]
 }
 
-type SidecarChapter = Pick<Chapter, 'title'> & Partial<Pick<Chapter, 'id' | 'meta' | 'content' | 'processed'>>
+type SidecarChapter = Pick<Chapter, 'title'> &
+  Partial<Pick<Chapter, 'id' | 'meta' | 'content' | 'processed' | 'summary'>> & { source?: SourceRef }
 
-/** 刚处理完的章 id 是原文章 id（`chapter-N`）且带正文；云端 / 历史加载的章没有，不写 source */
+/**
+ * 刚处理完的章 id 是原文章 id（`chapter-N`）且带正文，按内容算 source；
+ * 云端 / 历史加载的章没有正文，沿用加载时从旧旁路挂上的 source（否则再同步会把它抹掉）
+ */
 function sourceOf(c: SidecarChapter): SourceRef | undefined {
-  if (!c.id || !c.content || c.processed === false || /^(cloud|history)-\d+$/.test(c.id)) return undefined
+  if (!c.id || !c.content || c.processed === false || /^(cloud|history)-\d+$/.test(c.id)) return c.source
   return { id: c.id, hash: chapterHash(c.title, c.content) }
 }
 
-/** 所有章都写条目（有旁路带 meta，有原文章标识带 source）；一条都没有时返回 null（调用方据此跳过上传，不写空文件） */
+/**
+ * 有旁路的章带 meta、有原文章标识的章带 source；一条都没有时返回 null（调用方据此跳过上传，不写空文件）。
+ * 序号与章节总数按「写入云端 MD 的章」计——与 `formatUnifiedMarkdown` 同一过滤（失败 / 跳过占位章不写进 MD），
+ * 否则中间有一章失败时后面的序号整体错位，source 会以最高可信的哈希级指到错的原文章
+ */
 export function buildMetaSidecar(chapters: ReadonlyArray<SidecarChapter>): MetaSidecar | null {
-  const entries = chapters.flatMap((c, index): MetaSidecarEntry[] => {
+  const written = chapters.filter((c) => !isPlaceholderText(c.summary))
+  const entries = written.flatMap((c, index): MetaSidecarEntry[] => {
     const source = sourceOf(c)
     if (!c.meta && !source) return []
     return [{ index, title: c.title, ...(c.meta ? { meta: c.meta } : {}), ...(source ? { source } : {}) }]
   })
   if (!entries.length) return null
-  return { version: META_SIDECAR_VERSION, count: chapters.length, chapters: entries }
+  return { version: META_SIDECAR_VERSION, count: written.length, chapters: entries }
 }
 
 function coerceSource(raw: unknown): SourceRef | undefined {

@@ -14,10 +14,16 @@ import { sha256Hex } from './cacheKeys'
 import { applyMetaSidecar, parseMetaSidecar } from './metaSidecar'
 import type { ChapterInput, PipelineCache } from './bookPipeline'
 
-export const CHAPTER_HASH_VERSION = 1
+/** v2 起带 `config`；v1（只能比模型名）一律不采信 */
+export const CHAPTER_HASH_VERSION = 2
 
 export interface ChapterHashFile {
   version: number
+  /**
+   * 生成这些结果时的 summary 配置指纹（与本机章节缓存键同一组参数：模型 + 提示词哈希 + 语言 + 书籍类型，
+   * 见 `PipelineCache.configFp`）。不一致说明用户换了配置，云端旧结果不能当命中
+   */
+  config: string
   /** 写入时 MD 里的章节总数；读取时 MD 章节数不同说明云端被改过，整体不采信 */
   count: number
   chapters: Array<{ index: number; title: string; hash: string }>
@@ -30,27 +36,35 @@ export function chapterContentHash(title: string, content: string): Promise<stri
 
 /** 序号按「写入 MD 的章节列表」（过滤占位后）计，与 formatUnifiedMarkdown 的过滤一致 */
 export async function buildChapterHashes(
-  chapters: ReadonlyArray<{ title: string; content?: string; summary?: string }>
+  chapters: ReadonlyArray<{ title: string; content?: string; summary?: string }>,
+  config: string
 ): Promise<ChapterHashFile | null> {
   const written = chapters.filter((ch) => !isPlaceholderText(ch.summary))
   const entries: ChapterHashFile['chapters'] = []
   for (const [index, ch] of written.entries()) {
     if (ch.content) entries.push({ index, title: ch.title, hash: await chapterContentHash(ch.title, ch.content) })
   }
-  return entries.length ? { version: CHAPTER_HASH_VERSION, count: written.length, chapters: entries } : null
+  return entries.length ? { version: CHAPTER_HASH_VERSION, config, count: written.length, chapters: entries } : null
 }
 
 export function parseChapterHashes(text: string | null | undefined): ChapterHashFile | null {
   if (!text?.trim()) return null
   try {
     const raw = JSON.parse(text) as Partial<ChapterHashFile> | null
-    if (!raw || raw.version !== CHAPTER_HASH_VERSION || !Array.isArray(raw.chapters) || !Number.isInteger(raw.count)) {
+    if (
+      !raw ||
+      raw.version !== CHAPTER_HASH_VERSION ||
+      typeof raw.config !== 'string' ||
+      !raw.config ||
+      !Array.isArray(raw.chapters) ||
+      !Number.isInteger(raw.count)
+    ) {
       return null
     }
     const chapters = raw.chapters.filter(
       (c) => Number.isInteger(c?.index) && c.index >= 0 && typeof c.hash === 'string' && typeof c.title === 'string'
     )
-    return { version: CHAPTER_HASH_VERSION, count: raw.count as number, chapters }
+    return { version: CHAPTER_HASH_VERSION, config: raw.config, count: raw.count as number, chapters }
   } catch {
     return null
   }
@@ -60,13 +74,18 @@ export function getChapterHashPath(fileName: string): string {
   return cloudCacheService.getMetaCacheFilePath(fileName).replace(/\.meta\.json$/i, '.hash.json')
 }
 
-/** 上传哈希旁路；失败只记日志（锦上添花，不影响主流程） */
+/**
+ * 上传哈希旁路；失败只记日志（锦上添花，不影响主流程）。
+ * 没有配置指纹（本机缓存不可用）就不写：写了也无法证明是同一配置，读的一方会拒收
+ */
 export async function uploadChapterHashes(
   fileName: string,
-  chapters: ReadonlyArray<{ title: string; content?: string; summary?: string }>
+  chapters: ReadonlyArray<{ title: string; content?: string; summary?: string }>,
+  config: string | undefined
 ): Promise<void> {
+  if (!config) return
   try {
-    const file = await buildChapterHashes(chapters)
+    const file = await buildChapterHashes(chapters, config)
     if (!file) return
     const up = await webdavService.uploadFile(getChapterHashPath(fileName), JSON.stringify(file))
     if (!up.success) logger.warn('[cloudResume] 章节哈希上传失败:', up.error)
@@ -99,18 +118,17 @@ export function matchCloudChapters(
 }
 
 /**
- * 读云端结果；任何失败（未启用 / 无存档 / 读不到 / 模型不同）都返回 null，不抛。
- * 模型不同不采信：换模型意味着用户想要另一份结果
+ * 读云端结果；任何失败（未启用 / 无存档 / 读不到 / 配置不同）都返回 null，不抛。
+ * 配置指纹不同不采信：换模型、提示词、语言或书籍类型都意味着用户想要另一份结果
  */
-export async function loadCloudResume(fileName: string, model: string): Promise<CloudResume | null> {
+export async function loadCloudResume(fileName: string, config: string): Promise<CloudResume | null> {
   try {
     const hashText = await webdavService.getFileContents(getChapterHashPath(fileName), 'text')
     const hashes = hashText.success && hashText.data != null ? parseChapterHashes(String(hashText.data)) : null
-    if (!hashes) return null
+    if (!hashes || hashes.config !== config) return null
     const md = await webdavService.getFileContents(cloudCacheService.getCacheFilePath(fileName), 'text')
     if (!md.success || md.data == null) return null
     const parsed = cloudCacheService.parseUnifiedContent(String(md.data))
-    if (!parsed.metadata?.model || parsed.metadata.model !== model) return null
     const sidecar = parseMetaSidecar(await cloudCacheService.readMetaJson(fileName))
     const chapters = applyMetaSidecar(
       parsed.chapters.map((c) => ({ ...c, meta: undefined as ChapterMeta | undefined })),

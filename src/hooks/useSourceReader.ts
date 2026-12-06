@@ -115,6 +115,20 @@ export function useSourceReader({ results, extractedChapters, sourceState, openC
     [gate, run]
   )
 
+  /*
+   * 换书时丢掉排队的请求：排队的是「上一本书的 cloud-N」，下一本书就绪时按同一个 id 会打开另一本书的同序号章。
+   * 书身份取结果章的 id + 标题序列（换书必变，同一本书流式追加结果时只在加载外发生，不影响排队）。
+   * 必须声明在下面「就绪后执行排队请求」之前：同一次提交里先清再执行。
+   */
+  const bookSig = useMemo(() => results.map((r) => `${r.id}\u0001${r.title}`).join('\u0002'), [results])
+  const lastSig = useRef(bookSig)
+  useEffect(() => {
+    if (lastSig.current === bookSig) return
+    lastSig.current = bookSig
+    pending.current = null
+    setNotice(null)
+  }, [bookSig])
+
   // 加载完成后执行排队的请求；加载失败则改为说明原因
   useEffect(() => {
     const job = pending.current

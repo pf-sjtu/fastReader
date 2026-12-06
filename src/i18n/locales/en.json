@@ -59,8 +59,8 @@
     "totalChapters": "Total {{count}} chapters",
     "selectedChapters": "{{count}} chapters selected",
     "customPrompt": "Custom Prompt",
-    "customPromptPlaceholder": "Enter custom prompt here, it will be appended to AI requests...",
-    "customPromptDescription": "Optional: Add custom prompt to guide AI to generate content that better meets your needs",
+    "customPromptPlaceholder": "e.g. Focus on management practice. This is appended after the default prompt and does not replace it",
+    "customPromptDescription": "Optional: add your own emphasis. It is appended after the default prompt (output format, chapter metadata and quality checks still apply) and stacks with the reading purpose above. Different notes are cached separately.",
     "startProcessing": "Start Processing",
     "processing": "Processing...",
     "apiKeyRequired": "Please enter API Key in configuration first",
@@ -1589,6 +1589,79 @@
       "sources": "Sources:",
       "placeholder": "Ask this book (Enter to send, Shift+Enter for newline)",
       "send": "Send"
+    }
+  },
+  "preflight": {
+    "rule": {
+      "empty": "Empty",
+      "tooShort": "Too short",
+      "garbled": "Garbled",
+      "cjkSpaced": "Spaced-out text",
+      "garbledBook": "Book is garbled",
+      "cjkSpacedBook": "Text broken up by spaces",
+      "repeatedHeader": "Repeated header/footer",
+      "noSplit": "Not split into chapters",
+      "extremeLength": "Extreme chapter length",
+      "overSplit": "Over-split",
+      "scanned": "Looks scanned"
+    },
+    "unit": {
+      "chars": "{{n}} chars",
+      "words": "{{n}} words",
+      "count": "{{n}} times"
+    },
+    "value": {
+      "emptyPages": "{{value}} of pages empty",
+      "avgChars": "text pages average {{value}}",
+      "threshold": "threshold {{value}}"
+    },
+    "incomplete": "Preflight did not finish; you can still process as usual.",
+    "blockedTitle": "Extraction preflight: better not to process this book yet",
+    "warnTitle": "Extraction preflight: some issues found",
+    "chapterFlagged": "{{count}} chapters flagged; empty and garbled chapters are unchecked by default and can be re-checked.",
+    "headerLines": "Matched lines: {{lines}}",
+    "confirmTitle": "Preflight advises against processing this book",
+    "confirmBody": "Continuing sends problematic text to the model. You pay the same, and the result will likely be unusable. Ignore and continue?",
+    "confirmBack": "Go back",
+    "confirmIgnore": "Ignore and continue",
+    "excludedEstimate": "Preflight excluded {{count}} chapters, about {{tokens}} tokens",
+    "batch": {
+      "allExcluded": "All default-selected chapters are empty or garbled; skipped",
+      "skipped": "Skipped by preflight: {{reason}}",
+      "excluded": "{{count}} chapters excluded by preflight"
+    }
+  },
+  "readingPurpose": {
+    "label": "Reading purpose",
+    "none": "Unspecified",
+    "skim": "Skim",
+    "argument": "Argument structure",
+    "action": "Action checklist",
+    "critique": "Critical reading",
+    "hint": "Unspecified: extract the default way. A purpose appends a matching emphasis to every chapter; changing it regenerates chapters.",
+    "desc": {
+      "skim": "Keep core conclusions and key points; compress setup and examples.",
+      "argument": "Reconstruct the author's claims, premises, evidence and reasoning chain.",
+      "action": "Turn the chapter into methods, steps and cautions you can follow.",
+      "critique": "Besides the summary, flag assumptions, evidence strength and gaps."
+    },
+    "badge": "Purpose: {{purpose}}"
+  },
+  "traceback": {
+    "viewSource": "View source",
+    "findSummary": "Find in summary",
+    "unverified": {
+      "count": "{{count}} item(s) not found in the source",
+      "hint": "These quotes, numbers or names were not found in this chapter's source. Different spellings or translations also land here — click one to check it against the source."
+    },
+    "kind": {
+      "quote": "Quote",
+      "number": "Number",
+      "entity": "Name"
+    },
+    "reverse": {
+      "none": "The summary doesn't cover this passage directly",
+      "pending": "Still tracing this chapter — try again in a moment"
     }
   },
   "sourceState": {

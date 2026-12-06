@@ -14,6 +14,7 @@ import type { SupportedLanguage } from '@/services/prompts/utils'
 import { mapPoolOrdered } from '@/utils/async'
 import { prepareChapterInput } from '@/utils/chapterInput'
 import sharedStrings from '../prompts/config/shared-strings.json'
+import { composeChapterExtra, type ReadingPurpose } from '../prompts/readingPurpose'
 import { richBlockCount } from '@/lib/richBlocks'
 import { repairRichBlocks, type RepairAnswer, type RepairItem } from './richRepair'
 import { markChapterFailed, usableOrEmpty, promptChapters } from '@/utils/chapterResults'
@@ -89,6 +90,8 @@ export interface PipelineCache {
   /** input：决定该书级结果的全部输入文本 */
   getBook(kind: BookCacheKind, input: string): Promise<unknown>
   setBook(kind: BookCacheKind, input: string, value: unknown): Promise<void>
+  /** 章节总结的配置指纹（与章节键同一组参数）；云端续跑凭它判断是否同一配置 */
+  readonly configFp?: string
 }
 
 export type PipelinePhase = 'chapters' | 'connections' | 'overall' | 'charts' | 'combined'
@@ -101,7 +104,10 @@ export interface RunBookPipelineInput {
   bookTitle: string
   bookType: 'fiction' | 'non-fiction'
   outputLanguage?: SupportedLanguage
+  /** 补充提示词：附加在默认章节模板之后（不替换模板） */
   customPrompt?: string
+  /** 阅读目的预设：与补充提示词合成附加说明，预设在前 */
+  readingPurpose?: ReadingPurpose
   concurrency?: number
   signal?: AbortSignal
   cache?: PipelineCache | null
@@ -167,16 +173,16 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
   input.onPhase?.('chapters', 0)
 
   /** 程序化清理 + 质量判定；过短/带问候语时只做一次带说明的定向重写，仍不达标则保留并标 warn */
+  const extra = composeChapterExtra(input.readingPurpose, input.customPrompt)
   const summarizeWithQualityGate = async (
     title: string,
     content: string
   ): Promise<{ summary: string; meta: ChapterMeta | null; warn: boolean }> => {
     const run = async (hint?: string) => {
-      const raw = await ai.summarizeChapter(title, content, input.bookType, lang, input.customPrompt, hint ? { ...opts, rewriteHint: hint } : opts)
+      const raw = await ai.summarizeChapter(title, content, input.bookType, lang, extra, hint ? { ...opts, rewriteHint: hint } : opts)
       const split = splitChapterMeta(raw)
       if (split.metaError) logger.warn(`[pipeline] 「${title}」${split.metaError}`)
-      // 用户自定义了提示词：输出格式由用户说了算（可能要标题/一句话概括），不清理、不判质量、不重写
-      if (input.customPrompt?.trim()) return { summary: split.text, meta: split.meta, issues: [] as QualityIssue[] }
+      // 补充说明只是附加在默认模板之后：旁路、清理与质量闸照常生效
       const summary = isUsableText(split.text) ? sanitizeSummary(split.text) : split.text
       const issues = isUsableText(summary)
         ? checkSummaryQuality(summary, content.length, { expectMeta: true, hasMeta: !!split.meta })

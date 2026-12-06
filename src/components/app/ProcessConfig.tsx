@@ -39,6 +39,7 @@ export function ProcessConfig({ book, webdavEnabled, onLoadFromCloudCache, onSta
             customPrompt={book.customPrompt}
             processing={book.processing}
             extractingChapters={book.extractingChapters}
+            preflight={book.preflight}
             onChapterSelect={book.handleChapterSelect}
             onSelectAll={book.handleSelectAll}
             onSetSelection={onSetSelection}

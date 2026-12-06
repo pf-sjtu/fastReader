@@ -17,6 +17,7 @@ import { logger } from '@/lib/logger'
 import { bookIdentity, canHash } from '@/services/pipeline/cacheKeys'
 import { applyTocRestructure } from '@/services/epub/tocLevelResolver'
 import type { PdfReadProgress, PdfReadReport } from '@/services/pdfProcessor'
+import { safeRunPreflight, type PreflightReport } from '@/services/preflight/report'
 import {
   createProcessor,
   extractionArgs,
@@ -52,6 +53,12 @@ export interface PdfImportState {
   error?: string
 }
 
+/** 提取预检的结果：report 为 null 且 failed 表示「预检未完成」（照原流程继续） */
+export interface PreflightState {
+  report: PreflightReport | null
+  failed: boolean
+}
+
 /** 默认勾选正文类；忽略类关键词（作者简介/致谢/版权等）默认不勾选，全被忽略时全选 */
 export function defaultSelection(chapters: ReadonlyArray<{ id: string; title: string }>): Set<string> {
   const picked = chapters.filter((ch) => !matchesDefaultUnselectTitle(ch.title)).map((ch) => ch.id)
@@ -66,6 +73,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
   const [file, setFile] = useState<File | null>(null)
   const [extractingChapters, setExtractingChapters] = useState(false)
   const [pdfImport, setPdfImport] = useState<PdfImportState | null>(null)
+  const [preflight, setPreflight] = useState<PreflightState | null>(null)
   const [extractedChapters, setExtractedChapters] = useState<ChapterData[] | null>(null)
   const [bookData, setBookData] = useState<{ title: string; author: string } | null>(null)
   const [fullBookData, setFullBookData] = useState<AnyBookData | null>(null)
@@ -108,6 +116,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
     extractionRef.current?.abort()
     extractionRef.current = null
     setPdfImport(null)
+    setPreflight(null)
     releaseBookResources(processorRef.current, processorRef.current ? null : fullBookDataRef.current)
     processorRef.current = null
     fullBookDataRef.current = null
@@ -137,8 +146,10 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
         }
       }
       let processor: BookProcessor | null = null
+      let pdfReport: PdfReadReport | undefined
 
       setExtractingChapters(true)
+      setPreflight(null)
       setPdfImport(format === 'pdf' ? { startedAt: Date.now(), status: 'reading' } : null)
       try {
         if (!format && !isPlainTextBook(targetFile)) {
@@ -155,7 +166,10 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
           result = await pdfProcessor.extractBookData(targetFile, ...extractionArgs(processingOptions), {
             signal: controller.signal,
             onProgress: (progress) => updatePdfImport({ progress }),
-            onReport: (report) => updatePdfImport({ report }),
+            onReport: (report) => {
+              pdfReport = report
+              updatePdfImport({ report })
+            },
           })
         } else if (format === 'epub') {
           processor = await createProcessor('epub')
@@ -186,7 +200,21 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
         setFullBookData(result)
         setExtractedChapters(result.chapters)
         setBookData({ title: result.title, author: result.author })
-        setSelectedChapters(defaultSelection(result.chapters))
+        // 提取预检：只判断不改文本；空章与乱码章默认不勾选，预检本身失败不挡路
+        const report = safeRunPreflight({
+          chapters: result.chapters,
+          format: format ?? 'text',
+          pdf: pdfReport && {
+            totalPages: pdfReport.totalPages,
+            textPages: pdfReport.textPages.length,
+            emptyPages: pdfReport.emptyPages.length,
+          },
+        })
+        setPreflight({ report, failed: !report })
+        const excluded = new Set(report?.excludedIds)
+        setSelectedChapters(
+          new Set([...defaultSelection(result.chapters)].filter((id) => !excluded.has(id)))
+        )
         updatePdfImport({ status: 'done', endedAt: Date.now() })
         void getBookId(targetFile)
         toast.success(t('upload.chaptersExtracted', { count: result.chapters.length }), {
@@ -285,6 +313,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
     extractingChapters,
     pdfImport,
     cancelPdfImport,
+    preflight,
     extractedChapters,
     bookData,
     fullBookData,

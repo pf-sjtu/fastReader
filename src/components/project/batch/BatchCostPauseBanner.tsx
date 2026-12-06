@@ -7,17 +7,20 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useBatchQueueStore } from '../../../stores/batchQueueStore'
 import { describeCostPause } from '../batchQueueRunner'
+import type { CostLimit } from '../../../services/batch/costGuard'
 
-export function BatchCostPauseBanner({ onRaise }: { onRaise: (amount: number) => void }) {
+export function BatchCostPauseBanner({ onRaise }: { onRaise: (amount: number, unit: CostLimit['unit']) => void }) {
   const { t } = useTranslation()
   const pause = useBatchQueueStore((s) => s.costPause)
   const [value, setValue] = useState('')
   if (!pause) return null
 
+  // 价格查不到时按金额设限永远无法预估：改按 token 设限，否则提高多少都会再被拦
+  const unit: CostLimit['unit'] = pause.kind === 'priceUnknown' ? 'tokens' : pause.unit
   // 输入单位：元 / 万 tokens；缺省值留空，由用户明确填一个更高的数
-  const unitDivisor = pause.unit === 'rmb' ? 1 : 10_000
+  const unitDivisor = unit === 'rmb' ? 1 : 10_000
   const amount = (Number(value) || 0) * unitDivisor
-  const canRaise = amount > pause.limit
+  const canRaise = unit === pause.unit ? amount > pause.limit : amount > 0
 
   return (
     <Alert className="flex-shrink-0">
@@ -30,12 +33,12 @@ export function BatchCostPauseBanner({ onRaise }: { onRaise: (amount: number) =>
             type="number"
             min={0}
             className="w-32"
-            aria-label={pause.unit === 'rmb' ? t('batch.costGuard.newLimitRmb') : t('batch.costGuard.newLimitTokens')}
-            placeholder={pause.unit === 'rmb' ? t('batch.costGuard.newLimitRmb') : t('batch.costGuard.newLimitTokens')}
+            aria-label={unit === 'rmb' ? t('batch.costGuard.newLimitRmb') : t('batch.costGuard.newLimitTokens')}
+            placeholder={unit === 'rmb' ? t('batch.costGuard.newLimitRmb') : t('batch.costGuard.newLimitTokens')}
             value={value}
             onChange={(e) => setValue(e.target.value)}
           />
-          <Button size="sm" disabled={!canRaise} onClick={() => onRaise(amount)}>
+          <Button size="sm" disabled={!canRaise} onClick={() => onRaise(amount, unit)}>
             {t('batch.costGuard.raiseAndResume')}
           </Button>
         </div>

@@ -37,11 +37,10 @@
     ]
   },
   {
-    "name": "标题重复：两个「第一章」没有旁路哈希，标题一级不采信，序号且标题兼容才命中",
+    "name": "标题重复且两边同形：两个「第一章」没有旁路哈希，标题一级不采信，序号且标题兼容才命中",
     "results": [
       { "id": "history-0", "title": "第一章" },
-      { "id": "history-1", "title": "第一章" },
-      { "id": "history-2", "title": "第一章" }
+      { "id": "history-1", "title": "第一章" }
     ],
     "sources": [
       { "id": "chapter-1", "title": "第一章", "content": "上卷一" },
@@ -49,8 +48,54 @@
     ],
     "expected": [
       { "resultId": "history-0", "sourceId": "chapter-1", "level": "index" },
-      { "resultId": "history-1", "sourceId": "chapter-2", "level": "index" },
-      { "resultId": "history-2", "sourceId": null, "level": "none" }
+      { "resultId": "history-1", "sourceId": "chapter-2", "level": "index" }
+    ]
+  },
+  {
+    "name": "反例：卷一卷二各有「第一章」「第二章」，结果只处理了卷二——两边不同形，不走序号级，判未映射而不是错指卷一",
+    "results": [
+      { "id": "cloud-0", "title": "第一章" },
+      { "id": "cloud-1", "title": "第二章" }
+    ],
+    "sources": [
+      { "id": "chapter-1", "title": "第一章", "content": "卷一第一章" },
+      { "id": "chapter-2", "title": "第二章", "content": "卷一第二章" },
+      { "id": "chapter-3", "title": "第一章", "content": "卷二第一章" },
+      { "id": "chapter-4", "title": "第二章", "content": "卷二第二章" }
+    ],
+    "expected": [
+      { "resultId": "cloud-0", "sourceId": null, "level": "none" },
+      { "resultId": "cloud-1", "sourceId": null, "level": "none" }
+    ]
+  },
+  {
+    "name": "反例：同形但标题只是互相包含（Chapter 1 / Chapter 10、序 / 序言）不算兼容",
+    "results": [
+      { "id": "history-0", "title": "序" },
+      { "id": "history-1", "title": "Chapter 1" }
+    ],
+    "sources": [
+      { "id": "chapter-1", "title": "序言", "content": "a" },
+      { "id": "chapter-2", "title": "Chapter 10", "content": "b" }
+    ],
+    "expected": [
+      { "resultId": "history-0", "sourceId": null, "level": "none" },
+      { "resultId": "history-1", "sourceId": null, "level": "none" }
+    ]
+  },
+  {
+    "name": "同形且编号写法不同：「第1章 起点」与「第一章 起点」按编号相等 + 其余相等判兼容",
+    "results": [
+      { "id": "history-0", "title": "第1章 起点" },
+      { "id": "history-1", "title": "第1章 起点" }
+    ],
+    "sources": [
+      { "id": "chapter-1", "title": "第一章 起点", "content": "a" },
+      { "id": "chapter-2", "title": "第二章 起点", "content": "b" }
+    ],
+    "expected": [
+      { "resultId": "history-0", "sourceId": "chapter-1", "level": "index" },
+      { "resultId": "history-1", "sourceId": null, "level": "none" }
     ]
   },
   {

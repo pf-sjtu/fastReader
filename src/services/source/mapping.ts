@@ -2,7 +2,7 @@
  * 总结章 ↔ 原文章身份映射。
  *
  * 云端 / 历史加载的结果章 id 是 `cloud-N` / `history-N`，本机提取的原文章 id 是 `chapter-N`，
- * 两边 id 不通用。三级回退：内容哈希 → 标题唯一 → 序号且标题兼容；都不中就是「未映射」，不猜。
+ * 两边 id 不通用。三级回退：内容哈希 → 标题唯一 → 序号且标题兼容（仅两边章数相等时）；都不中就是「未映射」，不猜。
  * 纯函数，无 React / store 依赖。
  */
 import { chapterHash } from './chapterHash'
@@ -49,6 +49,7 @@ export function resolveSourceChapters(
     // 哈希相同的两章（空章、重复页）无法区分：不采信
     byHash.set(h, byHash.has(h) ? '' : s.id)
   }
+  const sameShape = results.length === sources.length
   return results.map((r, index) => {
     const hit = (sourceId: string | null | undefined, level: MapLevel): SourceMapping | null =>
       sourceId ? { resultId: r.id, sourceId, level } : null
@@ -59,7 +60,9 @@ export function resolveSourceChapters(
     }
     const byTitle = findUniqueIndexByTitle(r.title, sources)
     if (byTitle >= 0) return hit(sources[byTitle].id, 'title')!
-    const byIndex = findIndexAt(r.title, index, sources)
+    // 序号级只在两边同形（章数相等）时可信：只处理了部分章的结果，序号与原文对不上
+    // （卷一、卷二各有「第一章」，只处理卷二时会错指到卷一）
+    const byIndex = sameShape ? findIndexAt(r.title, index, sources) : -1
     if (byIndex >= 0) return hit(sources[byIndex].id, 'index')!
     return { resultId: r.id, sourceId: null, level: 'none' }
   })

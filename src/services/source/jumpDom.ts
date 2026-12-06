@@ -62,6 +62,28 @@ export function findTargetElement(root: ParentNode, target: SourceJumpTarget): H
   return null
 }
 
+/** 窗口最多高亮几块：防止尾块没找到时一路高亮到章末 */
+const MAX_RANGE_BLOCKS = 12
+
+/**
+ * 目标块及（总结溯源的窗口时）其后直到窗口末块的全部块。
+ * 起点找不到返回空数组；末块找不到时只返回起点一块（不猜窗口有多长）。
+ */
+export function findTargetElements(root: ParentNode, target: SourceJumpTarget): HTMLElement[] {
+  const start = findTargetElement(root, target)
+  if (!start) return []
+  const { endBlock, endQuote } = target.locator
+  const endText = normalizeText(endQuote ?? '')
+  if (endBlock === undefined || endBlock <= target.resolved.block || !endText) return [start]
+  const blocks = leafBlocks(root)
+  const from = blocks.indexOf(start)
+  if (from < 0) return [start]
+  for (let i = from + 1; i < blocks.length && i - from < MAX_RANGE_BLOCKS; i++) {
+    if (normalizeText(blocks[i].textContent ?? '').includes(endText)) return blocks.slice(from, i + 1)
+  }
+  return [start]
+}
+
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 }

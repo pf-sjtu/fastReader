@@ -28,6 +28,8 @@ interface PreviewPanelProps {
   className?: string
   /** 「跳到原文位置」目标，传给阅读器滚动 / 翻页并高亮 */
   jumpTarget?: SourceJumpTarget
+  /** 原文里选中一段后「看这段的总结」（仅阅读工作台提供） */
+  onFindSummary?: (chapterId: string, text: string) => void
 }
 
 export function PreviewPanel({
@@ -43,7 +45,8 @@ export function PreviewPanel({
   onToggleFullscreen,
   variant = 'sidebar',
   className,
-  jumpTarget
+  jumpTarget,
+  onFindSummary
 }: PreviewPanelProps) {
   const { t } = useTranslation()
   const cardRef = useRef<HTMLDivElement>(null)
@@ -143,6 +146,7 @@ export function PreviewPanel({
               externalFullscreen={isFullscreen}
               onToggleFullscreen={onToggleFullscreen}
               jumpTarget={jumpTarget}
+              onFindSummary={onFindSummary}
             />
           ) : (
             <PdfReader
