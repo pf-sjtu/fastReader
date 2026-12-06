@@ -13,12 +13,22 @@ const FILES = [WEB, CLI, SIZES, A11Y]
 const COVERAGE_METRICS = ['lines', 'branches', 'functions', 'statements']
 const REQUIRED_WEB_INCLUDE = 'src/**/*.{ts,tsx}'
 const ALLOWED_WEB_EXCLUDES = new Set(['**/*.d.ts', 'src/cli/**', 'tests/tour/**'])
+const FORBIDDEN_CLI_FILTER_KEYS = ['omit', 'include', 'exclude_lines', 'exclude_also']
 const MAX_FILE_LIMIT = 400
+const ZERO_SHA = '0'.repeat(40)
 
 function parseTs(source, file) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
   if (tree.parseDiagnostics.length) throw new Error(`${file}: TypeScript 语法有误`)
   return tree
+}
+
+function unwrapExpr(node) {
+  let cur = node
+  while (cur && (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isSatisfiesExpression(cur))) {
+    cur = cur.expression
+  }
+  return cur
 }
 
 function propNameText(prop, tree) {
@@ -29,9 +39,10 @@ function propNameText(prop, tree) {
 }
 
 function assertStrictObject(node, label, tree) {
-  if (!ts.isObjectLiteralExpression(node)) throw new Error(`${label} 必须是对象字面量`)
+  const expr = unwrapExpr(node)
+  if (!expr || !ts.isObjectLiteralExpression(expr)) throw new Error(`${label} 必须是对象字面量`)
   const seen = new Map()
-  for (const prop of node.properties) {
+  for (const prop of expr.properties) {
     if (ts.isSpreadAssignment(prop)) throw new Error(`${label} 禁止使用展开覆盖 (${prop.getText(tree)})`)
     if (!ts.isPropertyAssignment(prop)) throw new Error(`${label} 只允许显式键值属性`)
     const key = propNameText(prop, tree)
@@ -42,53 +53,48 @@ function assertStrictObject(node, label, tree) {
   return seen
 }
 
-function unwrapFreeze(node) {
-  if (
-    node &&
-    ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) &&
-    ts.isIdentifier(node.expression.expression) &&
-    node.expression.expression.text === 'Object' &&
-    node.expression.name.text === 'freeze' &&
-    node.arguments.length === 1
-  ) {
-    return node.arguments[0]
-  }
-  return node
+function unwrapFreeze(node, requireFrozen, label) {
+  const expr = unwrapExpr(node)
+  const isFreezeCall =
+    expr &&
+    ts.isCallExpression(expr) &&
+    ts.isPropertyAccessExpression(expr.expression) &&
+    ts.isIdentifier(expr.expression.expression) &&
+    expr.expression.expression.text === 'Object' &&
+    expr.expression.name.text === 'freeze' &&
+    expr.arguments.length === 1
+  if (isFreezeCall) return unwrapExpr(expr.arguments[0])
+  if (requireFrozen) throw new Error(`${label} 必须使用 Object.freeze({...}) 冻结字面量`)
+  return expr
+}
+
+function parseTsNumber(node, label) {
+  const expr = unwrapExpr(node)
+  if (!expr || !ts.isNumericLiteral(expr)) throw new Error(`${label} 只接受显式数值`)
+  const value = Number(expr.text.replaceAll('_', ''))
+  if (!Number.isFinite(value)) throw new Error(`${label}: 无效数值`)
+  return value
 }
 
 function stringArray(node, label) {
-  if (!node || !ts.isArrayLiteralExpression(node)) throw new Error(`${label} 必须是字符串数组字面量`)
-  return node.elements.map((el) => {
-    if (!ts.isStringLiteral(el)) throw new Error(`${label} 只接受显式字符串元素`)
-    return el.text
+  const expr = unwrapExpr(node)
+  if (!expr || !ts.isArrayLiteralExpression(expr)) throw new Error(`${label} 必须是字符串数组字面量`)
+  return expr.elements.map((el) => {
+    const item = unwrapExpr(el)
+    if (!item || !ts.isStringLiteral(item)) throw new Error(`${label} 只接受显式字符串元素`)
+    return item.text
   })
 }
 
-/** 固定门槛保存在可静态比对的字面量中。遇到无法读取的配置直接报错。 */
-function numericTable(node, label, allowMissing, tree) {
-  const unwrapped = unwrapFreeze(node)
-  if (!unwrapped && allowMissing) return {}
+function numericTable(node, label, { allowMissing = false, requireFrozen = false } = {}, tree) {
+  if (!node && allowMissing) return {}
+  const unwrapped = unwrapFreeze(node, requireFrozen, label)
   const props = assertStrictObject(unwrapped, label, tree)
   const entries = new Map()
   for (const [key, init] of props) {
-    if (!ts.isNumericLiteral(init)) throw new Error(`${label} 只接受显式数值`)
-    const value = Number(init.text)
-    if (!Number.isFinite(value)) throw new Error(`${label}: 无效值 ${key}`)
-    entries.set(key, value)
+    entries.set(key, parseTsNumber(init, `${label}.${key}`))
   }
   return Object.fromEntries(entries)
-}
-
-function findUniqueProperty(tree, file, name) {
-  const matches = []
-  function visit(node) {
-    if (ts.isPropertyAssignment(node) && propNameText(node, tree) === name) matches.push(node.initializer)
-    ts.forEachChild(node, visit)
-  }
-  visit(tree)
-  if (matches.length > 1) throw new Error(`${file}: ${name} 定义重复`)
-  return matches[0]
 }
 
 function findUniqueVar(tree, file, name) {
@@ -108,7 +114,7 @@ function findUniqueVar(tree, file, name) {
   return matches[0]
 }
 
-/** 禁止对受保护的 EXEMPT / LIMIT 变量进行任何初始化后修改。 */
+/** 禁止对受保护的 EXEMPT / LIMIT / viteConfig 变量进行任何初始化后修改。 */
 function assertNoMutation(tree, file, names) {
   const isTarget = (expr) => {
     if (!expr) return false
@@ -117,6 +123,10 @@ function assertNoMutation(tree, file, names) {
     return false
   }
   function visit(node) {
+    if ((ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node) || ts.isParameter(node)) &&
+      node.name && ts.isIdentifier(node.name) && (node.name.text === 'Object' || node.name.text === 'Reflect')) {
+      throw new Error(`${file}: 禁止遮蔽内置 ${node.name.text}`)
+    }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
       node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && isTarget(node.left)) {
       throw new Error(`${file}: 禁止修改只读守卫配置 (${node.getText(tree)})`)
@@ -139,15 +149,77 @@ function assertNoMutation(tree, file, names) {
   visit(tree)
 }
 
-/** 轻量标准 TOML 扫描器：正确跳过多行/单行字符串与注释，解析表头与键值。 */
+function unwrapDefineConfig(node) {
+  const expr = unwrapExpr(node)
+  if (expr && ts.isCallExpression(expr) && ts.isIdentifier(expr.expression) &&
+    expr.expression.text === 'defineConfig' && expr.arguments.length === 1) {
+    return unwrapExpr(expr.arguments[0])
+  }
+  return expr
+}
+
+/** 解析 vitest.config.ts 顶层 export default 指向的配置对象，禁止顶层展开覆盖。 */
+function extractVitestRootObject(tree, baseline) {
+  const exports = tree.statements.filter((stmt) => ts.isExportAssignment(stmt) && !stmt.isExportEquals)
+  if (exports.length !== 1) {
+    if (baseline) return null
+    throw new Error(`${WEB}: 必须包含唯一的 export default 配置`)
+  }
+  let expr = unwrapExpr(exports[0].expression)
+  if (expr && ts.isCallExpression(expr) && ts.isIdentifier(expr.expression) && expr.expression.text === 'mergeConfig') {
+    if (expr.arguments.length !== 2) throw new Error(`${WEB}: mergeConfig 只允许两个参数`)
+    const first = unwrapExpr(expr.arguments[0])
+    if (!first || !ts.isIdentifier(first) || first.text !== 'viteConfig') {
+      throw new Error(`${WEB}: mergeConfig 第一参数必须为 viteConfig`)
+    }
+    const hasViteImport = tree.statements.some((stmt) =>
+      ts.isImportDeclaration(stmt) &&
+      ts.isStringLiteral(stmt.moduleSpecifier) &&
+      /^\.\/vite\.config(?:\.[cm]?[jt]s)?$/.test(stmt.moduleSpecifier.text) &&
+      stmt.importClause?.name?.text === 'viteConfig'
+    )
+    if (!baseline && !hasViteImport) {
+      throw new Error(`${WEB}: mergeConfig 第一参数 viteConfig 必须直接导入自 ./vite.config`)
+    }
+    assertNoMutation(tree, WEB, new Set(['viteConfig']))
+    expr = expr.arguments[1]
+  }
+  const root = unwrapDefineConfig(expr)
+  if (!root || !ts.isObjectLiteralExpression(root)) {
+    if (baseline) return null
+    throw new Error(`${WEB}: export default 顶层配置必须是静态对象字面量`)
+  }
+  return root
+}
+
+const tableKey = (parts) => JSON.stringify(parts)
+
+/** 标准 TOML 扫描器：用数组键隔离引号点号、展开内联表并跳过多行字符串与注释。 */
 function parseTomlTables(source, file) {
   const tables = new Map()
-  let section = ''
+  const definedHeaders = new Set()
+  let sectionParts = []
   let i = 0
   const n = source.length
 
   const skipSpaces = () => { while (i < n && (source[i] === ' ' || source[i] === '\t')) i++ }
   const skipLineRest = () => { while (i < n && source[i] !== '\n') i++; if (i < n) i++ }
+
+  function setEntry(prefixParts, key, val) {
+    const tk = tableKey(prefixParts)
+    if (!tables.has(tk)) tables.set(tk, new Map())
+    const bucket = tables.get(tk)
+    if (val && typeof val === 'object' && val.__inlineTable) {
+      if (bucket.has(key)) throw new Error(`${file}: ${tk} 重复键 ${key}`)
+      const nextPrefix = [...prefixParts, key]
+      for (const [subParts, subVal] of val.entries) {
+        setEntry([...nextPrefix, ...subParts.slice(0, -1)], subParts[subParts.length - 1], subVal)
+      }
+      return
+    }
+    if (bucket.has(key)) throw new Error(`${file}: ${tk} 重复键 ${key}`)
+    bucket.set(key, val)
+  }
 
   function readQuoted(quote) {
     const triple = source.slice(i, i + 3) === quote.repeat(3)
@@ -172,6 +244,16 @@ function parseTomlTables(source, file) {
     return source.slice(start, i)
   }
 
+  function readKeyPath() {
+    const parts = [readKeyPart()]
+    while (true) {
+      skipSpaces()
+      if (source[i] === '.') { i++; parts.push(readKeyPart()) }
+      else break
+    }
+    return parts
+  }
+
   function readValue() {
     skipSpaces()
     if (source[i] === '"' || source[i] === "'") return readQuoted(source[i])
@@ -187,18 +269,26 @@ function parseTomlTables(source, file) {
       throw new Error(`${file}: TOML 数组未闭合`)
     }
     if (source[i] === '{') {
-      let depth = 1
       i++
-      while (i < n && depth > 0) {
-        if (source[i] === '"' || source[i] === "'") readQuoted(source[i])
-        else if (source[i] === '{') { depth++; i++ }
-        else if (source[i] === '}') { depth--; i++ }
-        else i++
+      const entries = []
+      while (i < n) {
+        skipSpaces()
+        if (source[i] === '}') { i++; return { __inlineTable: true, entries } }
+        const subParts = readKeyPath()
+        skipSpaces()
+        if (source[i] !== '=') throw new Error(`${file}: TOML 内联表缺少 =`)
+        i++
+        const subVal = readValue()
+        entries.push([subParts, subVal])
+        skipSpaces()
+        if (source[i] === ',') { i++; continue }
+        if (source[i] === '}') { i++; return { __inlineTable: true, entries } }
+        throw new Error(`${file}: TOML 内联表分隔无效`)
       }
-      return '{}'
+      throw new Error(`${file}: TOML 内联表未闭合`)
     }
     const start = i
-    while (i < n && source[i] !== '\n' && source[i] !== '\r' && source[i] !== '#' && source[i] !== ',' && source[i] !== ']') i++
+    while (i < n && source[i] !== '\n' && source[i] !== '\r' && source[i] !== '#' && source[i] !== ',' && source[i] !== ']' && source[i] !== '}') i++
     return source.slice(start, i).trim()
   }
 
@@ -210,35 +300,25 @@ function parseTomlTables(source, file) {
     if (source[i] === '[') {
       const arrayTable = source[i + 1] === '['
       i += arrayTable ? 2 : 1
-      const parts = [readKeyPart()]
-      while (true) {
-        skipSpaces()
-        if (source[i] === '.') { i++; parts.push(readKeyPart()) }
-        else break
-      }
+      const parts = readKeyPath()
       skipSpaces()
       if (arrayTable ? source.slice(i, i + 2) !== ']]' : source[i] !== ']') throw new Error(`${file}: TOML 表头未闭合`)
       i += arrayTable ? 2 : 1
-      section = parts.join('.')
+      const tk = tableKey(parts)
+      if (!arrayTable) {
+        if (definedHeaders.has(tk)) throw new Error(`${file}: 重复定义 TOML 表头 ${tk}`)
+        definedHeaders.add(tk)
+      }
+      sectionParts = parts
       skipLineRest()
       continue
     }
-    const keyParts = [readKeyPart()]
-    while (true) {
-      skipSpaces()
-      if (source[i] === '.') { i++; keyParts.push(readKeyPart()) }
-      else break
-    }
+    const keyParts = readKeyPath()
     skipSpaces()
     if (source[i] !== '=') { skipLineRest(); continue }
     i++
     const val = readValue()
-    const fullTable = keyParts.length > 1 ? [section, ...keyParts.slice(0, -1)].filter(Boolean).join('.') : section
-    const key = keyParts[keyParts.length - 1]
-    if (!tables.has(fullTable)) tables.set(fullTable, new Map())
-    const bucket = tables.get(fullTable)
-    if (bucket.has(key)) throw new Error(`${file}: [${fullTable}] 重复键 ${key}`)
-    bucket.set(key, val)
+    setEntry([...sectionParts, ...keyParts.slice(0, -1)], keyParts[keyParts.length - 1], val)
     skipSpaces()
     if (source[i] === '#') skipLineRest()
     else if (source[i] === '\r' || source[i] === '\n') i++
@@ -246,9 +326,36 @@ function parseTomlTables(source, file) {
   return tables
 }
 
+function parseTomlNumber(raw) {
+  if (typeof raw !== 'string') return undefined
+  if (!/^\d(?:_?\d)*(?:\.\d(?:_?\d)*)?$/.test(raw)) return undefined
+  const num = Number(raw.replaceAll('_', ''))
+  return Number.isFinite(num) ? num : undefined
+}
+
 function readWebCoverage(source, baseline) {
   const tree = parseTs(source, WEB)
-  const testNode = findUniqueProperty(tree, WEB, 'test')
+  const root = extractVitestRootObject(tree, baseline)
+  if (!root) return {}
+  let testNode
+  for (const prop of root.properties) {
+    if (ts.isSpreadAssignment(prop)) throw new Error(`${WEB} 顶层配置禁止使用展开覆盖 (${prop.getText(tree)})`)
+    if (!ts.isPropertyAssignment(prop)) {
+      if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === 'test') {
+        throw new Error(`${WEB}: test 必须是显式对象字面量属性`)
+      }
+      continue
+    }
+    // 仅对顶层属性检查是否与 test 冲突，避免误拒 resolve.alias 中的合法计算键名
+    const key = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : null
+    if (ts.isComputedPropertyName(prop.name)) {
+      throw new Error(`${WEB} 顶层配置禁止使用计算属性名 (${prop.getText(tree)})`)
+    }
+    if (key === 'test') {
+      if (testNode) throw new Error(`${WEB}: 顶层重复属性 test`)
+      testNode = prop.initializer
+    }
+  }
   if (!testNode) {
     if (baseline) return {}
     throw new Error(`${WEB}: 缺少 test 配置`)
@@ -260,8 +367,14 @@ function readWebCoverage(source, baseline) {
     throw new Error(`${WEB}: 缺少 test.coverage 配置`)
   }
   const coverageProps = assertStrictObject(coverageNode, `${WEB} test.coverage`, tree)
+  if (!baseline) {
+    const enabled = unwrapExpr(coverageProps.get('enabled'))
+    if (enabled && enabled.kind === ts.SyntaxKind.FalseKeyword) throw new Error(`${WEB}: coverage.enabled 不可关闭`)
+    const all = unwrapExpr(coverageProps.get('all'))
+    if (all && all.kind === ts.SyntaxKind.FalseKeyword) throw new Error(`${WEB}: coverage.all 不可关闭`)
+  }
   const thresholdsNode = coverageProps.get('thresholds')
-  const web = numericTable(thresholdsNode, `${WEB} coverage.thresholds`, baseline, tree)
+  const web = numericTable(thresholdsNode, `${WEB} coverage.thresholds`, { allowMissing: baseline }, tree)
   if (thresholdsNode && (Object.keys(web).length !== COVERAGE_METRICS.length ||
     COVERAGE_METRICS.some((metric) => !Object.hasOwn(web, metric) || web[metric] > 100))) {
     throw new Error(`${WEB}: coverage.thresholds 必须包含四项全局覆盖率百分比`)
@@ -282,10 +395,9 @@ function readWebCoverage(source, baseline) {
 
 function readCliCoverage(source, baseline) {
   const tables = parseTomlTables(source, CLI)
-  const report = tables.get('tool.coverage.report')
-  const run = tables.get('tool.coverage.run')
-  const raw = report?.get('fail_under')
-  const num = typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : undefined
+  const report = tables.get(tableKey(['tool', 'coverage', 'report']))
+  const run = tables.get(tableKey(['tool', 'coverage', 'run']))
+  const num = parseTomlNumber(report?.get('fail_under'))
   if ((!baseline && num === undefined) || (num !== undefined && num > 100)) {
     throw new Error(`${CLI}: [tool.coverage.report] 必须定义有效的 fail_under`)
   }
@@ -293,6 +405,13 @@ function readCliCoverage(source, baseline) {
     const sources = run?.get('source')
     if (!Array.isArray(sources) || !sources.includes('src/cli')) {
       throw new Error(`${CLI}: [tool.coverage.run] source 必须包含 src/cli`)
+    }
+    for (const [sectionName, bucket] of [['tool.coverage.run', run], ['tool.coverage.report', report]]) {
+      for (const forbidden of FORBIDDEN_CLI_FILTER_KEYS) {
+        if (bucket?.has(forbidden)) {
+          throw new Error(`${CLI}: [${sectionName}] 禁止配置 ${forbidden} 缩小覆盖率统计范围`)
+        }
+      }
     }
   }
   return num === undefined ? {} : { fail_under: num }
@@ -303,13 +422,12 @@ function readExemptions(source, file, baseline, present, checkLimit = false) {
   const tree = parseTs(source, file)
   assertNoMutation(tree, file, new Set(checkLimit ? ['EXEMPT', 'LIMIT'] : ['EXEMPT']))
   const exemptNode = findUniqueVar(tree, file, 'EXEMPT')
-  const table = numericTable(exemptNode, `${file} EXEMPT`, false, tree)
+  const table = numericTable(exemptNode, `${file} EXEMPT`, { requireFrozen: !baseline }, tree)
   let limit
   if (checkLimit) {
     const limitNode = findUniqueVar(tree, file, 'LIMIT')
     if (limitNode) {
-      if (!ts.isNumericLiteral(limitNode)) throw new Error(`${file}: LIMIT 必须是显式数值`)
-      limit = Number(limitNode.text)
+      limit = parseTsNumber(limitNode, `${file} LIMIT`)
       if (!baseline && limit > MAX_FILE_LIMIT) throw new Error(`${file}: LIMIT 不可超过 ${MAX_FILE_LIMIT} (${limit})`)
     } else if (!baseline) {
       throw new Error(`${file}: 缺少 const LIMIT = 400`)
@@ -348,20 +466,32 @@ export function compareRatchets(baseFiles, currentFiles) {
   return errors
 }
 
-function resolveBaselineRef(git) {
-  const event = process.env.GITHUB_EVENT_NAME ?? ''
-  const beforeSha = process.env.GITHUB_EVENT_BEFORE ?? ''
-  const isMasterPush = event === 'push' && process.env.GITHUB_REF === 'refs/heads/master'
+export function resolveBaselineRef(git, env = process.env) {
+  const event = env.GITHUB_EVENT_NAME ?? ''
+  const beforeSha = env.GITHUB_EVENT_BEFORE ?? ''
+  const isMasterPush = event === 'push' && env.GITHUB_REF === 'refs/heads/master'
   if (isMasterPush) {
-    if (/^[0-9a-f]{40}$/i.test(beforeSha) && !/^0+$/.test(beforeSha)) {
+    if (beforeSha === ZERO_SHA) return null
+    if (!/^[0-9a-f]{40}$/i.test(beforeSha)) {
+      throw new Error(`master 推送事件缺少有效的 GITHUB_EVENT_BEFORE (${beforeSha || '空'})，拒绝跳过棘轮检查`)
+    }
+    const exists = () => {
       try {
         git('cat-file', '-e', `${beforeSha}^{commit}`)
-        return beforeSha
+        return true
       } catch {
-        return null
+        return false
       }
     }
-    return null
+    if (!exists()) {
+      try {
+        git('fetch', '--no-tags', '--depth=1', 'origin', beforeSha)
+      } catch {
+        // 下方复查并报错
+      }
+    }
+    if (!exists()) throw new Error(`无法读取 master 推送前提交 ${beforeSha}，拒绝跳过棘轮检查`)
+    return beforeSha
   }
   const hasOriginMaster = Boolean(git('for-each-ref', '--format=%(refname)', `refs/remotes/${BASE}`))
   if (!hasOriginMaster) {
@@ -381,7 +511,7 @@ function main() {
   const baseRef = resolveBaselineRef(git)
   if (!baseRef) {
     readSettings(current, false)
-    console.log('当前即为棘轮基准，已检查配置格式与只读守卫')
+    console.log('当前即为棘轮基准（或首次建分支），已检查配置格式与只读守卫')
     return
   }
   const tracked = new Set(git('ls-tree', '--name-only', '-r', baseRef, '--', ...FILES).split(/\r?\n/))

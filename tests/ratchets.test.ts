@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { compareRatchets } from '../scripts/check-ratchets.mjs'
+import { compareRatchets, resolveBaselineRef } from '../scripts/check-ratchets.mjs'
 
 function settings({
   lines = 70,
@@ -10,11 +10,15 @@ function settings({
   a11y = "'library/label': 3",
 } = {}) {
   return {
-    'vitest.config.ts': `export default { test: { coverage: {
-      include: ['src/**/*.{ts,tsx}'],
-      exclude: ['**/*.d.ts', 'src/cli/**', 'tests/tour/**'],
-      thresholds: { lines: ${lines}, branches: 55, functions: 62, statements: 71 },
-    } } }`,
+    'vitest.config.ts': `import viteConfig from './vite.config'
+export default mergeConfig(viteConfig, defineConfig({
+      resolve: { alias: { ['@ssshooter/epubjs']: '/abs/path' } },
+      test: { coverage: {
+        include: ['src/**/*.{ts,tsx}'],
+        exclude: ['**/*.d.ts', 'src/cli/**', 'tests/tour/**'],
+        thresholds: { lines: ${lines}, branches: 55, functions: 62, statements: 71 },
+      } },
+    }))`,
     'pyproject.toml': `[tool.coverage.run]\nsource = ["src/cli"]\n[tool.coverage.report]\nfail_under = ${cli} # 说明\n[another.table]\nfail_under = 10\n`,
     'tests/fileSize.test.ts': `const LIMIT = ${limit}\nconst EXEMPT: Record<string, number> = Object.freeze({ ${sizes} })`,
     'tests/a11ySmoke.test.tsx': `const EXEMPT: Record<string, number> = Object.freeze({ ${a11y} })`,
@@ -39,9 +43,11 @@ describe('质量门禁棘轮', () => {
     ])
   })
 
-  it('允许覆盖率提高与缩减例外', () => {
+  it('允许覆盖率提高、缩减例外、合法非 test 计算键名与 TOML 下划线数值', () => {
     expect(compareRatchets(settings(), settings({ lines: 71, cli: 94, sizes: "'src/a.ts': 409", a11y: "'library/label': 2" }))).toEqual([])
     expect(compareRatchets(settings(), settings({ sizes: '', a11y: '' }))).toEqual([])
+    const underscoreToml = `[tool.coverage.run]\nsource = ["src/cli"]\n[tool.coverage.report]\nfail_under = 9_3\n`
+    expect(compareRatchets(settings(), { ...settings(), 'pyproject.toml': underscoreToml })).toEqual([])
   })
 
   it('首次加入任何一项检查可建立基线', () => {
@@ -52,9 +58,16 @@ describe('质量门禁棘轮', () => {
     ])
   })
 
-  it('拦截展开覆盖、缩小覆盖率分母、TOML 多行字符串诱饵、放宽 LIMIT 与运行期篡改 EXEMPT', () => {
+  it('拦截前端顶层/内层展开覆盖、缩小分母与非标准 mergeConfig', () => {
     const base = settings()
-    // 1) vitest.config.ts 展开覆盖与缩小 include / 扩大 exclude
+    expect(() => compareRatchets(base, {
+      ...base,
+      'vitest.config.ts': `import viteConfig from './vite.config'
+export default mergeConfig(viteConfig, defineConfig({
+        test: { coverage: { include: ['src/**/*.{ts,tsx}'], thresholds: { lines: 70, branches: 55, functions: 62, statements: 71 } } },
+        ...JSON.parse('{"test":{"coverage":{"include":["src/utils/resultStatus.ts"],"thresholds":{"lines":1,"branches":1,"functions":1,"statements":1}}}}'),
+      }))`,
+    })).toThrow('顶层配置禁止使用展开覆盖')
     expect(() => compareRatchets(base, {
       ...base,
       'vitest.config.ts': `const low = { lines: 1, branches: 1, functions: 1, statements: 1 }
@@ -68,8 +81,10 @@ export default { test: { coverage: { include: ['src/**/*.{ts,tsx}'], thresholds:
       ...base,
       'vitest.config.ts': `export default { test: { coverage: { include: ['src/**/*.{ts,tsx}'], exclude: ['src/services/**'], thresholds: { lines: 70, branches: 55, functions: 62, statements: 71 } } } }`,
     })).toThrow('coverage.exclude')
+  })
 
-    // 2) TOML 多行字符串诱饵不能伪造 fail_under；合法带空格/引号表头应正确解析
+  it('拦截 TOML 引号点号伪造表头、report.omit、内联表覆盖与多行字符串诱饵', () => {
+    const base = settings()
     const decoyToml = `desc = """\n[tool.coverage.report]\nfail_under = 93\n"""\n[tool.coverage.run]\nsource = ["src/cli"]\n[tool.coverage.report]\nfail_under = 1\n`
     expect(compareRatchets(base, { ...base, 'pyproject.toml': decoyToml })).toEqual([
       'pyproject.toml: fail_under 降低 (93 → 1)',
@@ -77,15 +92,53 @@ export default { test: { coverage: { include: ['src/**/*.{ts,tsx}'], thresholds:
     const quotedHeaderToml = `[ tool . "coverage" . run ]\nsource = ["src/cli"]\n[ tool . "coverage" . report ]\nfail_under = 93\n`
     expect(compareRatchets(base, { ...base, 'pyproject.toml': quotedHeaderToml })).toEqual([])
 
-    // 3) 放宽 LIMIT 或初始化后篡改 EXEMPT
+    const spoofedDotToml = `[tool."coverage.run"]\nsource = ["src/cli"]\n[tool."coverage.report"]\nfail_under = 93\n`
+    expect(() => compareRatchets(base, { ...base, 'pyproject.toml': spoofedDotToml })).toThrow('fail_under')
+
+    const omitToml = `[tool.coverage.run]\nsource = ["src/cli"]\n[tool.coverage.report]\nfail_under = 93\nomit = ["src/cli/ai_client.py"]\n`
+    expect(() => compareRatchets(base, { ...base, 'pyproject.toml': omitToml })).toThrow('禁止配置 omit')
+
+    const inlineLowerToml = `[tool.coverage]\nrun = { source = ["src/cli"] }\nreport = { fail_under = 10 }\n`
+    expect(compareRatchets(base, { ...base, 'pyproject.toml': inlineLowerToml })).toEqual([
+      'pyproject.toml: fail_under 降低 (93 → 10)',
+    ])
+  })
+
+  it('拦截放宽 LIMIT、未冻结 EXEMPT（防别名写入）及运行期篡改', () => {
+    const base = settings()
     expect(() => compareRatchets(base, settings({ limit: 500 }))).toThrow('LIMIT')
     expect(() => compareRatchets(base, {
       ...base,
-      'tests/fileSize.test.ts': "const LIMIT = 400\nconst EXEMPT: Record<string, number> = {}\nEXEMPT['src/huge.ts'] = 999",
+      'tests/fileSize.test.ts': "const LIMIT = 400\nconst EXEMPT: Record<string, number> = {}\nconst alias = EXEMPT\nalias['src/huge.ts'] = 999",
+    })).toThrow('Object.freeze')
+    expect(() => compareRatchets(base, {
+      ...base,
+      'tests/fileSize.test.ts': "const LIMIT = 400\nconst EXEMPT: Record<string, number> = Object.freeze({})\nEXEMPT['src/huge.ts'] = 999",
     })).toThrow('禁止修改只读守卫配置')
     expect(() => compareRatchets(base, {
       ...base,
       'tests/a11ySmoke.test.tsx': "const EXEMPT: Record<string, number> = {}\nObject.assign(EXEMPT, { 'login/label': 5 })",
     })).toThrow('Object.assign')
+  })
+
+  it('master push 基准：不可读非零 SHA 失败，全零首次建分支显式跳过，fetch 恢复后可用', () => {
+    const sha = 'a'.repeat(40)
+    const zero = '0'.repeat(40)
+    const env = (before) => ({ GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/master', GITHUB_EVENT_BEFORE: before })
+
+    // 首次建分支：显式返回 null
+    expect(resolveBaselineRef(() => { throw new Error('should not call git') }, env(zero))).toBeNull()
+
+    // 非零 SHA 本地不存在且 fetch 失败：抛错阻断 CI
+    expect(() => resolveBaselineRef(() => { throw new Error('missing') }, env(sha))).toThrow('无法读取 master 推送前提交')
+
+    // 非零 SHA 首次缺失但 fetch 成功后恢复
+    let fetched = false
+    const gitWithFetch = (cmd) => {
+      if (cmd === 'fetch') { fetched = true; return '' }
+      if (cmd === 'cat-file' && fetched) return ''
+      throw new Error('missing')
+    }
+    expect(resolveBaselineRef(gitWithFetch, env(sha))).toBe(sha)
   })
 })

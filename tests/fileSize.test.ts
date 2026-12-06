@@ -6,12 +6,13 @@ const LIMIT = 400
 // 拆到 400 行以内时移除对应条目。登记上限只降不升（存量 20 个超限文件已全部拆完清零）。
 const EXEMPT: Record<string, number> = Object.freeze({})
 
-const lineCount = (source: string) => (source.length === 0 ? 0 : source.split('\n').length - (source.endsWith('\n') ? 1 : 0))
+const lineCount = (source: string) =>
+  source.length === 0 ? 0 : source.replace(/(?:\r\n|\r|\n)$/, '').split(/\r\n|\r|\n/).length
 
 function checkSizes(files: Record<string, number>, exempt: Record<string, number>): string[] {
   const errors: string[] = []
   for (const [file, lines] of Object.entries(files)) {
-    const registered = exempt[file]
+    const registered = Object.hasOwn(exempt, file) ? exempt[file] : undefined
     if (registered === undefined && lines > LIMIT) {
       errors.push(`${file}: ${lines} 行，超过上限 ${LIMIT}`)
     } else if (registered !== undefined && lines <= LIMIT) {
@@ -34,13 +35,20 @@ describe('源文件行数守卫', () => {
     expect(errors, errors.join('\n')).toEqual([])
   })
 
-  it('按换行符计行数，末尾无换行的最后一行也计入', () => {
+  it('按换行符计行数，末尾无换行与纯 CR 分行均计入', () => {
     expect(lineCount('一\r\n二\n三')).toBe(3)
+    expect(lineCount('一\r二\r三')).toBe(3)
     expect(lineCount('一\n二\n')).toBe(2)
+    expect(lineCount('一\r二\r')).toBe(2)
     expect(lineCount('')).toBe(0)
     const noTrailingLf401 = Array.from({ length: 401 }, (_, i) => `const x${i} = ${i}`).join('\n')
+    const crOnly401 = Array.from({ length: 401 }, (_, i) => `const x${i} = ${i}`).join('\r')
     expect(lineCount(noTrailingLf401)).toBe(401)
-    expect(checkSizes({ 'src/noLf.ts': lineCount(noTrailingLf401) }, {})).toEqual(['src/noLf.ts: 401 行，超过上限 400'])
+    expect(lineCount(crOnly401)).toBe(401)
+    expect(checkSizes({ 'src/noLf.ts': lineCount(noTrailingLf401), 'src/cr.ts': lineCount(crOnly401) }, {})).toEqual([
+      'src/noLf.ts: 401 行，超过上限 400',
+      'src/cr.ts: 401 行，超过上限 400',
+    ])
   })
 
   it.each([

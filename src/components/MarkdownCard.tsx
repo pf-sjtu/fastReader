@@ -176,6 +176,7 @@ export const MarkdownCard = memo(function MarkdownCard({
             className="flex shrink-0 items-center gap-0.5 text-muted-foreground"
             role="toolbar"
             aria-label={title}
+            data-click-delegate="card-toolbar"
             onClick={(e) => e.stopPropagation()}
           >
             {showCopyButton && (

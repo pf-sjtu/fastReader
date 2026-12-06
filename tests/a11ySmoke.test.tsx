@@ -104,8 +104,8 @@ function checkKeyboard(container: HTMLElement) {
   expect(positive.map((el) => el.outerHTML.slice(0, 160)), '禁止正 tabindex').toEqual([])
 
   const native = 'button,a[href],area[href],input,select,textarea,summary,label'
-  // 仅豁免已知事件委托容器（工作台正文区、选区工具条与 Radix 提示触发器），不宽放任意 main / toolbar。
-  const delegated = 'main[data-click-delegate="workspace-body"],[role="toolbar"][aria-label],span[role="status"][data-slot="tooltip-trigger"]'
+  // 仅豁免显式标记的事件委托容器（工作台正文区、卡片止冒泡工具条与 Radix 提示触发器），不宽放任意 main / toolbar。
+  const delegated = 'main[data-click-delegate="workspace-body"],div[role="toolbar"][data-click-delegate="card-toolbar"],span[role="status"][data-slot="tooltip-trigger"]'
   const inaccessible = elements.filter((el) => {
     if (el.matches(`${native},${delegated}`)) return false
     // React 委托事件，DOM onclick 可能只是占位函数。读取当前节点的 props 区分真实回调。
@@ -116,8 +116,10 @@ function checkKeyboard(container: HTMLElement) {
   expect(inaccessible.map((el) => el.outerHTML.slice(0, 180)), '非原生点击目标须有 role 和 tabindex="0"').toEqual([])
 }
 
-it('键盘守卫会识别 React 的非原生点击回调和正 tabindex', () => {
+it('键盘守卫会识别 React 的非原生点击回调、具名 toolbar 直挂 onClick 和正 tabindex', () => {
   const { container } = mounted = mount(<div onClick={noop} />)
+  expect(() => checkKeyboard(container)).toThrow('非原生点击目标')
+  mounted.rerender(<div role="toolbar" aria-label="工具栏" onClick={noop} />)
   expect(() => checkKeyboard(container)).toThrow('非原生点击目标')
   mounted.rerender(<div role="button" tabIndex={2} onClick={noop} />)
   expect(() => checkKeyboard(container)).toThrow('禁止正 tabindex')
