@@ -1,0 +1,1 @@
+完成时 2026-12-06 20:52 +08:00：第一波实施（E 小缺陷 / cli-parity / cache-identity / batch-cost-guard / source-locator）。验证：typecheck、lint、vitest 192 文件全过、check:functions、pytest 643 过、openspec validate --strict 68 项过。未做：浏览器实测（1.1 复现、390px）、真书两端切章对比、粗估系数校准。
