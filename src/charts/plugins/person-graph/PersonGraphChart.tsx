@@ -10,10 +10,7 @@ import { buildStyles, FIT_PADDING } from './graphStyles'
 import { applyEntityStyle, applyGraphFocus, centerOnNode, nodeAnchor } from './graphFocus'
 import { GraphLegend, type LegendEntity } from './GraphLegend'
 import { GraphNodeSheet, type SelectedNode } from './GraphNodeSheet'
-import { Slider } from '@/components/ui/slider'
-import { Label } from '@/components/ui/label'
-import { Button } from '@/components/ui/button'
-import { Maximize2, RefreshCw, SlidersHorizontal } from 'lucide-react'
+import { GraphToolbar } from './GraphToolbar'
 import { useFillHeight } from '@/hooks/useFillHeight'
 
 const DEFAULT_FORCE = 55
@@ -357,50 +354,14 @@ export function PersonGraphChart({
   return (
     <>
       {/* 工具条在画布上方，不再用浮层遮住节点 */}
-      <div className="mb-2 flex flex-wrap items-center gap-1.5">
-        <Button type="button" variant="outline" size="sm" className="text-xs" onClick={() => fitIfAllowed(true)}>
-          <Maximize2 className="h-3 w-3 mr-1" />
-          {t('results.charts.fitView')}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="text-xs"
-          onClick={() => cyRef.current && runForceLayout(cyRef.current, force, true)}
-        >
-          <RefreshCw className="h-3 w-3 mr-1" />
-          {t('results.charts.relayout')}
-        </Button>
-        <Button
-          type="button"
-          variant={showForce ? 'secondary' : 'outline'}
-          size="sm"
-          className="text-xs"
-          aria-expanded={showForce}
-          onClick={() => setShowForce((v) => !v)}
-        >
-          <SlidersHorizontal className="h-3 w-3 mr-1" />
-          {t('results.charts.forceStrength')}
-          <span className="ml-1 tabular-nums text-muted-foreground">{force}</span>
-        </Button>
-        {showForce && (
-          <div className="flex min-w-[10rem] flex-1 items-center gap-2 px-1">
-            <Label htmlFor="graph-force" className="sr-only">
-              {t('results.charts.forceStrength')}
-            </Label>
-            <Slider
-              id="graph-force"
-              className="w-full"
-              min={0}
-              max={100}
-              step={1}
-              value={[force]}
-              onValueChange={(v) => updateForce(v[0] ?? DEFAULT_FORCE)}
-            />
-          </div>
-        )}
-      </div>
+      <GraphToolbar
+        force={force}
+        showForce={showForce}
+        onFit={() => fitIfAllowed(true)}
+        onRelayout={() => cyRef.current && runForceLayout(cyRef.current, force, true)}
+        onToggleForce={() => setShowForce((v) => !v)}
+        onForceChange={(value) => updateForce(value ?? DEFAULT_FORCE)}
+      />
       <div
         ref={containerRef}
         // 高度由 useFillHeight 按对照栏实际剩余高度设定；下面是量不出来（jsdom / 尚未布局）时的兜底

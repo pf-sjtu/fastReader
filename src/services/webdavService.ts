@@ -1,7 +1,7 @@
-import { createClient, type WebDAVClient } from 'webdav'
+import type { WebDAVClient } from 'webdav'
 import type { WebDAVConfig } from '../stores/configStore'
 import { buildWebdavProxyUrl, normalizeDavPath, encodeDavHeaderPath } from './webdavProxyUtils'
-import { describeConnectionError } from './webdav/errors'
+import { createDavClient, probeDavConnection } from './webdav/connection'
 import { logger } from '../lib/logger'
 import { existsDetail } from './webdav/exists'
 import { getDirectoryContents, filterSupportedFiles, getStat } from './webdav/browse'
@@ -16,7 +16,7 @@ import type {
   WebDAVFileInfo,
   WebDAVOperationResult
 } from './webdav/types'
-import { buildHeaderPath, getProcessedUrl } from './webdav/utils'
+import { buildHeaderPath } from './webdav/utils'
 
 // 类型与工具函数 re-export，保持原导入路径稳定（契约 S3）
 export type {
@@ -158,18 +158,7 @@ export class WebDAVService {
 
       this.config = config
 
-      const headers: Record<string, string> = {
-        'User-Agent': 'ebook-to-mindmap/1.0',
-        'Accept': 'application/xml, text/xml, */*',
-        'Cache-Control': 'no-store, no-cache',
-        'Pragma': 'no-cache'
-      }
-      if (/Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)) {
-        headers['X-Requested-With'] = 'XMLHttpRequest'
-      }
-
-      // 凭据由 /api/dav 注入：这里不把 username/password 交给 webdav 客户端
-      this.client = createClient(getProcessedUrl(config.serverUrl), { headers })
+      this.client = createDavClient(config)
 
       // 跨书索引直接以首次目录读取确认可用性。连接探测会创建同步目录，读索引不需要这一副作用。
       if (options?.readOnly) return { success: true, data: true }
@@ -199,31 +188,7 @@ export class WebDAVService {
       return { success: false, error: NOT_INITIALIZED }
     }
 
-    return this.runExclusive(async () => {
-      try {
-        this.setDavHeader('/')
-        await this.client!.getDirectoryContents('/')
-
-        if (this.config?.syncPath) {
-          const normalizedSyncPath = normalizeDavPath(this.config.syncPath)
-          if (normalizedSyncPath !== '/') {
-            this.setDavHeader(normalizedSyncPath)
-
-            const exists = await this.client!.exists('/')
-            if (!exists) {
-              await this.client!.createDirectory('/')
-            }
-          }
-        }
-
-        return { success: true, data: true }
-      } catch (error) {
-        if (!(error instanceof Error)) {
-          console.error('WebDAV连接测试失败 - 未知错误:', error)
-        }
-        return { success: false, error: describeConnectionError(error) }
-      }
-    })
+    return this.runExclusive(() => probeDavConnection(this.ctx()))
   }
 
   /**

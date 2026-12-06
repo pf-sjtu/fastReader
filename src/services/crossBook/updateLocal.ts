@@ -10,7 +10,7 @@ import { changeBook, changeNotes } from './store'
 
 export function currentIndexScope() {
   const config = useConfigStore.getState().webdavConfig
-  return config.enabled ? libraryScopeOf(config) : null
+  return config?.enabled ? libraryScopeOf(config) : null
 }
 
 export async function updateIndexedSummary(fileName: string, summary: BookSummary, scope = currentIndexScope()) {

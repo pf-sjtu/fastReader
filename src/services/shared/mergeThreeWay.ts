@@ -1,0 +1,54 @@
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+export function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== typeof b) return false
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    return a.every((item, index) => deepEqual(item, b[index]))
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keysA = Object.keys(a)
+    const keysB = Object.keys(b)
+    if (keysA.length !== keysB.length) return false
+    return keysA.every((key) => deepEqual(a[key], b[key]))
+  }
+  return false
+}
+
+export interface MergeResult<T> {
+  value: T
+  conflicts: string[]
+}
+
+/**
+ * 三方合并。数组与标量视为原子值（冲突时远端胜出）——数组内部合并容易把模型列表改乱。
+ */
+export function mergeThreeWay<T>(base: unknown, local: unknown, remote: unknown, path = ''): MergeResult<T> {
+  const localChanged = !deepEqual(local, base)
+  const remoteChanged = !deepEqual(remote, base)
+
+  if (!localChanged) return { value: remote as T, conflicts: [] }
+  if (!remoteChanged) return { value: local as T, conflicts: [] }
+  if (deepEqual(local, remote)) return { value: local as T, conflicts: [] }
+
+  if (isPlainObject(local) && isPlainObject(remote)) {
+    const baseObj = isPlainObject(base) ? base : {}
+    const keys = new Set([...Object.keys(local), ...Object.keys(remote), ...Object.keys(baseObj)])
+    const out: Record<string, unknown> = {}
+    const conflicts: string[] = []
+
+    for (const key of keys) {
+      const childPath = path ? `${path}.${key}` : key
+      const result = mergeThreeWay(baseObj[key], local[key], remote[key], childPath)
+      if (result.value !== undefined) out[key] = result.value
+      conflicts.push(...result.conflicts)
+    }
+    return { value: out as T, conflicts }
+  }
+
+  // 标量或数组双改：远端胜出
+  return { value: remote as T, conflicts: [path || '(root)'] }
+}

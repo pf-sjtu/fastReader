@@ -1,13 +1,13 @@
 /**
  * 离线单文件学习包 HTML 生成核心（openspec 任务 7.2 / spec notes「Requirement: 导出」）。
  *
- * 三条硬约束贯穿本文件：
+ * 三条硬约束贯穿学习包生成：
  *
  * 1. **完全自包含**：输出里没有任何外部 URL——不引 `<script>`、不引 `<link>`、不用网络字体，
  *    图片只接受 `data:image/...` 内联 URI（其余一律丢弃，见 imagesOf）。文件落地后断网可读。
- *    交付形式就是「一个 HTML 文件」，因此本文件不产生任何副作用、不做下载，只返回字符串。
+ *    交付形式就是「一个 HTML 文件」，因此生成过程不产生任何副作用、不做下载，只返回字符串。
  * 2. **一切外来文本先转义再拼装**：章节总结、笔记原文、题目、书名都可能来自 AI 输出或用户输入。
- *    全部过 `escapeHtml`，拼装时只插入本文件自己生成的标签。
+ *    全部过 `escapeHtml`，拼装时只插入生成器自己生成的标签。
  *    处理的先后是「先转义、后做最小 Markdown 处理」，所以 Markdown 识别不可能被构造出标签。
  * 3. **颜色只内联解析值**：独立 HTML 引用不到应用的 CSS 变量，只能写死解析后的颜色。
  *    笔记四色取自 `src/index.css` 亮色主题的 `--primary` / `--info` / `--success` / `--warning`
@@ -19,54 +19,17 @@
 
 import { PACK_RICH_STYLE, restoreFragments, richBlocksToStatic } from './richStatic'
 import { FIGURE_FONT_STACK } from '@/lib/figureType'
+import {
+  DEFAULT_PACK_LABELS, DEFAULT_PACK_LANG, formatLocalTime, groupNotes, imagesOf,
+  type PackBuildOptions, type PackChapter, type PackData, type PackImage, type PackLabels,
+  type PackNote, type PackPerson, type PackQuizItem,
+} from './packData'
+import { PACK_SECTION_STYLE } from './packSectionStyles'
 
-export interface PackChapter {
-  index: number
-  title: string
-  summary: string
-}
-
-export interface PackNote {
-  chapterTitle: string
-  quote: string
-  comment: string
-  color: 1 | 2 | 3 | 4
-  /** 原文面的笔记（学习包只标注「原文」，不附原文内容） */
-  source?: boolean
-}
-
-export interface PackQuizItem {
-  question: string
-  options: string[]
-  answerIndex: number
-  explanation?: string
-  chosen?: number
-}
-
-export interface PackPerson {
-  name: string
-  /** 已解析的颜色值（如 `hsl(...)` / `#rrggbb` / `oklch(...)`），由调用方给出 */
-  color: string
-  desc?: string
-}
-
-export interface PackImage {
-  title: string
-  dataUri: string
-}
-
-export interface PackData {
-  title: string
-  author?: string
-  generatedAt: number
-  chapters: PackChapter[]
-  connections?: string
-  overallSummary?: string
-  notes: PackNote[]
-  quiz: PackQuizItem[] | null
-  people?: PackPerson[]
-  images?: PackImage[]
-}
+export { DEFAULT_PACK_LABELS, DEFAULT_PACK_LANG, formatLocalTime } from './packData'
+export type {
+  PackBuildOptions, PackChapter, PackData, PackImage, PackLabels, PackNote, PackPerson, PackQuizItem,
+} from './packData'
 
 /**
  * 笔记四色默认值：`src/index.css` 亮色主题 token 的解析值（原样 oklch）。
@@ -84,96 +47,6 @@ export const NOTE_PALETTE: Readonly<Record<1 | 2 | 3 | 4, string>> = {
 }
 
 /**
- * 学习包界面文案。
- *
- * 学习包是给最终用户看的成品，文案本应跟随界面语言；但离线包在一个纯函数里生成，
- * 读不到 i18next（也不该读）。所以把文案做成可覆盖项：接线方按当前语言传入一份
- * 本地化文案即可，默认是中文。
- */
-export interface PackLabels {
-  /** 文档标题后缀：`书名 · 学习包` */
-  docTitleSuffix: string
-  /** 标题为空时的占位 */
-  untitled: string
-  toc: string
-  chapters: string
-  notes: string
-  quiz: string
-  connections: string
-  overallSummary: string
-  people: string
-  images: string
-  /** 人物关系图的图题 */
-  graph: string
-  /** 实体时间线的图题 */
-  timeline: string
-  emptyChapter: string
-  /** 总结里的 html 交互块 / 读不懂的 genui 块在离线包里的替代说明 */
-  interactiveOnline: string
-  /** 总结里的 mermaid 块：图在「图谱与时间线」区 */
-  diagramBelow: string
-  author: string
-  generatedAt: string
-  correctAnswer: string
-  yourChoice: string
-  explanation: string
-  /** concept 静态卡片的「例」前缀 */
-  example: string
-  /** concept 静态卡片的「反例 / 易混」前缀 */
-  contrast: string
-  /** 原文面笔记的标注 */
-  sourceNote: string
-  /** 「第 3 题」 */
-  questionNo: (n: number) => string
-  /** 「章节 2」「笔记 5」这类计数 */
-  countOf: (unit: string, n: number) => string
-}
-
-export const DEFAULT_PACK_LABELS: PackLabels = {
-  docTitleSuffix: '学习包',
-  untitled: '未命名',
-  toc: '目录',
-  chapters: '章节总结',
-  notes: '笔记',
-  quiz: '自测题',
-  connections: '关联',
-  overallSummary: '全书综述',
-  people: '人物志',
-  images: '图谱与时间线',
-  graph: '人物关系图',
-  timeline: '实体时间线',
-  emptyChapter: '（本章暂无总结）',
-  interactiveOnline: '（此处为交互内容，仅在线版可用）',
-  diagramBelow: '图示（mermaid 源码）',
-  author: '作者',
-  generatedAt: '生成时间',
-  correctAnswer: '正确答案',
-  yourChoice: '你的选择',
-  explanation: '解析',
-  example: '例',
-  contrast: '反例 / 易混',
-  sourceNote: '原文',
-  questionNo: (n) => `第 ${n} 题`,
-  countOf: (unit, n) => `${unit} ${n}`,
-}
-
-/** 生成选项：都只覆盖需要变的那几条 */
-export interface PackBuildOptions {
-  /** 笔记四色：只想换一两条时传其中一部分即可 */
-  noteColors?: Partial<Record<1 | 2 | 3 | 4, string>>
-  /** 界面文案（本地化）：只想换一两条时传其中一部分即可 */
-  labels?: Partial<PackLabels>
-  /**
-   * 文档语言（`<html lang>`）：跟随界面语言，如 `zh-CN` / `en`。
-   * 不传用 `DEFAULT_PACK_LANG`（中文），保持只改 labels 的老调用方行为不变。
-   */
-  lang?: string
-}
-
-/** 学习包默认文档语言：文案默认也是中文，两者必须一致（读屏器与断词都看它） */
-export const DEFAULT_PACK_LANG = 'zh-CN'
-
-/**
  * HTML 转义。`&` 必须最先替换，否则后续插入的实体（`&amp;`）会被二次转义。
  * 单引号也转义：属性值可能用单引号包裹时不至于跑出属性。
  */
@@ -184,18 +57,6 @@ export function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
-}
-
-/**
- * 本地时间字符串（`YYYY-MM-DD HH:mm`）。
- * 用 Date 的本地取值逐段拼接，不走 `Intl`/`toLocaleString`——后者的输出随运行环境的
- * 语言与时区而变，离线包与单测都需要一个稳定的形状。
- */
-export function formatLocalTime(ms: number): string {
-  const d = new Date(ms)
-  if (Number.isNaN(d.getTime())) return ''
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 /**
@@ -256,38 +117,6 @@ function summaryHtml(summary: string, L: PackLabels): string {
   // 富内容块（genui / mermaid / html）先换成占位符，正文走最小 Markdown，最后把静态片段放回去
   const { text, fragments } = richBlocksToStatic(summary, escapeHtml, L)
   return restoreFragments(renderMinimalMarkdown(escapeHtml(text.trim())), fragments)
-}
-
-/**
- * 笔记按章节分组：先按章节顺序取标题精确匹配的笔记，对不上任何章节的（章节标题被改过、
- * 或笔记来自上一轮总结）按标题补在最后——**绝不丢笔记**，这与 notes.ts 里保留游离笔记的做法一致。
- */
-function groupNotes(
-  chapters: readonly PackChapter[],
-  notes: readonly PackNote[]
-): { title: string; notes: PackNote[] }[] {
-  const sections: { title: string; notes: PackNote[] }[] = []
-  const taken = new Set<PackNote>()
-  const key = (s: string) => s.trim()
-
-  for (const chapter of chapters) {
-    const mine = notes.filter((n) => !taken.has(n) && key(n.chapterTitle) === key(chapter.title))
-    if (!mine.length) continue
-    for (const n of mine) taken.add(n)
-    sections.push({ title: chapter.title, notes: mine })
-  }
-
-  // 游离笔记：按出现顺序、同名归到一组
-  const orphans = new Map<string, PackNote[]>()
-  for (const note of notes) {
-    if (taken.has(note)) continue
-    const title = key(note.chapterTitle)
-    orphans.set(title, [...(orphans.get(title) ?? []), note])
-  }
-  for (const [title, group] of orphans) {
-    sections.push({ title: title || DEFAULT_PACK_LABELS.untitled, notes: group })
-  }
-  return sections
 }
 
 function renderNotes(
@@ -377,11 +206,6 @@ function renderPeople(people: readonly PackPerson[] | undefined, L: PackLabels):
     })
     .join('\n')
   return section('people', L.people, `<ul class="people">${items}</ul>`)
-}
-
-/** 只接受内联 data URI：外部链接会让「断网可读」失效，一律丢弃 */
-function imagesOf(images: readonly PackImage[] | undefined): PackImage[] {
-  return (images ?? []).filter((image) => image.dataUri.startsWith('data:image/'))
 }
 
 function renderImages(images: readonly PackImage[], L: PackLabels): string {
@@ -484,53 +308,7 @@ body {
 .sec ul { margin: 0 0 10px; padding-left: 22px; }
 .empty { color: var(--pack-muted-fg); font-size: 13px; }
 ${PACK_RICH_STYLE}
-.toc { margin: 0 0 32px; }
-.toc > h2 { margin: 0 0 10px; font-size: 19px; }
-.toc-list { margin: 0; padding-left: 22px; }
-.toc a { color: inherit; text-decoration-color: var(--pack-border); }
-.chapter { margin: 0 0 22px; }
-.note-group { margin: 0 0 20px; }
-.note {
-  background: var(--pack-card);
-  border: 1px solid var(--pack-border);
-  border-left-width: 4px;
-  border-radius: 8px;
-  padding: 10px 14px;
-  margin: 0 0 8px;
-}
-.note blockquote { margin: 0; color: var(--pack-fg); }
-.quote-line { display: block; }
-.quote-line + .quote-line { margin-top: 2px; }
-.note .comment { margin: 6px 0 0; color: var(--pack-muted-fg); }
-.note .note-source { margin: 0 0 4px; font-size: 0.8em; color: var(--pack-muted-fg); }
-.quiz-item {
-  background: var(--pack-card);
-  border: 1px solid var(--pack-border);
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin: 0 0 12px;
-}
-.quiz-item h4 { margin: 0 0 8px; display: flex; gap: 8px; align-items: baseline; }
-.q-no { flex: none; color: var(--pack-muted-fg); font-size: 13px; font-weight: 400; }
-.opts { list-style: none; margin: 0; padding: 0; }
-.opt { display: flex; gap: 8px; align-items: baseline; padding: 4px 8px; border-radius: 6px; border: 1px solid transparent; }
-.opt-key { flex: none; color: var(--pack-muted-fg); font-variant-numeric: tabular-nums; }
-.opt-text { flex: 1 1 auto; }
-.opt.is-answer { border-color: var(--pack-border); background: var(--pack-muted); }
-.opt.is-chosen { outline: 1px dashed var(--pack-muted-fg); }
-.mark { flex: none; font-size: 12px; color: var(--pack-muted-fg); }
-.mark-answer { font-weight: 600; }
-.explain { margin: 8px 0 0; color: var(--pack-muted-fg); font-size: 14px; }
-.explain-label { margin-right: 6px; font-weight: 600; }
-.people { list-style: none; margin: 0; padding: 0; }
-.person { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; }
-.dot { flex: none; width: 10px; height: 10px; margin-top: 8px; border-radius: 999px; }
-.person-body { display: flex; flex-direction: column; }
-.person-name { font-weight: 600; }
-.person-desc { color: var(--pack-muted-fg); font-size: 14px; }
-.figure { margin: 0 0 16px; }
-.figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--pack-border); border-radius: 8px; }
-.figure figcaption { margin-top: 4px; color: var(--pack-muted-fg); font-size: 13px; }
+${PACK_SECTION_STYLE}
 @media print {
   body { padding: 0; background: #fff; }
   /* 打印要保留彩色图谱与笔记竖条 */

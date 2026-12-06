@@ -1,7 +1,13 @@
 import { webdavService } from './webdavService'
 import { useConfigStore } from '../stores/configStore'
 import { metadataFormatter } from './metadataFormatter'
+import type { ProcessingMetadata } from './metadataHeader'
 import { logger } from '../lib/logger'
+import {
+  readChartsJson, readMetaJson, readMindMapManifest, uploadChartsJson, uploadMetaJson,
+} from './cloudCacheSidecars'
+
+export type { ProcessingMetadata } from './metadataHeader'
 
 /** 云端缓存存在性三态（与 webdavService.existsStatus 一致） */
 export type CacheExistsStatus = 'exists' | 'missing' | 'unknown'
@@ -31,37 +37,6 @@ export interface CacheReadResult {
   metadata?: ProcessingMetadata
   error?: string
 }
-
-/**
- * 处理元数据接口（用于解析 HTML 备注）
- */
-export interface ProcessingMetadata {
-  source: string
-  fileName: string
-  processedAt: string
-  model: string
-  chapterDetectionMode: string
-  epubTocDepth?: number
-  selectedChapters: string
-  chapterCount: number
-  originalCharCount: number
-  processedCharCount: number
-  inputTokens: number
-  outputTokens: number
-  /** 模型价格未知时省略（不再按其它模型估价） */
-  costUSD?: number
-  costRMB?: number
-  /** 价格未知：UI 展示「未计价」而不是 0 */
-  pricingKnown?: boolean
-  skippedChapters?: number
-  selectedChapterCount?: number
-  isPartial?: boolean
-  /** 阅读目的预设 id（skim/argument/action/critique）；不指定时省略 */
-  readingPurpose?: string
-  /** 正文提取规则版本（PDF / EPUB）；没有记录的旧文件按版本 1 */
-  extractionVersion?: number
-}
-
 
 /**
  * 云端缓存服务
@@ -135,28 +110,16 @@ export class CloudCacheService {
   }
 
   /** 读章节旁路 JSON：任何失败（含 404）都只是「没有」，不抛、不告警 */
-  async readMetaJson(fileName: string): Promise<string | null> {
-    try {
-      const result = await this.webdavService.getFileContents(this.getMetaCacheFilePath(fileName), 'text')
-      return result.success && result.data != null ? String(result.data) : null
-    } catch {
-      return null
-    }
+  readMetaJson(fileName: string): Promise<string | null> {
+    return readMetaJson(() => this.webdavService, () => this.getMetaCacheFilePath(fileName))
   }
 
   /** 上传章节旁路 JSON（锦上添花：失败只返回 error，由调用方记日志） */
-  async uploadMetaJson(
+  uploadMetaJson(
     fileName: string,
     sidecar: unknown
   ): Promise<{ success: boolean; path?: string; error?: string }> {
-    try {
-      if (sidecar == null) return { success: false, error: '无旁路数据' }
-      const path = this.getMetaCacheFilePath(fileName)
-      const upload = await this.webdavService.uploadFile(path, JSON.stringify(sidecar))
-      return upload.success ? { success: true, path } : { success: false, error: upload.error || '上传旁路失败' }
-    } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : '未知错误' }
-    }
+    return uploadMetaJson(() => this.webdavService, () => this.getMetaCacheFilePath(fileName), sidecar)
   }
 
   /**
@@ -223,124 +186,33 @@ export class CloudCacheService {
   }
 
   /** 读取导图 manifest：missing / ok（含 isPartial、mode）/ unknown */
-  async readMindMapManifest(fileName: string): Promise<
+  readMindMapManifest(fileName: string): Promise<
     | { status: 'missing' }
     | { status: 'ok'; manifest: { mode?: string; isPartial?: boolean } }
     | { status: 'unknown'; error: string }
   > {
-    const path = this.getMindMapManifestPath(fileName)
-    try {
-      const exists = await this.webdavService.existsStatus(path)
-      if (exists === 'missing') return { status: 'missing' }
-      if (exists === 'unknown') return { status: 'unknown', error: '无法确认导图标记状态' }
-      const result = await this.webdavService.getFileContents(path, 'text')
-      if (!result.success || typeof result.data !== 'string') {
-        return { status: 'unknown', error: result.error || '读取导图标记失败' }
-      }
-      let manifest: { mode?: string; isPartial?: boolean }
-      try {
-        manifest = JSON.parse(result.data) as { mode?: string; isPartial?: boolean }
-      } catch {
-        // 标记损坏：按不完整处理（重跑），不阻断整批
-        manifest = { isPartial: true }
-      }
-      return { status: 'ok', manifest: manifest && typeof manifest === 'object' ? manifest : { isPartial: true } }
-    } catch (error) {
-      return { status: 'unknown', error: error instanceof Error ? error.message : '读取导图标记失败' }
-    }
+    return readMindMapManifest(() => this.webdavService, () => this.getMindMapManifestPath(fileName))
   }
 
   /**
    * 读取关键图表同名 JSON（404 视为无文件，非失败）
    */
-  async readChartsJson(fileName: string): Promise<{
+  readChartsJson(fileName: string): Promise<{
     found: boolean
     content: string | null
     error?: string
   }> {
-    try {
-      const path = this.getChartsCacheFilePath(fileName)
-      logger.debug(`[CloudCache] 读取图表 JSON: ${path}`)
-      const result = await this.webdavService.getFileContents(path, 'text')
-      if (!result.success || result.data == null) {
-        const err = result.error || ''
-        // 404 是正常「尚未生成」，不抬到 error
-        if (err.includes('404') || err.includes('Not Found')) {
-          logger.debug(`[CloudCache] 图表 JSON 不存在 (404): ${path}`)
-        } else if (err) {
-          console.warn(`[CloudCache] 读取图表 JSON 失败: ${path}`, err)
-        }
-        return { found: false, content: null, error: result.error }
-      }
-      const text = String(result.data)
-      logger.debug(`[CloudCache] 图表 JSON 已读取: ${path}, ${text.length} chars`)
-      return { found: true, content: text }
-    } catch (error) {
-      console.warn('[CloudCache] 读取图表 JSON 失败:', error)
-      return {
-        found: false,
-        content: null,
-        error: error instanceof Error ? error.message : '未知错误',
-      }
-    }
+    return readChartsJson(() => this.webdavService, () => this.getChartsCacheFilePath(fileName))
   }
 
   /**
    * 上传关键图表 JSON（与完整摘要同名）
    */
-  async uploadChartsJson(
+  uploadChartsJson(
     fileName: string,
     charts: unknown
   ): Promise<{ success: boolean; path?: string; error?: string }> {
-    try {
-      if (charts == null) {
-        return { success: false, error: '无图表数据' }
-      }
-      if (!this.webdavService.isInitialized()) {
-        const webdavConfig = useConfigStore.getState().webdavConfig
-        if (!webdavConfig.enabled) {
-          return { success: false, error: 'WebDAV 未启用' }
-        }
-        const init = await this.webdavService.initialize(webdavConfig)
-        if (!init.success) {
-          return { success: false, error: init.error || 'WebDAV 未初始化' }
-        }
-      }
-      const path = this.getChartsCacheFilePath(fileName)
-      const body = JSON.stringify(charts, null, 2)
-      logger.debug(`[CloudCache] 上传图表 JSON: ${path} (${body.length} chars)`)
-      const upload = await this.webdavService.uploadFile(path, body)
-      if (!upload.success) {
-        console.warn(`[CloudCache] 图表 JSON 上传失败: ${path}`, upload.error)
-        return { success: false, error: upload.error || '上传图表 JSON 失败' }
-      }
-      // 回读校验：优先 GET；失败则用 exists 兜底（部分网盘写后瞬间 GET 不稳）
-      const verify = await this.webdavService.getFileContents(path, 'text')
-      if (verify.success && verify.data != null) {
-        logger.debug(
-          `[CloudCache] 图表 JSON 已上传并校验: ${path}, ${String(verify.data).length} chars`
-        )
-        return { success: true, path }
-      }
-      const exists = await this.webdavService.fileExists(path)
-      if (exists) {
-        logger.debug(`[CloudCache] 图表 JSON 已上传 (exists 校验): ${path}`)
-        return { success: true, path }
-      }
-      console.warn(
-        `[CloudCache] 图表 JSON 上传后校验失败: ${path}`,
-        verify.error
-      )
-      return {
-        success: false,
-        error: verify.error || '上传后校验失败（可能未真正写入）',
-      }
-    } catch (error) {
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : '未知错误',
-      }
-    }
+    return uploadChartsJson(() => this.webdavService, () => this.getChartsCacheFilePath(fileName), charts)
   }
 
   /**
@@ -404,21 +276,7 @@ export class CloudCacheService {
     return metadataFormatter.strip(content)
   }
 
-  /**
-   * 解析统一格式的 Markdown 内容
-   *
-   * 统一格式规范：
-   * 1. HTML 注释格式的头部元数据
-   * 2. 书名用一级标题 `# 书名`
-   * 3. 作者信息（如有）
-   * 4. 全书总结用二级标题 `## 全书总结`
-   * 5. 章节关联用二级标题 `## 章节关联分析`
-   * 6. 章节摘要用二级标题 `## 章节摘要`
-   * 7. 各章节用三级标题 `### 第X章 章节名`
-   *
-   * @param content Markdown 内容
-   * @returns 解析后的数据对象
-   */
+  /** 解析统一 Markdown，并整理为云端摘要读取方使用的字段。 */
   parseUnifiedContent(content: string): {
     metadata: ProcessingMetadata | null
     title: string

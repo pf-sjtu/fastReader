@@ -5,13 +5,10 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { ChapterData } from '@/services/epubProcessor'
-import { cloudCacheService, type ProcessingMetadata } from '@/services/cloudCacheService'
-import { webdavService } from '@/services/webdavService'
 import { matchesDefaultUnselectTitle } from '@/services/constants'
 import { useConfigStore } from '@/stores/configStore'
 import { detectBookFormat, isPlainTextBook } from '@/utils/file'
 import { plainBookTitle, readPlainText, splitPlainText } from '@/services/pipeline/plainText'
-import { isPartialCache } from '@/utils/chapterResults'
 import type { GenerationCounter } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
 import { bookIdentity, canHash } from '@/services/pipeline/cacheKeys'
@@ -19,11 +16,9 @@ import { applyTocRestructure } from '@/services/epub/tocLevelResolver'
 import type { PdfReadProgress, PdfReadReport } from '@/services/pdfProcessor'
 import { safeRunPreflight, type PreflightReport } from '@/services/preflight/report'
 import {
-  asExtractionVersion,
   explainExtractionVersion,
   setActiveExtractionVersion,
   shouldProbeByCache,
-  type CloudRecord,
   type ExtractionVersion,
   type VersionReason,
 } from '@/services/extraction/version'
@@ -38,24 +33,9 @@ import {
   type AnyBookData,
   type BookProcessor,
 } from '@/services/pipeline/extract'
+import { EMPTY_CLOUD, useBookFileCloudCache } from './useBookFileCloudCache'
 
-export interface CloudCacheState {
-  metadata: ProcessingMetadata | null
-  content: string | null
-  isPartial: boolean
-  statusUnknown: boolean
-  chartsJson: string | null
-  chartsFileFound: boolean
-}
-
-const EMPTY_CLOUD: CloudCacheState = {
-  metadata: null,
-  content: null,
-  isPartial: false,
-  statusUnknown: false,
-  chartsJson: null,
-  chartsFileFound: false,
-}
+export type { CloudCacheState } from './useBookFileCloudCache'
 
 export interface PdfImportState {
   startedAt: number
@@ -91,36 +71,16 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
   const [bookData, setBookData] = useState<{ title: string; author: string } | null>(null)
   const [fullBookData, setFullBookData] = useState<AnyBookData | null>(null)
   const [selectedChapters, setSelectedChapters] = useState<Set<string>>(new Set())
-  const [cloud, setCloudState] = useState<CloudCacheState>(EMPTY_CLOUD)
-  const [isCheckingCloudCache, setIsCheckingCloudCache] = useState(false)
+  const { cloud, setCloud, isCheckingCloudCache, setIsCheckingCloudCache, cloudRecordRef, cloudCacheKeyRef, checkCloudCache } =
+    useBookFileCloudCache(generationRef, webdavEnabled, t)
   /** 当前章节用的提取版本（纯文本 / 未提取为 null） */
   const [extractionVersion, setExtractionVersion] = useState<ExtractionVersion | null>(null)
   /** 为什么是这个版本（确认框据此区分「有处理记录」与「云端状态未知」） */
   const [extractionReason, setExtractionReason] = useState<VersionReason | null>(null)
-  /**
-   * 云端结果的三态（提取版本据此决定）：同步记在 ref 里，因为选书后「查云端 → 提取」是连着调用的，等不到重渲染。
-   * 没查过 / 查不到都是 unknown（按版本 1，宁可旧规则也不悄悄重付费）
-   */
-  const cloudRecordRef = useRef<CloudRecord>({ status: 'unknown' })
   /** 用户在确认框里为本书明确选择的版本（只有「按新规则重新提取」会设） */
   const forcedVersionRef = useRef<ExtractionVersion | null>(null)
   /** 扫描版 PDF 的识别补丁（页码 → 文本）：只在用户识别过 / 命中识别缓存后才有，换书清空 */
   const ocrPagesRef = useRef<ReadonlyMap<number, string> | null>(null)
-  const noteCloudFound = useCallback((metadata: ProcessingMetadata | null | undefined) => {
-    const version = asExtractionVersion(metadata?.extractionVersion)
-    cloudRecordRef.current = { status: 'found', version }
-    // 只有云端结果、还没提取原文时，重新上传也要带上云端记录的版本
-    if (version) setActiveExtractionVersion(version)
-  }, [])
-  /** 对外的 setCloud：直接给值时同步更新云端三态（历史 / 书库从云端加载时走这里） */
-  const setCloud = useCallback(
-    (next: CloudCacheState | ((prev: CloudCacheState) => CloudCacheState)) => {
-      if (typeof next !== 'function' && (next.content || next.metadata)) noteCloudFound(next.metadata)
-      setCloudState(next)
-    },
-    [noteCloudFound]
-  )
-
   const processorRef = useRef<BookProcessor | null>(null)
   const extractionRef = useRef<AbortController | null>(null)
   useEffect(() => () => {
@@ -129,8 +89,6 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
   }, [])
   const cancelPdfImport = useCallback(() => extractionRef.current?.abort(), [])
   const fullBookDataRef = useRef<AnyBookData | null>(null)
-  /** 云端存档文件名键（历史加载时可能没有本地 File） */
-  const cloudCacheKeyRef = useRef<string | null>(null)
   const bookIdRef = useRef<{ file: File; id: Promise<string | null> } | null>(null)
 
   /** 当前书的本地缓存 id（文件指纹）；无文件或不可哈希时为 null */
@@ -174,7 +132,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
     setExtractionVersion(null)
     setExtractionReason(null)
     setActiveExtractionVersion(null)
-  }, [setCloud])
+  }, [setCloud, cloudRecordRef, setIsCheckingCloudCache])
 
   const extractChapters = useCallback(
     /** forceVersion：用户在确认框里明确选择「按新规则重新提取」时才传 */
@@ -326,7 +284,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
         }
       }
     },
-    [file, processingOptions, t, generationRef, getBookId]
+    [file, processingOptions, t, generationRef, getBookId, cloudRecordRef]
   )
 
   /** 扫描版 PDF：带上识别文本重新提取（识别补丁随这本书保留，之后改选项重新取章也带着） */
@@ -338,61 +296,6 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
     },
     [extractChapters]
   )
-
-  // 检查云端缓存（MD + 同名 JSON）；三态，unknown 不当作「无缓存」
-  const checkCloudCache = useCallback(
-    async (fileName: string): Promise<boolean> => {
-      const generation = generationRef.current.current
-      const isStale = () => !generationRef.current.isCurrent(generation)
-      setCloud(EMPTY_CLOUD)
-      cloudCacheKeyRef.current = fileName
-      // 提取版本的云端证据：没开 WebDAV = 确知没有；开了却没连上 = 不明
-      cloudRecordRef.current = { status: webdavEnabled ? 'unknown' : 'missing' }
-      if (!webdavEnabled || !webdavService.isInitialized()) return false
-
-      const markUnknown = () => {
-        setCloud({ ...EMPTY_CLOUD, statusUnknown: true })
-        toast.warning(t('cloudCache.statusUnknown'))
-      }
-      setIsCheckingCloudCache(true)
-      try {
-        const status = await cloudCacheService.checkCacheStatus(fileName)
-        if (isStale()) return false
-        if (status === 'missing') {
-          cloudRecordRef.current = { status: 'missing' }
-          return false
-        }
-        if (status === 'unknown') {
-          markUnknown()
-          return false
-        }
-        const result = await cloudCacheService.readCache(fileName)
-        if (isStale()) return false
-        if (result.success && result.content) {
-          const parsed = cloudCacheService.parseUnifiedContent(result.content)
-          setCloud({
-            metadata: result.metadata || null,
-            content: result.content,
-            isPartial: isPartialCache({ ...parsed, metadata: result.metadata }),
-            statusUnknown: false,
-            chartsJson: result.chartsJson ?? null,
-            chartsFileFound: !!result.chartsFileFound,
-          })
-          return true
-        }
-        // 文件存在却读不到：同样无法确认
-        markUnknown()
-        return false
-      } catch (error) {
-        if (!isStale()) logger.error('[useBookFile] 检查云端缓存失败:', error)
-        return false
-      } finally {
-        if (!isStale()) setIsCheckingCloudCache(false)
-      }
-    },
-    [webdavEnabled, t, generationRef, setCloud]
-  )
-
   const handleChapterSelect = useCallback((chapterId: string, checked: boolean) => {
     setSelectedChapters((prev) => {
       const next = new Set(prev)
