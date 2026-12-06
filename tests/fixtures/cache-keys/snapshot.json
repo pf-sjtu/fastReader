@@ -1,0 +1,84 @@
+{
+  "lf": {
+    "default-summary": {
+      "readKeys": [
+        "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:55091ea6bb3a247bd8dcda2179e764c26824c6bc",
+        "frc1:9241b93e13a706fed69fdffd93091d42:summary:chapter%2F1:55091ea6bb3a247bd8dcda2179e764c26824c6bc",
+        "frc1:db55202fa2985c25d6404ac4e3458c53:summary:chapter%2F1:55091ea6bb3a247bd8dcda2179e764c26824c6bc"
+      ],
+      "writeKey": "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:55091ea6bb3a247bd8dcda2179e764c26824c6bc",
+      "configFp": "20576f228379cc0ea93c57d0f17ac2d4c03d11271c34fbb5136749ab73cccea0"
+    },
+    "default-mindmap": {
+      "readKeys": [
+        "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:mindmap:chapter%2F1:217f9de00e4255a4e94b4821fd5c6a12cd732dc6",
+        "frc1:9241b93e13a706fed69fdffd93091d42:mindmap:chapter%2F1:217f9de00e4255a4e94b4821fd5c6a12cd732dc6",
+        "frc1:db55202fa2985c25d6404ac4e3458c53:mindmap:chapter%2F1:217f9de00e4255a4e94b4821fd5c6a12cd732dc6"
+      ],
+      "writeKey": "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:mindmap:chapter%2F1:217f9de00e4255a4e94b4821fd5c6a12cd732dc6",
+      "configFp": "20576f228379cc0ea93c57d0f17ac2d4c03d11271c34fbb5136749ab73cccea0"
+    },
+    "legacy-prompt-fallback": {
+      "readKeys": [
+        "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:13aa1d1da2c01afc4c1223d5e20a58f290dcc3b1",
+        "frc1:9241b93e13a706fed69fdffd93091d42:summary:chapter%2F1:13aa1d1da2c01afc4c1223d5e20a58f290dcc3b1",
+        "frc1:db55202fa2985c25d6404ac4e3458c53:summary:chapter%2F1:13aa1d1da2c01afc4c1223d5e20a58f290dcc3b1",
+        "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:2cbe1d8c2561f09f0de7d391ba0b6ff0fbf7faac",
+        "frc1:9241b93e13a706fed69fdffd93091d42:summary:chapter%2F1:2cbe1d8c2561f09f0de7d391ba0b6ff0fbf7faac",
+        "frc1:db55202fa2985c25d6404ac4e3458c53:summary:chapter%2F1:2cbe1d8c2561f09f0de7d391ba0b6ff0fbf7faac"
+      ],
+      "writeKey": "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:13aa1d1da2c01afc4c1223d5e20a58f290dcc3b1",
+      "configFp": "e6c3fc7302f4b678c71b4df1a233048391d29099b8cdcb13eb9a9a52e33ee0ac"
+    },
+    "fiction-with-book-context": {
+      "readKeys": [
+        "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:d4976df9ea19103da98cb3fb21d4377392b65d0d",
+        "frc1:9241b93e13a706fed69fdffd93091d42:summary:chapter%2F1:d4976df9ea19103da98cb3fb21d4377392b65d0d",
+        "frc1:db55202fa2985c25d6404ac4e3458c53:summary:chapter%2F1:d4976df9ea19103da98cb3fb21d4377392b65d0d"
+      ],
+      "writeKey": "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:d4976df9ea19103da98cb3fb21d4377392b65d0d",
+      "configFp": "552857c6241ef24989e9350393020b94850183389b3327f10dcf733d86ce266d"
+    }
+  },
+  "crlf": {
+    "default-mindmap": {
+      "configFp": "e0c6c2702a91ee386ba75e46bb1efcce2eddcd0b87e89a419274bbc1361f9552",
+      "readKeys": [
+        "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:mindmap:chapter%2F1:217f9de00e4255a4e94b4821fd5c6a12cd732dc6",
+        "frc1:9241b93e13a706fed69fdffd93091d42:mindmap:chapter%2F1:217f9de00e4255a4e94b4821fd5c6a12cd732dc6",
+        "frc1:db55202fa2985c25d6404ac4e3458c53:mindmap:chapter%2F1:217f9de00e4255a4e94b4821fd5c6a12cd732dc6"
+      ],
+      "writeKey": "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:mindmap:chapter%2F1:217f9de00e4255a4e94b4821fd5c6a12cd732dc6"
+    },
+    "default-summary": {
+      "configFp": "e0c6c2702a91ee386ba75e46bb1efcce2eddcd0b87e89a419274bbc1361f9552",
+      "readKeys": [
+        "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:c4cab7a8378bb6f102bff235a0ae3d65546eb285",
+        "frc1:9241b93e13a706fed69fdffd93091d42:summary:chapter%2F1:c4cab7a8378bb6f102bff235a0ae3d65546eb285",
+        "frc1:db55202fa2985c25d6404ac4e3458c53:summary:chapter%2F1:c4cab7a8378bb6f102bff235a0ae3d65546eb285"
+      ],
+      "writeKey": "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:c4cab7a8378bb6f102bff235a0ae3d65546eb285"
+    },
+    "fiction-with-book-context": {
+      "configFp": "07359fecb3e7810bc538bd004f7dd015827314de1f788a5aced11960017d5ec1",
+      "readKeys": [
+        "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:3a3bb67d53d98176e61d554badd60fca3977df4d",
+        "frc1:9241b93e13a706fed69fdffd93091d42:summary:chapter%2F1:3a3bb67d53d98176e61d554badd60fca3977df4d",
+        "frc1:db55202fa2985c25d6404ac4e3458c53:summary:chapter%2F1:3a3bb67d53d98176e61d554badd60fca3977df4d"
+      ],
+      "writeKey": "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:3a3bb67d53d98176e61d554badd60fca3977df4d"
+    },
+    "legacy-prompt-fallback": {
+      "configFp": "135326b8601ccaf0d6b307950a10c640dc9a76f931b02859329717e694f1147c",
+      "readKeys": [
+        "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:c06e829d84fad324399c1a60b8f434f1b3b1b66f",
+        "frc1:9241b93e13a706fed69fdffd93091d42:summary:chapter%2F1:c06e829d84fad324399c1a60b8f434f1b3b1b66f",
+        "frc1:db55202fa2985c25d6404ac4e3458c53:summary:chapter%2F1:c06e829d84fad324399c1a60b8f434f1b3b1b66f",
+        "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:2cbe1d8c2561f09f0de7d391ba0b6ff0fbf7faac",
+        "frc1:9241b93e13a706fed69fdffd93091d42:summary:chapter%2F1:2cbe1d8c2561f09f0de7d391ba0b6ff0fbf7faac",
+        "frc1:db55202fa2985c25d6404ac4e3458c53:summary:chapter%2F1:2cbe1d8c2561f09f0de7d391ba0b6ff0fbf7faac"
+      ],
+      "writeKey": "frc1:3e7b722cd5e537c7976d9b9d650c9ecd:summary:chapter%2F1:c06e829d84fad324399c1a60b8f434f1b3b1b66f"
+    }
+  }
+}

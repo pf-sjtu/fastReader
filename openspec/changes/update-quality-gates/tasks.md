@@ -1,38 +1,38 @@
 ## 1. 覆盖率基线与棘轮
 
-- [ ] 1.1 本地实测前端（`pnpm exec vitest run --coverage`）与 CLI（`uv run pytest -q --cov`）的 lines / branches / functions / statements，记录数值与日期（带时区），回填 `design.md` 与本文件
-- [ ] 1.2 `vitest.config.ts` 增加 `coverage`（provider v8，范围 `src/**/*.{ts,tsx}`，排除 `.d.ts`、`src/cli`、`tests/tour`），阈值取 1.1 实测值向下取整
-- [ ] 1.3 `pyproject.toml` 增加 `[tool.coverage.report] fail_under`；CI 的 cli 任务改为带覆盖率运行
-- [ ] 1.4 编写 `scripts/check-ratchets.mjs`：与 `origin/master` 比对覆盖率阈值与行数例外表；CI checkout 拉取 `master` 基准
+- [x] 1.1 2026-12-07 02:59 +08:00，前端实测行 84.72%、分支 74.18%、函数 80.36%、语句 82.55%。CLI 实测见 1.3，两端的分母和口径见 `design.md`。
+- [x] 1.2 `vitest.config.ts` 使用 v8，范围 `src/**/*.{ts,tsx}`，排除 `.d.ts`、`src/cli`、`tests/tour`，行／分支／函数／语句门槛分别为 84%／74%／80%／82%。
+- [x] 1.3 `pyproject.toml` 设置 `fail_under = 93`，CI 的 CLI 任务启用覆盖率。2026-12-07 02:41 +08:00 实测 CLI 可执行行及语句 93.32%、分支 86.40%、函数 95.60%（有执行行的 326／341 个命名函数）。
+- [x] 1.4 与 `origin/master` 比对覆盖率阈值、行数例外表及 a11y 例外次数。CI checkout 拉取完整基准，棘轮单测覆盖下降、上升与首次引入。
 
 ## 2. 文件行数守卫
 
-- [ ] 2.1 用 `wc -l` 复核超限清单，编写 `tests/fileSize.test.ts`，15 个文件按当前行数登记例外
-- [ ] 2.2 覆盖场景：新文件超限、例外变长、例外已达标未移除、例外文件不存在
-- [ ] 2.3 拆分前为章节缓存键生成快照夹具 `tests/fixtures/cache-keys/snapshot.json`
+- [x] 2.1 按 `wc -l` 口径复核 `2afe6fd` 的超限清单，20 个文件按实测行数登记并由 `tests/fileSize.test.ts` 守卫。
+- [x] 2.2 测试覆盖新文件超限、例外变长、例外已达标未移除、例外文件不存在。
+- [x] 2.3 拆分前为四条章节缓存路径生成 LF 与 CRLF 两套快照，核对完整读写键与配置指纹。
 
-## 3. 行为不变的拆分（每完成一个即移出例外表）
+## 3. 行为不变的拆分（每完成一个即移出例外表；含后续新增的 5 个超限文件一并拆完清零）
 
-- [ ] 3.1 `src/services/epubProcessor.ts`（804）
-- [ ] 3.2 `src/services/ai/aiService.ts`（736）
-- [ ] 3.3 `src/services/metadataFormatter.ts`（674）、`src/components/workspace/ReaderWorkspace.tsx`（674）
-- [ ] 3.4 `src/services/pdfProcessor.ts`（636）、`src/stores/batchQueueStore.ts`（620）、`src/study/pack/buildPack.ts`（601）
-- [ ] 3.5 `src/components/EpubReader.tsx`（538）、`src/App.tsx`（523）、`src/services/cloudCacheService.ts`（516）
-- [ ] 3.6 `src/study/studyStore.ts`（496）、`src/hooks/useBookProcessing.ts`（485）、`src/services/shared/sharedState.ts`（427）
-- [ ] 3.7 `src/charts/plugins/person-graph/PersonGraphChart.tsx`（421）、`src/services/batchProcessingEngine.ts`（404）
+- [x] 3.1 `src/services/epubProcessor.ts`（854 → 353）
+- [x] 3.2 `src/services/ai/aiService.ts`（761 → 384）
+- [x] 3.3 `src/services/metadataFormatter.ts`（681 → 292）、`src/components/workspace/ReaderWorkspace.tsx`（758 → 367）
+- [x] 3.4 `src/services/pdfProcessor.ts`（734 → 208）、`src/stores/batchQueueStore.ts`（641 → 350）、`src/study/pack/buildPack.ts`（608 → 386）
+- [x] 3.5 `src/components/EpubReader.tsx`（578 → 376）、`src/App.tsx`（608 → 327）、`src/services/cloudCacheService.ts`（529 → 387）
+- [x] 3.6 `src/study/studyStore.ts`（553 → 233）、`src/hooks/useBookProcessing.ts`（536 → 374）、`src/services/shared/sharedState.ts`（446 → 394）；另拆 `src/hooks/useBookFile.ts`（439 → 342）、`src/services/pipeline/bookPipeline.ts`（485 → 375）、`src/services/pipeline/persistence.ts`（403 → 300）、`src/components/sections/ChapterSelectionSection.tsx`（416 → 223）、`src/services/webdavService.ts`（402 → 367）
+- [x] 3.7 `src/charts/plugins/person-graph/PersonGraphChart.tsx`（421 → 382）、`src/services/batchProcessingEngine.ts`（543 → 246）
 
 ## 4. 样式检查与孤儿模块
 
-- [ ] 4.1 本地跑 `pnpm lint:css`，存量违规先修；CI web 任务加 `pnpm lint:css`
-- [ ] 4.2 `vite.config.ts` 加按 `JUHUA_MODULE_GRAPH` 启用的模块清单插件；`check-functions-build.mjs` 输出 metafile；实测摇树掉的模块是否仍在清单里
-- [ ] 4.3 编写 `scripts/check-orphans.mjs`（含例外表与理由），接入 CI
-- [ ] 4.4 处理首批孤儿：删除 `src/services/epub/textExtractor.ts`；核对 `anchorExtractor.ts` 与 `epub/index.ts` 的再导出是否仍有生产使用，无则一并删除
+- [x] 4.1 `pnpm lint:css` 本地通过并接入 CI。
+- [x] 4.2 前端主构建和 Worker 输出模块清单，9 个 Functions 入口输出 esbuild 输入清单。实测纯再导出入口及被摇树移除的模块在 `chunk.modules` 缺席。
+- [x] 4.3 `scripts/check-orphans.mjs` 接入 CI。首轮 19 个候选，登记 14 个有生产引用的类型模块或再导出入口，最终剩余 0 个未登记候选。
+- [x] 4.4 两个 EPUB 孤儿在基准提交中已删除。首轮实测另清理 5 个运行时无用模块，保留调用中的 `epub/index.ts`。
 
 ## 5. 可访问性冒烟
 
-- [ ] 5.1 加开发依赖 `axe-core`，编写 `tests/a11ySmoke.test.tsx`：登录页、`LibraryView`、处理配置（`ConfigStep`）、`ReaderWorkspace`
-- [ ] 5.2 跑出存量 serious / critical 违规，修掉能低成本修的，其余按「视图 + 规则 + 次数」登记
-- [ ] 5.3 键盘断言：无正 tabindex；可点击的非原生元素带 role 与 tabindex；设置弹窗的焦点进入与 Escape 归还
+- [x] 5.1 新增 `axe-core`，在 jsdom 中渲染登录、书库、处理配置与阅读工作台。
+- [x] 5.2 四个视图实测均无 serious / critical 违规，例外登记为空。测试同时拦截新增违规和过期登记。
+- [x] 5.3 正 `tabindex`、非原生点击目标语义与设置弹窗的焦点进入、Escape 关闭、焦点恢复均有断言。
 
 ## 6. 收尾
 

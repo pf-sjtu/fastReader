@@ -1,12 +1,36 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { dirname, resolve } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import react from '@vitejs/plugin-react-swc'
 import tailwindcss from '@tailwindcss/vite'
 import yaml from '@rollup/plugin-yaml'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
+
+const graphPath = process.env.JUHUA_MODULE_GRAPH
+const moduleIds = new Set<string>()
+
+function moduleGraph(writeGraph = false): Plugin {
+  return {
+    name: 'juhua-module-graph',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type === 'chunk') Object.keys(chunk.modules).forEach((id) => moduleIds.add(id))
+      }
+      if (!writeGraph || !graphPath) return
+      const target = resolve(graphPath)
+      const fromDist = relative(resolve(__dirname, 'dist'), target)
+      if (!isAbsolute(fromDist) && fromDist !== '..' && !fromDist.startsWith(`..${sep}`)) {
+        throw new Error('JUHUA_MODULE_GRAPH 必须写在 dist 之外')
+      }
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, JSON.stringify([...moduleIds].sort()))
+    },
+  }
+}
 
 /** 取模块路径中最后一个 node_modules 之后的包名（含 scope）；非依赖返回 null */
 function packageName(id: string): string | null {
@@ -20,7 +44,9 @@ function packageName(id: string): string | null {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), yaml()],
+  plugins: [react(), tailwindcss(), yaml(), ...(graphPath ? [moduleGraph(true)] : [])],
+  // Worker 有独立的 Rollup bundle，主构建的 chunk.modules 不含 Worker 源文件。
+  worker: graphPath ? { plugins: () => [moduleGraph()] } : undefined,
   resolve: {
     alias: {
       "@": resolve(__dirname, "src"),
@@ -46,7 +72,6 @@ export default defineConfig({
           if (pkg === "@ssshooter/epubjs") return "epubjs"
           if (pkg === "react" || pkg === "react-dom" || pkg === "scheduler") return "react-vendor"
           if (pkg === "i18next" || pkg.startsWith("i18next-") || pkg === "react-i18next") return "i18n"
-          if (pkg.startsWith("@radix-ui/")) return "radix"
           if (pkg === "lucide-react") return "icons"
           if (
             pkg === "react-markdown" ||

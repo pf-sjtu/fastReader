@@ -13,6 +13,7 @@ vi.mock('../src/stores/configStore', () => ({
       aiServiceOptions: { maxRetries: 1, baseRetryDelay: 1 },
       promptConfig: {},
       processingOptions: { chapterConcurrency: 1 },
+      webdavConfig: { enabled: false },
     }),
   },
 }))

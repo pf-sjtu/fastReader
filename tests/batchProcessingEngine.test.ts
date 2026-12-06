@@ -12,6 +12,7 @@ const {
   cacheFactory,
 } = vi.hoisted(() => ({
   mockState: {
+    webdavConfig: { enabled: false },
     aiConfig: {
       provider: 'openai',
       apiKey: 'test-key',

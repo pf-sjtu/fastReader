@@ -35,3 +35,6 @@ filterwarnings = ["ignore:'_UnionGenericAlias' is deprecated:DeprecationWarning"
 source = ["src/cli"]
 # 覆盖率数据放到已 gitignore 的 tmp/
 data_file = "tmp/.coverage"
+
+[tool.coverage.report]
+fail_under = 93

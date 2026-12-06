@@ -22,7 +22,7 @@ const KV_KEY = 'catalog:merged:v2'
 const KV_REFRESH_MS = 24 * 60 * 60 * 1000
 const FETCH_TIMEOUT_MS = 20_000
 
-/** 与前端 services/ai/catalog.ts#normalizeModelId 同语义 */
+/** 把带服务商前缀和网关后缀的模型归到同一目录项。 */
 export function normalizeModelId(raw) {
   let id = String(raw || '').trim().toLowerCase()
   const slash = id.lastIndexOf('/')

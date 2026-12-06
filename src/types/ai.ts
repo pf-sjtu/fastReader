@@ -20,6 +20,14 @@ export type AIProviderType = 'gemini' | 'openai' | 'ollama' | 'anthropic' | '302
 /** 新的协议枚举（服务商配置使用；302.ai/custom 归一化为 openai） */
 export type AIProtocol = 'openai' | 'gemini' | 'ollama' | 'anthropic'
 
+/** 服务端模型目录提供的可连接服务商预设。 */
+export interface CatalogPreset {
+  id: string
+  name: string
+  api: string
+  modelCount: number
+}
+
 /**
  * 模型元数据（来自 models.dev，可缺失）
  *

@@ -2,8 +2,7 @@
 // - 预设列表：打开向导时取一次（~15KB），模块级缓存
 // - 元数据：同步模型时按 id 批量查询（只传用得到的那几十个），见 lookupModelMeta
 import { useEffect, useState } from 'react'
-import type { CatalogPreset } from '../../../services/ai/catalog'
-import type { ProviderModelMeta } from '../../../types/ai'
+import type { CatalogPreset, ProviderModelMeta } from '../../../types/ai'
 import { sharedApi } from '../../../services/shared/api'
 
 export interface CatalogState {

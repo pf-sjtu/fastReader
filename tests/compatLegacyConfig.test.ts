@@ -10,7 +10,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-type StoresModule = typeof import('../src/stores')
+import { loadStores } from './storeTestUtils'
+
+type StoresModule = Awaited<ReturnType<typeof loadStores>>
 
 const FIXTURE = resolve(__dirname, 'fixtures/config/legacy-export-2026-08.yaml')
 const legacyYaml = () => readFileSync(FIXTURE, 'utf8')
@@ -30,7 +32,7 @@ function stubSharedStateApi() {
 async function boot(): Promise<StoresModule> {
   localStorage.clear()
   vi.resetModules()
-  return import('../src/stores')
+  return loadStores()
 }
 
 describe('旧版导出配置导入（兼容壳 → 子 store）', () => {

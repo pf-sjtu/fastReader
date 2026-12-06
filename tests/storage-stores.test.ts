@@ -21,7 +21,9 @@ import {
   readLocalLegacyConfig,
 } from '../src/stores/legacyMigration'
 
-type StoresModule = typeof import('../src/stores')
+import { loadStores } from './storeTestUtils'
+
+type StoresModule = Awaited<ReturnType<typeof loadStores>>
 
 const legacyProviders = [
   { provider: 'openai', apiKey: 'sk-legacy-1', apiUrl: 'https://api.openai.com/v1', model: 'gpt-4o', temperature: 0.3 },
@@ -266,7 +268,7 @@ describe('新 store 不再写旧 localStorage 键', () => {
   async function boot(): Promise<StoresModule> {
     localStorage.clear()
     vi.resetModules()
-    return import('../src/stores')
+    return loadStores()
   }
 
   it('改各子 store 后旧键仍然不存在（共享状态只写服务端）', async () => {
@@ -305,7 +307,7 @@ describe('子 store 边界行为', () => {
   beforeEach(async () => {
     localStorage.clear()
     vi.resetModules()
-    m = await import('../src/stores')
+    m = await loadStores()
   })
 
   it('AI：删除当前服务商回落到剩下的第一个可用模型', () => {

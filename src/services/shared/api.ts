@@ -5,6 +5,8 @@
  * 浏览器只拿得到 `{ hasSecret: true }` 这类脱敏视图。
  */
 
+import type { CatalogPreset } from '@/types/ai'
+
 export class UnauthorizedError extends Error {
   constructor() {
     super('unauthorized')
@@ -162,7 +164,7 @@ export const sharedApi = {
   },
 
   /** 服务商预设（~15KB）；元数据请用 catalogLookup 按需查询 */
-  async catalogPresets(): Promise<{ presets: Array<{ id: string; name: string; api: string; modelCount: number }>; degraded?: boolean }> {
+  async catalogPresets(): Promise<{ presets: CatalogPreset[]; degraded?: boolean }> {
     const response = await request('/api/catalog', { headers: { Accept: 'application/json' } })
     return await response.json()
   },

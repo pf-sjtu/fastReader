@@ -2,8 +2,8 @@
 // 单测是直接 import 模块的，绕过了打包器的解析；`../../_lib/` 这类相对路径错误只有在
 // wrangler 构建时才会暴露（曾导致本地 pages dev 起不来）。CI 里跑它，构建失败比部署失败好。
 import { build } from 'esbuild'
-import { readdirSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 
 const root = 'functions'
 const entries = []
@@ -21,9 +21,10 @@ function walk(dir) {
 walk(root)
 
 let failed = 0
+const inputs = {}
 for (const entry of entries) {
   try {
-    await build({
+    const result = await build({
       entryPoints: [entry],
       bundle: true,
       write: false,
@@ -31,7 +32,9 @@ for (const entry of entries) {
       platform: 'neutral',
       target: 'es2022',
       logLevel: 'silent',
+      metafile: true,
     })
+    Object.assign(inputs, result.metafile.inputs)
   } catch (error) {
     failed++
     console.error(`❌ ${relative('.', entry)}`)
@@ -43,4 +46,7 @@ if (failed) {
   console.error(`\n${failed}/${entries.length} 个 Functions 入口打包失败`)
   process.exit(1)
 }
+const metafile = resolve(process.env.JUHUA_FUNCTIONS_METAFILE || 'tmp/functions-metafile.json')
+mkdirSync(dirname(metafile), { recursive: true })
+writeFileSync(metafile, JSON.stringify({ inputs }))
 console.log(`✅ ${entries.length} 个 Functions 入口打包通过`)

@@ -181,7 +181,8 @@ describe('每本书只冻结一次（改选章不重新付费）', () => {
     expect(first.calls).toHaveLength(10)
     const second = fakeAI()
     const r = await full(second.ai, { chapters: many.slice(4, 20), bookContext: manyBook(), cache: await onCache(store) })
-    expect(second.calls.map((c) => c.title)).toEqual(many.slice(10, 20).map((c) => c.title))
+    // 并发读取章节缓存和计算哈希，实际发出请求的先后取决于异步完成顺序。
+    expect(second.calls.map((c) => c.title).sort()).toEqual(many.slice(10, 20).map((c) => c.title).sort())
     expect(r.stats.cached).toBe(6)
   })
 

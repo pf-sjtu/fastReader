@@ -25,7 +25,7 @@ export const FIXED_PRESETS: FixedPreset[] = [
   { key: 'anthropic', name: 'Anthropic', type: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', catalogId: 'anthropic' },
 ]
 
-/** 协议默认地址（与 services/ai/catalog 的 defaultBaseUrlFor 一致；不引目录模块以保持懒加载） */
+/** 向导和服务商表单使用的协议默认地址。 */
 export function defaultBaseUrlForProtocol(type: AIProtocol): string {
   return FIXED_PRESETS.find((p) => p.type === type)?.baseUrl ?? FIXED_PRESETS[0].baseUrl
 }
@@ -39,7 +39,7 @@ export function nameFromBaseUrl(baseUrl: string): string {
   }
 }
 
-/** 模型展示名（与 services/ai/catalog 的 modelLabel 一致；这里不引目录模块，保持其懒加载） */
+/** 优先使用目录给出的模型展示名。 */
 export function modelLabelOf(model: Pick<ProviderModel, 'id' | 'label'>): string {
   return model.label || model.id
 }

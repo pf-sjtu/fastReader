@@ -8,7 +8,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 // @ts-expect-error Pages Function 为纯 JS 模块，无类型声明
 import { buildCatalog } from '../../functions/_lib/catalog.js'
-import { findModelMeta, type Catalog } from '@/services/ai/catalog'
+import { lookupModelMeta } from '@/components/project/config/useCatalog'
+import { sharedApi } from '@/services/shared/api'
 import { OpenAIProvider } from '@/services/ai/openaiProvider'
 import { GeminiProvider } from '@/services/ai/geminiProvider'
 import { AnthropicProvider } from '@/services/ai/anthropicProvider'
@@ -35,12 +36,13 @@ describe('目录图片输入字段', () => {
     }
   })
 
-  it('前端 meta.vision 与运行时 supportsVision', () => {
-    const catalog: Catalog = { providers: { openai: { models: { 'gpt-x': { v: true }, 'gpt-y': { v: false }, 'gpt-z': {} } } } }
-    const p = { type: 'openai' as const, baseUrl: 'https://api.openai.com/v1' }
-    expect(findModelMeta(catalog, p, 'gpt-x')?.vision).toBe(true)
-    expect(findModelMeta(catalog, p, 'gpt-y')?.vision).toBe(false)
-    expect(findModelMeta(catalog, p, 'gpt-z')?.vision).toBeUndefined()
+  it('前端 meta.vision 与运行时 supportsVision', async () => {
+    const lookup = vi.spyOn(sharedApi, 'catalogLookup').mockResolvedValue({ models: { 'gpt-x': { v: true }, 'gpt-y': { v: false }, 'gpt-z': {} } })
+    const models = await lookupModelMeta(['gpt-x', 'gpt-y', 'gpt-z'])
+    lookup.mockRestore()
+    expect(models['gpt-x'].meta?.vision).toBe(true)
+    expect(models['gpt-y'].meta?.vision).toBe(false)
+    expect(models['gpt-z'].meta?.vision).toBeUndefined()
     const state = (vision?: boolean) =>
       ({
         providers: [{ id: 'p', name: 'p', type: 'openai', baseUrl: 'x', apiKey: { hasSecret: true }, models: [{ id: 'm', enabled: true, source: 'manual', ...(vision === undefined ? {} : { meta: { vision } }) }] }],

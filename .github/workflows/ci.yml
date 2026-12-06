@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -18,11 +20,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
-      - run: pnpm test
-      - run: pnpm exec vite build
+      - run: pnpm lint:css
+      - run: pnpm test --coverage --maxWorkers=4
+      - run: node scripts/check-ratchets.mjs
+      - run: node scripts/check-orphans.mjs
       - run: node scripts/check-chunk-cycles.mjs
       - run: node scripts/check-css-order.mjs
-      - run: node scripts/check-functions-build.mjs
 
   e2e:
     runs-on: ubuntu-latest
@@ -57,4 +60,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --frozen
-      - run: uv run pytest -q
+      - run: uv run pytest -q --cov

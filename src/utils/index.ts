@@ -33,14 +33,3 @@ export {
   downloadSummaryMarkdown,
   getSummaryExportBaseName,
 } from './exportSummary'
-
-// URL处理工具
-export {
-  buildAiProxyTarget,
-  buildWebDavProxyUrl,
-  buildAiProxyUrl,
-  isValidUrl,
-  joinUrl,
-  getUrlPathFilename,
-  isLocalUrl
-} from './url'
