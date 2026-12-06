@@ -17,9 +17,12 @@ export default defineConfig({
     locale: 'zh-CN',
     serviceWorkers: 'block',
     trace: 'retain-on-failure-and-retries',
-    // 浏览器网络层白名单：即便出现本机 302 跳转到外部域名，也直接阻断在解析层。
+    // 浏览器网络层白名单：禁系统/回环代理且非本机域名全解析为 NOTFOUND，即便出现本机 302 跳转外部域名也直接阻断。
     launchOptions: {
-      args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'],
+      args: [
+        '--no-proxy-server',
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
+      ],
     },
   },
   projects: [

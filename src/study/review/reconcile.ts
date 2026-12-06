@@ -29,7 +29,8 @@ export function reconcileReviewCards(cards: ReviewCard[], sources: ReviewSources
   const additions = deriveReviewCards(sources).filter(({ id }) => {
     const existing = byId.get(id)
     const note = notes.get(id)
-    return !existing || (existing.deleted && note && note.updatedAt > existing.updatedAt)
+    // 笔记卡以当前可见非空批注为准：跨设备时钟偏移时也应恢复，不因接收端墓碑时间戳更晚而永久隐藏
+    return !existing || (existing.deleted && Boolean(note))
   })
   if (!additions.length) return changed ? updated : cards
   const joining = new Set(additions.map((card) => card.id))

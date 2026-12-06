@@ -29,7 +29,8 @@ export function completedNewCardsToday(cards: readonly ReviewCard[], today: stri
   const tomorrow = addDays(today, 1)
   let count = 0
   for (const card of cards) {
-    if (!card.deleted && card.reviews === 1 && card.due === tomorrow) count++
+    // 今日已答的新卡即便之后来源笔记被清空/删除，仍计入当日 20 张配额，防止解锁第 21 张新卡
+    if (card.reviews === 1 && card.due === tomorrow) count++
   }
   return count
 }

@@ -92,16 +92,28 @@ describe('Leitner 调度与合并', () => {
     expect(addDays('2028-02-28', 2)).toBe('2028-03-01')
   })
 
-  it('清空再重填批注后复习卡恢复且不再保留 deleted 标记', () => {
+  it('清空再重填批注（含跨设备时钟偏移）后复习卡恢复，且当日已答新卡删除不释放第 21 张配额', () => {
     const note = sources.notes![0]
     const cards = reconcileReviewCards([], { notes: [note] }, today, 1000)
-    const cleared = reconcileReviewCards(cards, { notes: [{ ...note, comment: '   ', updatedAt: 2000 }] }, today, 2000)
+    // 接收端较晚写入墓碑（updatedAt=5000），原设备在 t=3000 重填批注：仍应恢复
+    const cleared = reconcileReviewCards(cards, { notes: [{ ...note, comment: '   ', updatedAt: 2000 }] }, today, 5000)
     expect(cleared[0]).toMatchObject({ id: 'note:annotation-1', deleted: true })
-    const restored = reconcileReviewCards(cleared, { notes: [{ ...note, comment: '重新补充批注', updatedAt: 3000 }] }, today, 3000)
+    const restored = reconcileReviewCards(cleared, { notes: [{ ...note, comment: '重新补充批注', updatedAt: 3000 }] }, today, 6000)
     expect(restored).toHaveLength(1)
     expect(restored[0].deleted).toBeUndefined()
     expect(restored[0].front).toContain('重新补充批注')
     expect(dueReviewCards(restored, today)).toHaveLength(1)
+
+    // 今日答完 20 张新卡后删掉其中 1 张，第 21 张新卡仍不可在今天到期
+    const twentyOne = addNewReviewCards([], Array.from({ length: 21 }, (_, i) => ({
+      id: `term:q${String(i).padStart(2, '0')}`, front: `词${i}`, back: `解${i}`,
+    })), today, 1000)
+    const done20 = twentyOne.map((card, i) => i < 20 ? { ...card, ...scheduleReview(card, 'remembered', today) } : card)
+    done20[0] = { ...done20[0], deleted: true }
+    // 手动把第 21 张改到今天模拟跨天积压：因为今天已完成 20 张（含刚删的那张），仍不得放出
+    done20[20] = { ...done20[20], due: today }
+    expect(dueReviewCards(done20, today)).toHaveLength(0)
+    expect(summarizeReview(done20, today, 2000).due).toBe(0)
   })
 
   it('按条目时间合并，相等保本机，墓碑在 30 天边界丢弃', () => {

@@ -314,14 +314,30 @@ export function recordStudyFpByKey(io: LibraryIO, bookKey: string, fp: string) {
 }
 
 function applyReviewSummaryPatch(idx: LibraryIndex, bookKey: string, summary: ReviewSummary, now: number): LibraryIndex {
-  let next = idx
-  for (const entry of Object.values(idx.entries)) {
+  let entries: Record<string, LibraryEntry> | null = null
+  for (const [path, entry] of Object.entries(idx.entries)) {
     if (bookKeyOf(entry) !== bookKey) continue
     const current = entry.reviewSummary
     if (current && ((current.at ?? 0) > (summary.at ?? 0) || reviewSummariesEqual(current, summary))) continue
-    next = patchEntry(next, entry.path, { reviewSummary: summary }, now)
+    if (!entries) entries = { ...idx.entries }
+    // 只更新 reviewSummary，不改动 entry.updatedAt，避免旧镜像的 status/progress 盖过远端较新字段
+    entries[path] = { ...entry, reviewSummary: summary }
   }
-  return next
+  return entries ? { ...idx, updatedAt: Math.max(idx.updatedAt, now), entries } : idx
+}
+
+function parseRemoteIndexLossless(text: string): LibraryIndex | null {
+  try {
+    const raw = JSON.parse(text) as { entries?: Record<string, unknown> } | null
+    if (!raw || typeof raw !== 'object' || !raw.entries || typeof raw.entries !== 'object' || Array.isArray(raw.entries)) return null
+    const parsed = migrateIndex(raw)
+    if (!parsed) return null
+    // 若远端含本版本无法识别或会被清洗丢弃的条目，拒绝回写覆盖云端
+    if (Object.keys(parsed.entries).length !== Object.keys(raw.entries).length) return null
+    return parsed
+  } catch {
+    return null
+  }
 }
 
 export async function recordReviewSummary(io: LibraryIO, bookKey: string, summary: ReviewSummary): Promise<LibraryIndex | null> {
@@ -344,16 +360,13 @@ export async function recordReviewSummary(io: LibraryIO, bookKey: string, summar
     let base: LibraryIndex | null = null
     if (remote !== null) {
       if (!remote.etag) return localPatched
-      try {
-        base = migrateIndex(JSON.parse(remote.text))
-      } catch {
-        return localPatched
-      }
+      base = parseRemoteIndexLossless(remote.text)
       if (!base) return localPatched
     }
-    const mergedBase = base && localPatched ? mergeIndexes(base, localPatched) : base ?? localPatched
-    if (!mergedBase) return null
-    const next = applyReviewSummaryPatch(mergedBase, bookKey, summary, io.now())
+    // 远端存在时直接以远端权威副本为基底打补丁，绝不用本机旧镜像的其它字段盖回远端
+    const targetBase = base ?? localPatched
+    if (!targetBase) return null
+    const next = applyReviewSummaryPatch(targetBase, bookKey, summary, io.now())
     if (base && next === base) {
       await io.writeMirror(enforceSizeCap(base).index).catch(() => {})
       return base

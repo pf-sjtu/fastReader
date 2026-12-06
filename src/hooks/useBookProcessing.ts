@@ -159,11 +159,11 @@ export function useBookProcessing() {
   const { setFile, checkCloudCache, extractChapters } = book
   // 设置文件后检查云缓存并提取章节（有缓存时仍取章，用户可选择直接用缓存）
   const handleFileSelect = useCallback(
-    async (selectedFile: File) => {
+    async (selectedFile: File, opts?: { cacheOnlyToc?: boolean }) => {
       resetState()
       setFile(selectedFile)
       await checkCloudCache(selectedFile.name)
-      await extractChapters(selectedFile)
+      await extractChapters(selectedFile, undefined, Boolean(opts?.cacheOnlyToc))
     },
     [resetState, setFile, checkCloudCache, extractChapters]
   )
@@ -174,9 +174,9 @@ export function useBookProcessing() {
   }, [file, extractChapters])
 
   const handleWebDAVFileSelect = useCallback(
-    async (selectedFile: File) => {
+    async (selectedFile: File, opts?: { cacheOnlyToc?: boolean }) => {
       toast.success(t('webdav.fileSelected', { name: selectedFile.name }))
-      await handleFileSelect(selectedFile)
+      await handleFileSelect(selectedFile, opts)
     },
     [t, handleFileSelect]
   )

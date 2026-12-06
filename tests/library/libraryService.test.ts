@@ -390,10 +390,28 @@ describe('refreshLibrary：目录扫描与读远端索引并行（9.13：每次�
     await recordReviewSummary(io, 'a|', { due: 2, next: '2026-12-07', at: 200 })
     expect(writeCalls).toHaveLength(0)
 
-    // 3) 412 冲突：重读最新 ETag 再写成功
+    // 3) 412 冲突：重读最新 ETag 再写成功；且本地旧镜像状态不会盖过远端较新状态
     etag = '"v1"'
+    const remoteIndex = migrateIndex(JSON.parse(state.remote!))!
+    remoteIndex.entries[`${SYNC}/a.epub`].status = 'unprocessed'
+    remoteIndex.entries[`${SYNC}/a.epub`].updatedAt = 50
+    state.remote = JSON.stringify(remoteIndex)
+    const mirrorIndex = migrateIndex(state.mirror)!
+    mirrorIndex.entries[`${SYNC}/a.epub`].status = 'done'
+    mirrorIndex.entries[`${SYNC}/a.epub`].updatedAt = 10
+    state.mirror = mirrorIndex
+
     const res = await recordReviewSummary(io, 'a|', { due: 3, next: '2026-12-07', at: 300 })
     expect(writeCalls.map((c) => c.tag)).toEqual([{ etag: '"v1"' }, { etag: '"v2"' }])
     expect(res?.entries[`${SYNC}/a.epub`].reviewSummary?.due).toBe(3)
+    expect(res?.entries[`${SYNC}/a.epub`].status).toBe('unprocessed')
+
+    // 4) 远端含本版本会清洗丢弃的坏条目：拒绝覆盖云端
+    const writesBeforeMalformed = writeCalls.length
+    const malformed = JSON.parse(state.remote!)
+    malformed.entries['/bad'] = { title: '缺 path' }
+    state.remote = JSON.stringify(malformed)
+    await recordReviewSummary(io, 'a|', { due: 4, next: '2026-12-07', at: 400 })
+    expect(writeCalls).toHaveLength(writesBeforeMalformed)
   })
 })

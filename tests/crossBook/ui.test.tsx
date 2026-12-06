@@ -92,8 +92,10 @@ it('初次打开显示构建和镜像估算，已有索引显示未入索引本�
     await changeBook(scope, item.id, () => item)
     await markIndexBuilt(scope)
   })
-  await waitFor(() => expect(document.body.textContent).toContain('1 本已精读的书未入索引'))
-  expect(findButton('更新索引')).toBeDefined()
+  await waitFor(() => {
+    expect(document.body.textContent).toContain('1 本已精读的书未入索引')
+    expect(findButton('更新索引')).toBeDefined()
+  })
 })
 
 it('显式构建才连接，只读初始化，界面可暂停并在完成后更新状态', async () => {

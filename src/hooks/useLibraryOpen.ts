@@ -16,7 +16,7 @@ interface Params {
   file: File | null
   cloudCacheContent: string | null | undefined
   isCheckingCloudCache: boolean
-  handleWebDAVFileSelect: (file: File) => Promise<void>
+  handleWebDAVFileSelect: (file: File, opts?: { cacheOnlyToc?: boolean }) => Promise<void>
   /** 加载云端缓存并进入阅读工作台 */
   handleLoadFromCloudCache: () => void
   /**
@@ -137,7 +137,7 @@ export function useLibraryOpen({
         const picked = r.data.name
         setAutoLoad(entry.status === 'done' ? { name: picked, ready: false } : null)
         try {
-          await handleWebDAVFileSelect(r.data)
+          await handleWebDAVFileSelect(r.data, opts?.readOnly ? { cacheOnlyToc: true } : undefined)
         } catch (e) {
           // 选文件流程抛错：不能让「正在打开」骨架屏一直挂着
           setAutoLoad((cur) => (cur?.name === picked ? null : cur))

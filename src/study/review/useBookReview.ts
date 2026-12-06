@@ -1,5 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { bookKeyOfNotesKey, useNotesStore } from '@/notes/notesStore'
+import { webdavTargetKey } from '@/services/webdavProxyUtils'
+import { useConfigStore } from '@/stores/configStore'
 import { useStudyStore } from '../studyStore'
 import { useReviewStore } from './reviewStore'
 
@@ -12,12 +14,13 @@ export function useReviewSources(bookKey: string) {
 /** 绑定在工作台而非速读页签，自测及笔记页签也能触发增补。 */
 export function useBookReview(bookKey: string, enabled: boolean) {
   const sources = useReviewSources(bookKey)
+  const target = useConfigStore((s) => (s.webdavConfig.enabled ? webdavTargetKey(s.webdavConfig) : ''))
   const state = useReviewStore((s) => s.bookKey === bookKey && !s.loading ? s.cards : null)
   useEffect(() => {
     if (!enabled) return
     void useReviewStore.getState().bind(bookKey)
     return () => { void useReviewStore.getState().bind(null) }
-  }, [bookKey, enabled])
+  }, [bookKey, enabled, target])
   useEffect(() => {
     if (enabled && state) useReviewStore.getState().reconcile(sources)
   }, [enabled, state, sources])

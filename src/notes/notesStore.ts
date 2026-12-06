@@ -186,6 +186,7 @@ export const notesDeps: {
 export const notesKeyOf = (book: { title?: string; author?: string }) => `notes:${book.title ?? ''}|${book.author ?? ''}`
 
 const outbox = createArtifactOutbox<Note[]>('notes', NOTES_SYNC_DEBOUNCE_MS, () => notesDeps.artifacts === defaultArtifacts, async (key, notes) => {
+  const scope = currentIndexScope()
   const result = await notesDeps.artifacts.save(bookKeyOfNotesKey(key), notesFileOf(notes))
   const state = useNotesStore.getState()
   if (state.bookKey === key && state.sync !== 'newer') {
@@ -196,7 +197,12 @@ const outbox = createArtifactOutbox<Note[]>('notes', NOTES_SYNC_DEBOUNCE_MS, () 
     const local = state.bookKey === key ? state.allNotes : sanitizeNotes(await notesDeps.backend.load(key), now)
     const merged = mergeNotes(local, result.notes, now)
     if (state.bookKey === key && !notesEqual(merged, local)) useNotesStore.setState({ allNotes: merged, notes: visibleNotes(merged) })
-    if (!notesEqual(merged, local)) await notesDeps.backend.save(key, notesFileOf(merged))
+    if (!notesEqual(merged, local)) {
+      await notesDeps.backend.save(key, notesFileOf(merged))
+      if (scope && scope.scopeKey === currentIndexScope()?.scopeKey) {
+        void updateIndexedNotes(bookKeyOfNotesKey(key), merged, scope)
+      }
+    }
   }
   return !!result
 })
