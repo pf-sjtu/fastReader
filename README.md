@@ -10,6 +10,8 @@
 配置与阅读记录全员共享，适合小团队共建一个「读过的书都有笔记」的书库。
 
 > 项目原名 fastReader；仓库、Cloudflare Pages 项目名（`fast-read`）、存储键与 CLI 环境变量（`FASTREADER_*`）为兼容保留原名。
+>
+> 产品定位、当前差距与在途规划见 [`docs/roadmap.md`](docs/roadmap.md)。
 
 ## ✨ 功能特性
 

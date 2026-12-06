@@ -1,0 +1,149 @@
+# 路线图与差距
+
+> 最后更新：2026-12-06 20:05 +08:00。实时进度用 `openspec list` 看，本文只记不会被工具自动维护的内容：定位、取舍、依赖与理由。
+
+## 定位
+
+**提炼器为主，阅读器只用来查阅原文。** 个人或小圈子自用，共享密码，不做多用户。
+
+优先级：提炼质量与溯源 > 原文查阅（查得到、跳得准、对得上）> 跨书知识库 > 学习闭环。
+
+硬约束：**避免让已处理的书重新付费。** 章节缓存键 = 书指纹（目前含文件修改时间）+ 章节 id + 标题与正文哈希 + 模型 + 提示词哈希 + 语言 + 书籍类型（`src/services/pipeline/persistence.ts:84-92`、`cacheKeys.ts:68-75`）。改章节提示词、改切章结果、书指纹变化都会让旧缓存失效。会改变这些输入的 change 必须写明旧书如何沿用原结果（版本化、旧键兜底或默认关闭）。
+
+## 现状（2026-12-06 评估，估计值）
+
+| 维度 | 完成度 | 最大短板 |
+|---|---|---|
+| 提炼管线 | 约 85% | 书指纹不稳定导致续跑重新付费；补充提示词会替换模板；无单章重生成、无付费前预检；PDF 文本无段落边界 |
+| 总结工作台 | 约 85% | 溯源只到章，不到原文段落 |
+| 原文查阅 | 约 35% | 无书内搜索、无脚注与内链、PDF 不能选字；总结章与原文章没有身份映射 |
+| 学习闭环 | 约 50% | 问书只检索总结；无复习调度 |
+| 书库 | 约 75% | 无用户标签与书单、无跨书能力；批量没有费用上限 |
+| 工程面 | 约 70% | 无覆盖率门禁与端到端测试，15 个文件超 400 行且无守卫 |
+
+## OpenSpec 进度
+
+- 2026-12-06 归档 6 个 change，`openspec/specs/` 由 14 个 capability 增至 37 个。归档前逐条对照代码核实约 130 条需求，订正近 50 处与实现不符的描述，未实现的需求移入下表；归档后又经独立复核抽查约 50 条，再订正 6 处。
+- 在途 31 个 change，除 `update-security-hardening` 第 1 组外均未开始实现。
+
+## 在途 change
+
+| 优先级 | change | 做什么 | 依赖 |
+|---|---|---|---|
+| P0 | `update-cache-identity` | 书指纹只由内容决定、旧键兜底、以云端已有结果续跑 | 无 |
+| P0 | `add-source-locator` | 总结章与原文章的身份映射、原文三态、块级定位符、跳到原文位置 | cache-identity（不重新付费的前提） |
+| P0 | `add-summary-traceback` | 本机对齐总结与原文段落、点回原文、引文与数字的零成本核验 | source-locator |
+| P0 | `add-extraction-preflight` | 调用模型前拦住乱码、空章、空格化文本等 | 无 |
+| P0 | `add-extraction-eval` | 版权干净的样本、跨家族评判、回归门槛 | traceback 为软依赖（核验计数后接） |
+| P0 | `add-chapter-regeneration` | 单章重生成、保留上一版、逐章来源、下游过期标记、云端按章合并 | source-locator、cache-identity |
+| P1 | `add-reading-purpose` | 修「补充提示词替换模板」；速览 / 论证 / 实操 / 批判四个目的预设 | 验收用 extraction-eval |
+| P1 | `add-batch-cost-guard` | 批量粗估与费用上限，超限暂停队列 | 无 |
+| P1 | `update-pdf-extraction-quality` | 行与段落重建、页眉页脚、双栏、断词、脚注 | 验收用 extraction-eval |
+| P1 | `update-extraction-fidelity` | EPUB 表格转 Markdown、图片说明、公式文本 | 验收用 extraction-eval |
+| P1 | `add-book-context-snapshot` | 章节调用带书级上下文，默认关闭，以评测结果决定 | extraction-eval |
+| P1 | `update-cli-chapter-parity` | 命令行按锚点切章、还原扁平目录，与网页共用夹具 | 无 |
+| P1 | `update-ask-book-grounding` | 问书检索原文段落，引用可点回原文 | source-locator |
+| P1 | `add-in-book-search` | 书内搜索原文、总结、笔记；定义共用的匹配函数 | ask-book-grounding、source-locator |
+| P1 | `update-epub-source-navigation` | 脚注弹窗、内链跳转；定义 `source-reader` | source-locator |
+| P1 | `update-quality-gates` | 覆盖率棘轮、行数守卫与超限文件拆分、孤儿检测 | 无（拆分见下方串行说明） |
+| P1 | `add-usage-insights` 的用量记账部分 | 每次调用记录真实的输入 / 输出 token 与费用 | 无 |
+| P2 | `add-usage-insights` 的面板部分 | 按书、模型、天查看用量与费用 | 记账部分 |
+| P2 | `add-selection-ask` | 划词问 AI、解释 | ask-book-grounding、source-locator |
+| P2 | `add-cross-book-search` | 跨书检索总结、笔记、实体；全部笔记视图 | in-book-search 的匹配函数 |
+| P2 | `add-pdf-text-layer` | PDF 可选字、复制、命中高亮 | epub-source-navigation、source-locator |
+| P2 | `add-source-highlights` | 原文上划线与批注 | source-locator、epub-source-navigation、pdf-text-layer |
+| P2 | `add-streaming-output` | 问书逐步呈现（单章预览可后置） | ask-book-grounding；单章预览另需 chapter-regeneration |
+| P2 | `add-library-collections` | 用户标签与书单（可先只做标签） | 无 |
+| P2 | `add-cross-book-study` | 多书对比（跨书问答可后置） | cross-book-search；书单范围另需 library-collections |
+| P2 | `add-obsidian-export` | 带 frontmatter 与 wikilink 的 Markdown 导出 | 无 |
+| P2 | `update-batch-plain-text` | 批量支持 txt 与 md | 无 |
+| P2 | `add-document-import` | 网页文章、HTML、DOCX 导入 | source-locator（三态） |
+| P2 | `add-e2e-smoke` | 真实浏览器的关键路径冒烟 | 无 |
+| P2 | `update-security-hardening` | 已登录接口限速、安全响应头（第 1 组会话修复已完成） | 无 |
+| P3 | `add-scanned-pdf-ocr` | 扫描版 PDF 按页识别 | pdf-extraction-quality；指纹改用 cache-identity |
+| 待拍板 | `add-review-scheduling` | 复习卡片与间隔调度（学习闭环未被选为优先方向，未承诺） | 无 |
+
+可并行起步：`update-cache-identity`、`add-extraction-preflight`、`add-extraction-eval`（先不接核验）、`update-cli-chapter-parity`、`add-batch-cost-guard`、`add-reading-purpose` 的修复部分。
+
+### 实施时要串行的地方
+
+- **超限文件拆分**：`update-quality-gates` 要拆的 `EpubReader.tsx`、`pdfProcessor.ts`、`epubProcessor.ts` 也是 source-locator、traceback、PDF 提取等 change 的改动对象。要么先拆再做这些 change，要么首批拆分不碰这几个文件。
+- **提取版本**：`update-pdf-extraction-quality` 与 `update-extraction-fidelity` 共用「提取版本 + 沿用原提取的确认框」，先落地的实现、后者复用。原文阅读、核验、单章重生成都应按该书记录的提取版本取原文；两个 change 都需要「旧版提取输出快照」回归测试，防止依赖升级悄悄改变旧版输出。
+- **原文选区**：`add-selection-ask` 与 `add-source-highlights` 都要读 Shadow DOM 里的选区并改造选区工具条，前者先做。
+- **搜索匹配**：`add-in-book-search` 定义唯一的规范化与匹配函数及夹具，`add-cross-book-search` 引用它（实施时把两边的夹具路径统一）。
+- **同一条既有需求只允许一个 change 改写**：`study-tools`「问书」归 `update-ask-book-grounding`；`notes`「划线与批注」归 `add-source-highlights`；`artifact-store`「产物信封」（种类可扩展、`inputsFp` 按种类定义）归 `add-chapter-regeneration`。其余 change 对既有 capability 一律新增需求。
+- **新的产物种类**各自在 `artifact-store` 下登记：`revisions`、`compare`、`ocr`、`review`。在 `add-chapter-regeneration` 归档之前，基线里的种类仍是封闭的三种，其余三个须排在它之后归档。
+- 多个 change 向同一个新 capability 新增需求时，定义方先归档：`source-reader`（EPUB 导航先于 PDF 文本层）、`pdf-extraction`（提取质量先于扫描件识别）。
+
+## 已知缺陷与偏差
+
+归档核实与撰写过程中发现。除第一条外，本轮未改代码。
+
+- **已修**：未配置 `APP_PASSWORD` 的公网部署可用源码常量离线伪造会话、调用 `/api/ai` 与 `/api/dav`。现在中间件与 `isAuthenticated` 在「未配置且非本机」时一律拒绝（`update-security-hardening` 第 1 组，带回归测试）。
+
+**待实测（代码证据强，未在浏览器复现）**
+
+1. 从书库打开的书续跑时，已完成的章会重新付费：下载构造的 `File` 修改时间取下载时刻，书指纹随之变化（`src/services/webdav/sync.ts:83`）。归 `update-cache-identity`。
+2. 从云端或历史打开的书点「读原文」可能无反应：结果章 id 是 `history-N`，原文章是 `chapter-N`，按 id 精确查找（`src/App.tsx:138`）。归 `add-source-locator`。
+3. 折叠目录条上悬停圆点可能不显示章节标题：`title` 在 `li` 上，被整条展开按钮盖住（`src/components/workspace/NavRail.tsx`）。
+4. 总结正文里的一级、三级标题可能超过正文字号的 1.2 倍：只约束了二级标题（`src/index.css:454`）。
+
+**已确认**
+
+5. 「补充提示词」整个替换章节模板，与界面说明「拼接」相反，旁路与质量闸随之失效（`src/services/ai/aiService.ts:342`）。归 `add-reading-purpose`。
+6. 问书的「取消」会连带中断后台生成的速读与自测（`src/study/studyStore.ts:494`，与同文件 `:135` 的注释矛盾）。
+7. 速读与自测的过期判断只看章 id 与总结长度（`src/study/persistence.ts:55-60`）。归 `add-chapter-regeneration`。
+8. 用量只记 token 总数，按模型的费用从未填过；单书写进云端摘要头部的 token 为 0，批量按 7:3 猜输入输出（`src/services/autoSyncService.ts:306-318`、`src/services/pipeline/batchItem.ts:144`）。归 `add-usage-insights`。
+9. 云端摘要头部的模型取同步那一刻的配置，不是生成内容时的模型（`src/services/autoSyncService.ts:303-309`）。归 `add-chapter-regeneration`。
+10. 云端摘要文件名去掉扩展名，同目录的 `甲.txt` 与 `甲.md` 会写到同一个文件、互相覆盖已付费的结果（`src/services/cloudCacheService.ts:75-85`）。`update-batch-plain-text` 只做提示，残余风险仍在。
+11. 批量处理的书名正则漏了 md 与 markdown（`src/services/batchProcessingEngine.ts:267`）。归 `update-batch-plain-text`。
+12. 命令行无条件跳过致谢类章节，并忽略 `epubTocRestructure`（`src/cli/chapter_extractor.py:208`、`config.py:361-372`）。归 `update-cli-chapter-parity`。
+13. 实体标注的开关没有界面入口（`setAnnotateEntities` 无调用方）；实体卡的前后文摘录已生成未展示；事件卡没有「在图谱中查看」；章节卡未做。
+14. 「已选择文件」提示与随后出现的配置卡重复（`src/hooks/useBookProcessing.ts:136`）。
+15. 设计守卫漏网：`rounded-t-xl`（`ReaderWorkspace.tsx:522`）、`rounded-[3px]`（`EntitySwatch.tsx:20`）、12px 图标（`ProcessingModePicker.tsx:73`、`PersonGraphChart.tsx:362`）、EPUB 阅读面板样式里的硬编码色（`EpubReader.tsx:143-317`）、`.dark` 规则副本（`src/index.css:381`）。
+16. 中性轻提示写法不统一：裸 `toast()` 与 `toast.info` 并存（`useBatchQueueControls.ts`、`batchQueueRunner.ts:169`）。
+17. 孤儿代码：`src/services/epub/textExtractor.ts`（违反现行 `lint-quality-gates`）、`anchorExtractor.ts`；`library.connectingCached` 等 4 个文案键无人引用。归 `update-quality-gates`。
+18. 前端把 v1 提示词声明归一到 v2，命令行改用 v3，两端不一致（`promptLoader.ts:36-38`、`src/cli/prompts.py:194-201`）。
+19. 评测脚本直接解析 `.env`（`tests/tour/eval_*.py`）。归 `add-extraction-eval`。
+20. 打开 PDF 的一章会先把整章所有页渲染成画布（`src/services/pdfProcessor.ts:622-635`）。
+21. 过时注释：`src/stores/prompts/index.ts:2`、`src/services/epubProcessor.ts:755`。
+
+第 3、4、6、13–16、18、20、21 条没有归属的 change，都是小修，可作为普通缺陷直接处理。
+
+## 待你拍板
+
+- **速读与自测的「自动补齐」默认开启**：打开一本还没有速读或自测的书会自动调用模型产生费用（可在界面关闭）。是否改为默认关闭。
+- **提炼结果的自由编辑**：目前只规划了「带一句指示的单章重写」与「阅读目的预设」。
+- **`add-cross-book-study` 的范围**：撰写与复核都认为只有多书对比值得做；跨书问答与单书问书高度重叠，且材料是「总结的总结」。
+- **`add-library-collections`**：书单与标签是否只做标签。
+- **`add-scanned-pdf-ocr`**：要改四个模型接入并扩展目录元数据。若扫描书很少，「提示先在外部识别再导入」可能就够。
+- **`add-review-scheduling`**：学习闭环未被选为优先方向，是否保留。
+- **分步模型**（章节用便宜模型、书级用强模型）：未立项，价值取决于你常用的模型。
+- **Readwise 导出**：未立项。
+
+## 不建议做
+
+| 项 | 理由 |
+|---|---|
+| 分页、双栏、自定义字体、行高与边距设置、朗读 | 沉浸阅读功能，与「阅读器只用来查阅原文」的定位不符 |
+| 以段落为单位的续读位置、阅读时长统计、阅读目标 | 同上；现有按章续读保留 |
+| 书签 | 划线笔记可以代替 |
+| 多用户与账号 | 自用工具，共享密码足够 |
+| 离线应用壳 | 原文不落本机，登录与共享状态都要联网；断网可读已由离线学习包覆盖 |
+| mobi、azw3 直读 | 用 Calibre 转成 EPUB 即可，转出的扁平目录已有还原逻辑 |
+| Anki 导出、打印样式 | 前者依附学习闭环；后者离线学习包已可打印 |
+| 客户端错误上报 | 自用场景价值低 |
+| 命令行思维导图 | 命令行只做批量总结 |
+| 向量数据库、在线多模型交叉核验 | 词法检索已够用；核验由零成本的确定性检查与离线评测承担，在线交叉会成倍增加费用 |
+
+## 探查项
+
+- **大书性能**：千章或 50MB 的书在主线程解析是否卡顿、646 本书架是否需要虚拟滚动。先跑基准，有数据再决定是否立项。
+
+## 待用户
+
+- 登录线上实测：云端书架、条件请求、元数据补全、打开虚拟条目、新页签、清理产物。
+- 两本改过分类的书的 Readest 同步。
+- `.env` 里 `FASTREADER_MAX_FILES` 与 `FASTREADER_SOURCE_PATH` 的取舍。
+- 确认线上部署已配置 `APP_PASSWORD`（会话修复上线前，漏配的部署可被伪造会话）。
+- 上面「待实测」的四条缺陷。
