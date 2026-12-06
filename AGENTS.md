@@ -123,7 +123,11 @@ git push -u origin HEAD
   拆分/清理见 `services/prompts/chapterMeta.ts` ↔ CLI `chapter_meta.py`（契约 `tests/fixtures/prompts-v3/meta-cases.json`）；
   旧导出配置按 v2 基线求覆盖项；用户自定义以「相对默认的覆盖项」存于 `prompts` 分区，
   前端 `renderPrompt` 与 CLI `render_prompt` 同语义（见该目录 README）
-- 章节缓存：IndexedDB，键含文件指纹/内容/模型/prompt/语言（`services/pipeline/cacheKeys.ts`）
+- 章节缓存：IndexedDB，键含书 id/内容/模型/prompt/语言（`services/pipeline/cacheKeys.ts`）。书 id 是**内容指纹**（`bookIdentity`：大小 + 前 64KB，不含修改时间——WebDAV 下载的 `File` 每次修改时间都不同）；
+  旧算法 id 由 `legacyBookIdsOf` 给出，`persistence.ts` 读时兜底并补写新键、清缓存时新旧一并删。本机未命中再用云端 `{名}-完整摘要.hash.json`（章节哈希 + 模型）续跑（`pipeline/cloudResume.ts`，模型一致才采用；目前只接了单书路径）。
+  任何新的「按书缓存」（如 OCR）都用 `bookIdentity`，不要再拿文件修改时间做键，否则从书库打开就会重新付费。夹具 `tests/fixtures/cache-identity/`
+- **总结章 ↔ 原文章映射**（`services/source/mapping.ts`）：云端 / 历史加载的章 id 是 `cloud-N`/`history-N`，与原文 `chapter-N` 不通用，一律经映射：内容哈希（`.meta.json` 旁路里的 `source`）→ 唯一标题 → 序号且标题兼容，都不中报「未映射」不猜。
+  原文三态 `sourceState`（就绪 / 加载中 / 不可用+原因，`useSourceFetch`），「读原文」/ 跳转在非就绪时显示 `SourceStatusPanel` 而不是静默无反应（`useSourceReader`）。夹具 `tests/fixtures/source-locator/`
 - EPUB 按目录切章（epub-toc）：一个 spine 文件常塞多章（Mobi 转 EPUB 典型：5 个文件 55 章，锚点是**空 `<span id>`**、标题在后继兄弟里）。
   切片是纯 DOM 函数 `services/epub/sectionSlice.ts`（Range 按文档顺序切 `[本章锚点, 下一目录项锚点)`，精确匹配 id/name，不做子串模糊）；
   `epubProcessor.planSpineParts` 是提取（文本）与阅读面板（`getChapterHTML`）**共用**的区间计划，章节上的 `endSpineIndex`/`endAnchor` 就是它的输入——
@@ -136,7 +140,7 @@ git push -u origin HEAD
   **LLM 只给层级，不碰 href/锚点**：`buildOutlineTree` 按下标把层级挂回原 `NavItem`，区间仍由 `planSpineParts` 的锚点算，所以内容边界永远确定。
   「部/篇」(level 0) 是**仅边界节点**（`isBoundaryNode`，不输出成章，但会截断上一章右边界，否则下篇扉页会被并进上一章最后一节）。
   `epubTocDepth` 在还原后的书里 1 = 章、2 = 节；比目标层级浅的条目不输出但留作区间边界（`emitOnly`），章节 id 按**输出序号**编号。开关 `processingOptions.epubTocRestructure`（默认开，ChapterSection 里的「还原层级」）。
-  测试 `tocOutline.test.ts`、`epubProcessor.flatToc.test.ts`；CLI 有 epub-toc 模式，但同一 spine 文件里只取第一个目录项，不按锚点切片、也不还原扁平目录，所以没有镜像该提示词（对等见 change `update-cli-chapter-parity`）。
+  测试 `tocOutline.test.ts`、`epubProcessor.flatToc.test.ts`；CLI 的 epub-toc 已与网页对齐（`src/cli/epub_toc.py` 锚点切片与区间计划、`toc_outline.py` 层级算法），LLM 层级判定除外（拿不准的书 CLI 按算法/扁平处理并告警，不镜像该提示词）；两端共用夹具 `tests/fixtures/epub-toc/` 与 `tests/fixtures/toc-outline/`（网页 `epubTocParity.test.ts`、CLI `test_cli_epub_toc_parity.py`），改切章规则必须同步夹具。CLI 旧断点（无 `splitVersion`）续跑时沿用旧切章，免重复付费。
 - 模型参数全部由目录元数据（models.dev / OpenRouter / 网关，`meta.*`）自动驱动，规则在 `services/ai/outputBudget.ts` ↔ CLI `src/cli/model_budget.py`，契约 `tests/fixtures/model-budget-cases.json`：
   输出上限 = `meta.output`（不超窗口，超限按报错重发）；输入超预算的章节按段落分段总结再合并；后处理压缩阈值按窗口计算；
   `meta.temperature/reasoning === false` 时不发对应参数，未知照常发、被拒降级重试。不要再写死 token / 字数上限

@@ -83,15 +83,15 @@
 
 **待实测（代码证据强，未在浏览器复现）**
 
-1. 从书库打开的书续跑时，已完成的章会重新付费：下载构造的 `File` 修改时间取下载时刻，书指纹随之变化（`src/services/webdav/sync.ts:83`）。归 `update-cache-identity`。
-2. 从云端或历史打开的书点「读原文」可能无反应：结果章 id 是 `history-N`，原文章是 `chapter-N`，按 id 精确查找（`src/App.tsx:138`）。归 `add-source-locator`。
+1. 从书库打开的书续跑时，已完成的章会重新付费：下载构造的 `File` 修改时间取下载时刻，书指纹随之变化（`src/services/webdav/sync.ts:83`）。归 `update-cache-identity`（2026-12-06 已按内容指纹 + 旧键兜底 + 云端续跑实现，单测证明同内容不同修改时间得同一书 id；浏览器复现与复测仍待做）。
+2. 从云端或历史打开的书点「读原文」可能无反应：结果章 id 是 `history-N`，原文章是 `chapter-N`，按 id 精确查找（`src/App.tsx:138`）。归 `add-source-locator`（2026-12-06 已改为经章节映射 + 原文三态，单测覆盖；浏览器复现与复测仍待做）。
 3. 折叠目录条上悬停圆点可能不显示章节标题：`title` 在 `li` 上，被整条展开按钮盖住（`src/components/workspace/NavRail.tsx`）。
 4. 总结正文里的一级、三级标题可能超过正文字号的 1.2 倍：只约束了二级标题（`src/index.css:454`）。
 
 **已确认**
 
 5. 「补充提示词」整个替换章节模板，与界面说明「拼接」相反，旁路与质量闸随之失效（`src/services/ai/aiService.ts:342`）。归 `add-reading-purpose`。
-6. 问书的「取消」会连带中断后台生成的速读与自测（`src/study/studyStore.ts:494`，与同文件 `:135` 的注释矛盾）。
+6. **已修**：问书的「取消」会连带中断后台生成的速读与自测（`src/study/studyStore.ts:494`，与同文件 `:135` 的注释矛盾）。
 7. 速读与自测的过期判断只看章 id 与总结长度（`src/study/persistence.ts:55-60`）。归 `add-chapter-regeneration`。
 8. 用量只记 token 总数，按模型的费用从未填过；单书写进云端摘要头部的 token 为 0，批量按 7:3 猜输入输出（`src/services/autoSyncService.ts:306-318`、`src/services/pipeline/batchItem.ts:144`）。归 `add-usage-insights`。
 9. 云端摘要头部的模型取同步那一刻的配置，不是生成内容时的模型（`src/services/autoSyncService.ts:303-309`）。归 `add-chapter-regeneration`。
@@ -102,11 +102,11 @@
 14. 「已选择文件」提示与随后出现的配置卡重复（`src/hooks/useBookProcessing.ts:136`）。
 15. 设计守卫漏网：`rounded-t-xl`（`ReaderWorkspace.tsx:522`）、`rounded-[3px]`（`EntitySwatch.tsx:20`）、12px 图标（`ProcessingModePicker.tsx:73`、`PersonGraphChart.tsx:362`）、EPUB 阅读面板样式里的硬编码色（`EpubReader.tsx:143-317`）、`.dark` 规则副本（`src/index.css:381`）。
 16. 中性轻提示写法不统一：裸 `toast()` 与 `toast.info` 并存（`useBatchQueueControls.ts`、`batchQueueRunner.ts:169`）。
-17. 孤儿代码：`src/services/epub/textExtractor.ts`（违反现行 `lint-quality-gates`）、`anchorExtractor.ts`；`library.connectingCached` 等 4 个文案键无人引用。归 `update-quality-gates`。
-18. 前端把 v1 提示词声明归一到 v2，命令行改用 v3，两端不一致（`promptLoader.ts:36-38`、`src/cli/prompts.py:194-201`）。
+17. 孤儿代码：**已删除** `src/services/epub/textExtractor.ts`（违反现行 `lint-quality-gates`）、`src/services/epub/anchorExtractor.ts`；`library.connectingCached` 等 4 个文案键无人引用。归 `update-quality-gates`。
+18. **已修**：前端把 v1 提示词声明归一到 v2，命令行改用 v3，两端不一致（`promptLoader.ts:36-38`、`src/cli/prompts.py:194-201`）。
 19. 评测脚本直接解析 `.env`（`tests/tour/eval_*.py`）。归 `add-extraction-eval`。
 20. 打开 PDF 的一章会先把整章所有页渲染成画布（`src/services/pdfProcessor.ts:622-635`）。
-21. 过时注释：`src/stores/prompts/index.ts:2`、`src/services/epubProcessor.ts:755`。
+21. **已修**：过时注释：`src/stores/prompts/index.ts:2`、`src/services/epubProcessor.ts:755`。
 
 第 3、4、6、13–16、18、20、21 条没有归属的 change，都是小修，可作为普通缺陷直接处理。
 
