@@ -1,0 +1,1 @@
+完成时 2026-12-07 00:45 +08:00：第四波 11 个 change + 第三波复核修复。全量 vitest 3547 通过 / pytest 715 / openspec 68 / build / check:functions / frozen-lockfile 通过。均未浏览器实测、未调真模型。下一步：opus 复核第四波，再启动第五波。
