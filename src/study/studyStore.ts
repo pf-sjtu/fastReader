@@ -31,6 +31,8 @@ import {
 } from '@/services/artifacts'
 import { createArtifactOutbox } from '@/services/artifacts/outbox'
 import type { ReadingDepth } from './depth'
+import { selectionQuestion, type AskSelection, type SelectionMaterial } from './selectionAsk'
+import { createAskStream } from './askStream'
 
 export { ASK_RETRIEVE_K, ASK_HISTORY_TURNS } from './askInput'
 export const QUIZ_DEFAULT_COUNT = 10
@@ -80,6 +82,19 @@ export interface AskTurn {
   snippets?: AskSnippet[]
   /** 本轮依据：仅依据总结 / 原文索引构建中 */
   basis?: AskBasis
+  /** 本轮附带的选区（提问气泡里显示） */
+  selection?: AskSelection
+  /** 生成中 / 被取消时已收到的部分回答（原始文本，界面清洗后显示）；完成后清掉 */
+  partial?: string
+  /** 流中断后重试中 */
+  retrying?: boolean
+}
+
+/** 选区工具条交给问书面板的草稿：附带区 + 预填问题（seq 递增让面板每次都响应） */
+export interface AskDraft {
+  selection: AskSelection | null
+  prefill: string
+  seq: number
 }
 
 type Book = Pick<BookSummary, 'title' | 'chapters' | 'overallSummary'> & { author?: string }
@@ -116,8 +131,13 @@ interface StudyState {
   generateQuiz: (book: Book, count?: number, scopeChapterId?: string | null) => Promise<void>
   recordAnswer: (questionId: string, picked: number | null, correct: boolean) => void
   resetAnswers: () => void
-  /** grounding：原文检索能力（原文可用时由工作台传入）；不传即只依据总结 */
-  ask: (book: Book, question: string, grounding?: AskGrounding | null) => Promise<void>
+  /** grounding：原文检索能力（原文可用时由工作台传入）；不传即只依据总结。selection：本轮附带的选区与其强制材料 */
+  ask: (book: Book, question: string, grounding?: AskGrounding | null, selection?: { selection: AskSelection; material: SelectionMaterial } | null) => Promise<void>
+  askDraft: AskDraft | null
+  /** 选区「问 AI / 解释」：只把选区带进问书面板并预填，不发送 */
+  attachSelection: (selection: AskSelection, prefill?: string) => void
+  /** 移除附带的选区（这一轮按普通提问处理） */
+  clearAskSelection: () => void
   clearChat: () => void
   setDepth: (depth: ReadingDepth) => void
   /** 中止全部生成（速读 / 自测 / 问书） */
@@ -315,6 +335,7 @@ export const useStudyStore = create<StudyState>()((set, get) => {
     kitProgress: null,
     errors: { kit: null, quiz: null },
     chat: [],
+    askDraft: null,
     sync: 'idle',
     stale: false,
     staleParts: { kit: false, quiz: false },
@@ -382,6 +403,7 @@ export const useStudyStore = create<StudyState>()((set, get) => {
         bookKey: key,
         data: emptyStudyData(),
         chat: [],
+        askDraft: null,
         running: { kit: false, quiz: false, ask: false },
         kitProgress: null,
         errors: { kit: null, quiz: null },
@@ -474,30 +496,43 @@ export const useStudyStore = create<StudyState>()((set, get) => {
       if (key) commit(key, { answers: {} })
     },
 
-    ask: async (book, question, grounding) => {
+    ask: async (book, question, grounding, attached) => {
       const key = get().bookKey
       const q = question.trim()
       if (!key || !q || get().running.ask) return
       const id = ++turnSeq
       const chapters = promptChapters(book.chapters)
       const refs = chapters.map((c) => ({ id: c.id, title: c.title }))
-      const m = buildAskMaterials(askMaterialsInput(book, q, get().chat, grounding))
+      const m = buildAskMaterials(askMaterialsInput(book, q, get().chat, grounding, attached?.material))
 
       const signal = begin('ask')
-      set({ chat: [...get().chat, { id, question: q, citations: [], pending: true }], running: { ...get().running, ask: true } })
+      const turn: AskTurn = { id, question: q, citations: [], pending: true, ...(attached ? { selection: attached.selection } : {}) }
+      set({ chat: [...get().chat, turn], running: { ...get().running, ask: true } })
       const patchTurn = (p: Partial<AskTurn>) =>
         get().bookKey === key && set({ chat: get().chat.map((t) => (t.id === id ? { ...t, ...p, pending: false } : t)) })
+      // 流式预览：生成中逐步显示（pending 保持 true）；最终回答仍以返回值为准
+      const stream = createAskStream((p) => get().bookKey === key && set({ chat: get().chat.map((t) => (t.id === id ? { ...t, ...p } : t)) }))
       try {
-        const answer = await studyDeps.createAI().askBook(book.title || '', m.overall, m.context, m.history, q, language(), { signal }, m.excerpts)
-        patchTurn({ answer, citations: extractCitations(answer, refs), snippets: m.snippets, basis: m.basis })
+        const answer = await studyDeps
+          .createAI()
+          .askBook(book.title || '', m.overall, m.context, m.history, selectionQuestion(q, attached?.selection), language(), { signal, ...stream.opts }, m.excerpts)
+        stream.stop()
+        patchTurn({ answer, partial: undefined, retrying: false, citations: extractCitations(answer, refs), snippets: m.snippets, basis: m.basis })
       } catch (e) {
-        patchTurn({ error: signal.aborted ? 'aborted' : e instanceof Error ? e.message : String(e) })
+        // 取消：保留已显示的部分文字（标为不完整、不进后续历史）；其它失败丢掉预览
+        if (signal.aborted) stream.settle()
+        else stream.stop()
+        patchTurn({ error: signal.aborted ? 'aborted' : e instanceof Error ? e.message : String(e), retrying: false, ...(signal.aborted ? {} : { partial: undefined }) })
       } finally {
         if (get().bookKey === key) set({ running: { ...get().running, ask: false } })
       }
     },
 
     clearChat: () => set({ chat: [] }),
+
+    attachSelection: (selection, prefill = '') => set({ askDraft: { selection, prefill, seq: (get().askDraft?.seq ?? 0) + 1 } }),
+    // 草稿整个清掉：输入框里已有的文字是面板自己的状态，不受影响；面板重挂载也不会再预填一次
+    clearAskSelection: () => set({ askDraft: null }),
 
     setDepth: (depth) => {
       set({ depth })

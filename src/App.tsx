@@ -15,6 +15,7 @@ import { ExtractionVersionDialog } from '@/components/sections/ExtractionVersion
 import { detectBookFormat } from '@/utils/file'
 import { useLibraryOpen } from '@/hooks/useLibraryOpen'
 import { useSourceReader } from '@/hooks/useSourceReader'
+import type { EpubChapterData } from '@/types/chapter'
 import { SourceStatusPanel } from '@/components/source/SourceStatusPanel'
 import { findPathByFileName } from '@/services/library/libraryIndex'
 import { useLibraryStore } from '@/services/library/libraryStore'
@@ -159,6 +160,11 @@ function App() {
   // 总结溯源：工作台据此在原文就绪后逐章对齐与核验（不调模型）
   const { mappings: sourceMappings, jumpToSource } = sourceReader
   const sourceStateStatus = book.sourceState.status
+  // 原文里的书内链接：章节区间 + 「跳到原文位置」
+  const epubSourceNav = useMemo(
+    () => ({ chapters: (extractedChapters ?? []) as EpubChapterData[], jump: jumpToSource }),
+    [extractedChapters, jumpToSource]
+  )
   const traceSource = useMemo(
     () => ({ sourceState: book.sourceState, sources: extractedChapters, mappings: sourceMappings, jumpToSource, readChapter: handleReadChapter }),
     // sourceState 每次渲染都是新对象，按状态值判断即可
@@ -290,6 +296,7 @@ function App() {
           onToggleFullscreen={book.togglePreviewFullscreen}
           variant={variant}
           jumpTarget={sourceReader.jumpTarget}
+          sourceNav={epubSourceNav}
           onFindSummary={workspaceMode ? dispatchFindSummary : undefined}
         />
       </Suspense>
@@ -444,6 +451,7 @@ function App() {
         <ExtractionVersionDialog
           {...extractionChoice.dialog}
           format={file ? detectBookFormat(file) : null}
+          cloudUnknown={book.extractionReason === 'cloud-unknown'}
           contents={extractionChoice.dialog.open ? (extractedChapters ?? []).filter((c) => selectedChapters.has(c.id)).map((c) => c.content ?? '') : []}
           model={aiModel}
         />

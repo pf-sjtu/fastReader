@@ -256,13 +256,20 @@ const haystack = (e: LibraryEntry) =>
 
 export function listEntries(
   index: LibraryIndex,
-  { query = '', filter = 'all', sort = 'recent', category = null }: { query?: string; filter?: LibraryFilter; sort?: LibrarySort; category?: string | null } = {}
+  {
+    query = '',
+    filter = 'all',
+    sort = 'recent',
+    category = null,
+    inTag = null,
+  }: { query?: string; filter?: LibraryFilter; sort?: LibrarySort; category?: string | null; inTag?: ((e: LibraryEntry) => boolean) | null } = {}
 ): LibraryEntry[] {
   const q = query.trim().toLowerCase()
   const list = Object.values(index.entries).filter((e) => {
     if (filter === 'done' && e.status !== 'done') return false
     if (filter === 'todo' && e.status === 'done') return false
     if (category && !e.subjects?.includes(category)) return false
+    if (inTag && !inTag(e)) return false
     if (!q) return true
     return haystack(e).includes(q)
   })

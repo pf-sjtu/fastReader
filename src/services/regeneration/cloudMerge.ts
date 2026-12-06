@@ -1,16 +1,19 @@
 /**
- * 单章写回的「按章合并」：把本机改过的几章并进**云端当前那份** MD 与旁路，其余章原样保留。
+ * 单章写回的「按章合并」：把本机改过的几章并进**云端当前那份** MD 与旁路。
  *
- * 纯函数（无 IO）。定位云端章节的顺序：旁路里的原文章哈希 → 标题唯一匹配；都找不到就是「云端还没有这章」
- * （例如之前失败、占位没写进 MD），按本机顺序插到它前面最近一个已在云端的章之后。
- * MD 头部（含模型）原样沿用云端的，不用当前配置覆盖；书级产物的 `steps` 指纹也原样保留
- * ——它记录的是「生成时的章节」，章节变了之后加载方据此判过期，这正是想要的。
+ * MD 做**文本级**替换：用结构扫描（unifiedMdScan）找到目标章正文的字节区间，只替换那一段；
+ * 其余字节（头部元数据含模型、书名、全书段落、别的章、标题写法、空行）原样保留，不整篇重新序列化。
+ * 定位云端章节：旁路里的原文章哈希 → 标题唯一匹配；都找不到就是「云端还没有这章」（例如之前失败、
+ * 占位没写进 MD），按本机顺序插到它前面最近一个已在云端的章之后。
+ * 书级产物的 `steps` 指纹原样保留——它记录的是「生成时的章节」，章节变了之后加载方据此判过期，这正是想要的。
+ * 纯函数（无 IO）。
  */
-import { formatUnifiedMarkdown, parseUnifiedMarkdown } from '@/services/metadataFormatter'
+import { stripMetadataFromContent } from '@/services/metadataFormatter'
 import { joinChapterMeta, type ChapterMeta } from '@/services/prompts/chapterMeta'
 import { findUniqueIndexByTitle } from '@/services/source/chapterMatch'
 import type { SourceRef } from '@/services/source/mapping'
 import type { ChapterProvenance } from '@/types/book'
+import { scanUnifiedMarkdown } from '@/services/unifiedMdScan'
 import { META_SIDECAR_VERSION, applyMetaSidecar, parseMetaSidecar, type MetaSidecar, type MetaSidecarEntry } from '@/services/pipeline/metaSidecar'
 
 export interface ChapterChange {
@@ -39,6 +42,8 @@ export interface MergedCloud {
   sidecar: MetaSidecar
   /** 被替换掉的云端旧版（章节总结 + 旁路拼接文本），键 = 变更在 changes 里的下标；新插入的章没有 */
   replaced: Map<number, string>
+  /** 有没有插入云端原本没有的章（插入会让旁路下标整体移动） */
+  inserted: boolean
 }
 
 function locate(chapters: readonly CloudChapter[], item: { title: string; hash?: string }): number {
@@ -49,68 +54,124 @@ function locate(chapters: readonly CloudChapter[], item: { title: string; hash?:
   return findUniqueIndexByTitle(item.title, chapters)
 }
 
+interface Edit {
+  start: number
+  end: number
+  text: string
+}
+
+/** 文件头里 `isPartial: true` 改成 false（只动这一行） */
+function clearPartialFlag(md: string, headerLen: number): Edit | null {
+  const m = /^isPartial: true[ \t]*$/m.exec(md.slice(0, headerLen))
+  return m ? { start: m.index, end: m.index + m[0].length, text: 'isPartial: false' } : null
+}
+
 /**
- * @param localOrder 本机完整章节序列（给新插入的章找位置）；变更章必须在其中（按 hash 或标题）
- * @param isPartial 合并后是否仍有失败章（写进头部；不传则沿用云端）
+ * @param localOrder 本机完整章节序列（给新插入的章找位置）
+ * @param clearPartial 补跑确实补齐了全书：把头部的 `isPartial: true` 改成 false；否则头部一个字节都不动
  */
 export function mergeIntoCloud(
   mdText: string,
   sidecarText: string | null,
   changes: readonly ChapterChange[],
   localOrder: readonly LocalOrderItem[],
-  isPartial?: boolean
+  clearPartial = false
 ): MergedCloud {
-  const { metadata, data } = parseUnifiedMarkdown(mdText)
+  const headerLen = mdText.length - stripMetadataFromContent(mdText).length
+  const scan = scanUnifiedMarkdown(mdText, headerLen)
   const sidecar = parseMetaSidecar(sidecarText)
-  const chapters: CloudChapter[] = applyMetaSidecar(
-    data.chapters.map((c) => ({ title: c.title, summary: c.summary, meta: undefined as ChapterMeta | undefined })),
+  const original: CloudChapter[] = applyMetaSidecar(
+    scan.chapters.map((c) => ({ title: c.title, summary: mdText.slice(c.body.start, c.body.end), meta: undefined as ChapterMeta | undefined })),
     sidecar
   )
+  const chapters = [...original]
   const replaced = new Map<number, string>()
+  const edits: Edit[] = []
+  /** 插入：锚点（原云端章下标，-1 = 最前）→ 按本机顺序排好的新章 */
+  const inserts: Array<{ anchor: number; order: number; change: CloudChapter }> = []
+  const nl = mdText.includes('\r\n') ? '\r\n' : '\n'
 
   changes.forEach((change, ci) => {
     const next: CloudChapter = {
       title: change.title,
-      summary: change.summary,
+      summary: change.summary.trim(),
       ...(change.meta ? { meta: change.meta } : {}),
       ...(change.source ? { source: change.source } : {}),
       ...(change.provenance ? { provenance: change.provenance } : {}),
     }
-    const at = locate(chapters, { title: change.title, hash: change.source?.hash })
+    const at = locate(original, { title: change.title, hash: change.source?.hash })
     if (at >= 0) {
-      const old = chapters[at]
+      const old = original[at]
       replaced.set(ci, joinChapterMeta(old.summary, old.meta ?? null))
-      // 云端标题可能是「第01章」这类编号命名：保留云端写法，免得同一本书前后两种标题
+      // 只换正文：云端标题可能是「第01章」这类编号命名，标题行原样保留
+      edits.push({ start: scan.chapters[at].body.start, end: scan.chapters[at].body.end, text: next.summary })
       chapters[at] = { ...next, title: old.title, source: change.source ?? old.source }
       return
     }
-    // 云端没有这章：插到本机顺序里它前面最近一个已在云端的章之后
     const pos = localOrder.findIndex((l) => (change.source?.hash && l.hash === change.source.hash) || l.title === change.title)
-    let insertAt = 0
+    let anchor = -1
     for (let i = pos - 1; i >= 0; i--) {
-      const anchor = locate(chapters, localOrder[i])
-      if (anchor >= 0) {
-        insertAt = anchor + 1
+      const a = locate(original, localOrder[i])
+      if (a >= 0) {
+        anchor = a
         break
       }
     }
-    chapters.splice(insertAt, 0, next)
+    inserts.push({ anchor, order: pos, change: next })
   })
 
-  const meta = metadata ? { ...metadata, ...(isPartial === undefined ? {} : { isPartial }) } : undefined
-  const md = formatUnifiedMarkdown(
-    { ...data, chapters: chapters.map((c, i) => ({ id: `chapter-${i + 1}`, title: c.title, summary: c.summary })) },
-    meta,
-    'auto'
-  )
-  const entries: MetaSidecarEntry[] = chapters.flatMap((c, index) =>
+  // 插入的文本与逻辑序列（旁路下标要按插入后的顺序重排）
+  inserts.sort((a, b) => a.anchor - b.anchor || a.order - b.order)
+  const byAnchor = new Map<number, CloudChapter[]>()
+  for (const ins of inserts) byAnchor.set(ins.anchor, [...(byAnchor.get(ins.anchor) ?? []), ins.change])
+  /** pos 前面补足到一个空行（两处换行） */
+  const pad = (pos: number) => {
+    let n = 0
+    for (let i = pos - 1; i >= 0 && n < 2; i--) {
+      if (mdText[i] === '\r') continue
+      if (mdText[i] !== '\n') break
+      n++
+    }
+    return pos === 0 ? '' : nl.repeat(2 - n)
+  }
+  for (const [anchor, list] of byAnchor) {
+    const joined = list.map((c) => `### ${c.title}${nl}${nl}${c.summary}`).join(`${nl}${nl}`)
+    const following = scan.chapters[anchor + 1]
+    const last = scan.chapters.at(-1)
+    const sec = scan.sections['章节摘要']
+    if (following) {
+      edits.push({ start: following.block.start, end: following.block.start, text: `${joined}${nl}${nl}` })
+    } else if (last) {
+      // 接在最后一章正文之后：它后面原有的空白 / 段落原样保留
+      edits.push({ start: last.body.end, end: last.body.end, text: `${nl}${nl}${joined}` })
+    } else if (sec) {
+      const at = sec.body.end
+      edits.push({ start: at, end: at, text: `${pad(at)}${joined}${nl}${at === mdText.length ? '' : nl}` })
+    } else {
+      const at = mdText.length
+      edits.push({ start: at, end: at, text: `${pad(at)}## 章节摘要${nl}${nl}${joined}${nl}` })
+    }
+  }
+  const logical: CloudChapter[] = [...(byAnchor.get(-1) ?? [])]
+  chapters.forEach((c, i) => logical.push(c, ...(byAnchor.get(i) ?? [])))
+
+  if (clearPartial) {
+    const e = clearPartialFlag(mdText, headerLen)
+    if (e) edits.push(e)
+  }
+  // 从后往前套用，前面的偏移不受影响；同一位置的插入只有一条（已按锚点合并）
+  let md = mdText
+  for (const e of edits.sort((a, b) => b.start - a.start)) md = md.slice(0, e.start) + e.text + md.slice(e.end)
+
+  const entries: MetaSidecarEntry[] = logical.flatMap((c, index) =>
     c.meta || c.source || c.provenance
       ? [{ index, title: c.title, ...(c.meta ? { meta: c.meta } : {}), ...(c.source ? { source: c.source } : {}), ...(c.provenance ? { provenance: c.provenance } : {}) }]
       : []
   )
   return {
     md,
-    sidecar: { version: META_SIDECAR_VERSION, count: chapters.length, chapters: entries, ...(sidecar?.steps ? { steps: sidecar.steps } : {}) },
+    sidecar: { version: META_SIDECAR_VERSION, count: logical.length, chapters: entries, ...(sidecar?.steps ? { steps: sidecar.steps } : {}) },
     replaced,
+    inserted: inserts.length > 0,
   }
 }

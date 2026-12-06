@@ -20,6 +20,11 @@ import { LibraryToolbar } from './LibraryToolbar'
 import { MissingBookDialog, OrphanNotice } from './MissingBookDialogs'
 import { groupLabel, reasonLabel } from './labels'
 import { Hint } from '@/components/ui/hint'
+import { bookIdOfEntry } from '@/services/library/bookId'
+import { tagCounts, tagsOfBook } from '@/services/library/collections'
+import { useCollectionsStore } from '@/stores/collections'
+import { CollectionsBar } from './CollectionsBar'
+import { ListView } from './ListView'
 
 interface LibraryViewProps {
   onOpenBook: (entry: LibraryEntry) => void
@@ -65,9 +70,20 @@ export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps
 
   // 书架 = WebDAV 书库索引 ∪ 云端书目（云端有而 WebDAV 暂无记录的书是「虚拟条目」）
   const shelf = useMemo(() => buildShelf(index, catalog), [index, catalog])
-  const allEntries = useMemo(() => listEntries(shelf, { query, filter, sort, category }), [shelf, query, filter, sort, category])
+  // 用户标签与书单（共享状态分区 collections）：按云端书目 id 指书，虚拟条目一视同仁
+  const collections = useCollectionsStore((s) => s.doc)
+  const [tag, setTag] = useState<string | null>(null)
+  const [listId, setListId] = useState<string | null>(null)
+  const shelfById = useMemo(() => new Map(Object.values(shelf.entries).map((e) => [bookIdOfEntry(e), e])), [shelf])
+  const tagList = useMemo(() => tagCounts(collections, new Set(shelfById.keys())).filter((x) => x.count > 0), [collections, shelfById])
+  // 选中的标签被删（同步下来）后自动退出筛选，别让用户对着一个不存在的标签看空书架
+  const activeTag = tag && collections.tags[tag] ? tag : null
+  const tagIdsOf = useMemo(() => (e: LibraryEntry) => tagsOfBook(collections, bookIdOfEntry(e)).map((x) => x.id), [collections])
+  const inTag = useMemo(() => (activeTag ? (e: LibraryEntry) => tagIdsOf(e).includes(activeTag) : null), [activeTag, tagIdsOf])
+  const catalogReady = catalogLoaded && Object.keys(catalog).length > 0
+  const allEntries = useMemo(() => listEntries(shelf, { query, filter, sort, category, inTag }), [shelf, query, filter, sort, category, inTag])
   const categories = useMemo(() => categoryCounts(Object.values(shelf.entries)), [shelf])
-  const browsing = !query && filter === 'all' && !category
+  const browsing = !query && filter === 'all' && !category && !activeTag
   // 「最近阅读」一行：读过的书（含读完的）按最后阅读时间降序，始终在书架最上面（搜索 / 筛选 / 分类时隐藏）
   const recent = useMemo(() => (browsing ? recentlyRead(shelf, cols) : []), [shelf, browsing, cols])
   const total = Object.keys(shelf.entries).length
@@ -85,9 +101,9 @@ export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps
   // 默认浏览态（有「最近阅读 / 推荐」、最近排序、不分组）下，其余书籍收起：首屏只放几行，按需展开
   const [expanded, setExpanded] = useState(false)
   const collapsed = browsing && group === 'none' && sort === 'recent' && !expanded && recent.length + recs.length > 0
-  const groups = useMemo(() => groupEntries(entries, group), [entries, group])
+  const groups = useMemo(() => groupEntries(entries, group, tagIdsOf), [entries, group, tagIdsOf])
   // 显示上限：筛选/排序/分组/搜索一变就回到首屏数量
-  const resetKey = `${query}|${filter}|${sort}|${group}|${category}`
+  const resetKey = `${query}|${filter}|${sort}|${group}|${category}|${activeTag}`
   const [page, setPage] = useState({ key: resetKey, n: PAGE_FIRST })
   const shownCount = page.key === resetKey ? page.n : PAGE_FIRST
   const pagedGroups = useMemo(() => limitGroups(groups, shownCount), [groups, shownCount])
@@ -208,6 +224,12 @@ export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps
         />
       )}
 
+      {total > 0 && <CollectionsBar doc={collections} tags={tagList} tag={activeTag} onTag={setTag} listId={listId} onList={setListId} />}
+
+      {listId ? (
+        <ListView listId={listId} shelfById={shelfById} catalogReady={catalogReady} onBack={() => setListId(null)} onOpenBook={onOpenBook} disabled={!!openingPath} />
+      ) : (
+      <>
       {recent.length > 0 && (
         <div className="space-y-1.5" aria-label={t('library.recentRead')}>
           <SectionHeading role="label" title={t('library.recentRead')} />
@@ -255,7 +277,12 @@ export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps
                 <SectionHeading role="label" bordered title={t('library.all')} hint={g.total} />
               )}
               {group !== 'none' && (
-                <SectionHeading role="label" bordered title={groupLabel(t, g.key, group)} hint={g.total} />
+                <SectionHeading
+                  role="label"
+                  bordered
+                  title={g.key.startsWith('u:') ? (collections.tags[g.key.slice(2)]?.name ?? '') : groupLabel(t, g.key, group)}
+                  hint={g.total}
+                />
               )}
               <div className={GRID}>{g.entries.map((e) => card(e))}</div>
             </div>
@@ -283,6 +310,8 @@ export function LibraryView({ onOpenBook, openingPath = null }: LibraryViewProps
             <p>{total === 0 ? (catalogLoaded && !refreshing ? t('library.empty') : t('library.loading')) : t('library.noMatch')}</p>
           )}
         </div>
+      )}
+      </>
       )}
 
       <BookDetailDialog

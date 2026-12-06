@@ -36,7 +36,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
 
   const [isOpen, setIsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'config' | 'queue'>('config')
-  const [options, setOptions] = useState<BatchOptions>({ maxFiles: 0, skipProcessed: true, order: 'sequential', costLimit: 0 })
+  const [options, setOptions] = useState<BatchOptions>({ maxFiles: 0, skipProcessed: true, order: 'sequential', costLimit: 0, bookContext: false })
   const selection = useBatchFileSelection(isOpen)
   const { selectedFiles, currentPath } = selection
   const selectedCount = options.maxFiles > 0 ? Math.min(options.maxFiles, selectedFiles.length) : selectedFiles.length
@@ -60,6 +60,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
       // 与全局「章节并行」一致：文件级与章级默认 max=3，可配置
       chapterConcurrency: processingOptions.chapterConcurrency ?? 3,
       costLimit: toCostLimit(options.costLimit, limitUnitFor(useConfigStore.getState().aiConfig.model)),
+      bookContextSnapshot: options.bookContext,
       extractionOptions: {
         useSmartDetection: processingOptions.useSmartDetection,
         skipNonEssentialChapters: processingOptions.skipNonEssentialChapters,

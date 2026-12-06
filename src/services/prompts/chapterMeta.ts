@@ -9,7 +9,7 @@ import { normalizeTailQuestions } from '@/lib/tailQuestions'
 
 export const META_MARK = '<!--juhua:meta-->'
 /** 容忍模型改动空白/大小写 */
-const META_MARK_RE = /<!--\s*juhua:meta\s*-->/i
+export const META_MARK_RE = /<!--\s*juhua:meta\s*-->/i
 
 export interface ChapterEntity {
   /** 规范名（全书统一写法） */

@@ -29,7 +29,7 @@ for p in (str(REPO), str(HERE), str(HERE / "eval_corpus")):
         sys.path.insert(0, p)
 
 from eval_core import configs  # noqa: E402
-from eval_core.budget import Budget, Metered, check_estimate  # noqa: E402
+from eval_core.budget import Budget, Metered, check_estimate, check_limits  # noqa: E402
 from eval_core.env import MissingEnv, gateway, optional_price  # noqa: E402
 from eval_core.families import FamilyError, ensure_cross_family  # noqa: E402
 from eval_core.gate import Thresholds  # noqa: E402
@@ -123,8 +123,8 @@ def _main(args) -> int:
     print(f"样本 {len(units)} 个单元；预估 {est.calls} 次调用，{est.total} token（含安全系数；分项 {est.parts}）" + (f"，约 ${usd:.2f}" if usd is not None else "，价格未知故不估金额"))
     if args.dry_run:
         return 0
-    if args.budget_tokens is None and args.budget_usd is None:
-        raise EvalError("必须设置费用上限：--budget-tokens 或 --budget-usd")
+    if (msg := check_limits(budget, args.mock)):
+        raise EvalError(msg)
     if (msg := check_estimate(est, budget)):
         raise EvalError(msg)
 

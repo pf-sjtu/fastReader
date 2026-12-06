@@ -10,8 +10,12 @@ import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next'
 import { useIsDarkMode } from './useTheme'
 import { useEpubSourceJump } from './epub/useEpubSourceJump'
+import { useSourceNoteMarks } from './epub/useSourceNoteMarks'
+import { SourceSelectionToolbar } from './notes/SourceSelectionToolbar'
 import type { SourceJumpTarget } from '@/services/source/jumpDom'
 import { FindSummaryButton } from './traceback/FindSummaryButton'
+import { EpubLinkLayer, type EpubSourceNav } from './epub/EpubLinkLayer'
+import type { BookLink } from '@/services/epub/bookLinks'
 
 // 旧版 Safari / IE 的带前缀全屏 API
 type VendorFullscreenElement = HTMLElement & {
@@ -43,6 +47,8 @@ interface EpubReaderProps {
   jumpTarget?: SourceJumpTarget
   /** 选中一段原文后「看这段的总结」（仅阅读工作台提供） */
   onFindSummary?: (chapterId: string, text: string) => void
+  /** 书内链接跳转的出口（章节列表 + 「跳到原文位置」）；缺省时书内链接只拦截并提示 */
+  sourceNav?: EpubSourceNav
 }
 
 export function EpubReader({
@@ -55,10 +61,13 @@ export function EpubReader({
   externalFullscreen, 
   onToggleFullscreen,
   jumpTarget,
-  onFindSummary
+  onFindSummary,
+  sourceNav
 }: EpubReaderProps) {
   const { t } = useTranslation()
   const [chapterHtmlContent, setChapterHtmlContent] = useState<string>('')
+  // 当前章的链接表（净化前生成）；null = 兜底路径，链接只拦截不跳转
+  const [chapterLinks, setChapterLinks] = useState<BookLink[] | null>(null)
   const [isLoadingHtml, setIsLoadingHtml] = useState(false)
   const [internalFontSize, setInternalFontSize] = useState(16)
   const [internalIsFullscreen, setIsInternalFullscreen] = useState(false)
@@ -356,6 +365,8 @@ export function EpubReader({
 
   // 「跳到原文位置」：内容写入后滚到目标块并高亮（逻辑在 useEpubSourceJump）
   useEpubSourceJump(shadowRef, chapter.id, jumpTarget, !isLoadingHtml && !!(chapterHtmlContent || chapter.content))
+  // 原文笔记的划线：内容（含主题）每次重建后重画；必须排在写入 Shadow DOM 的 effect 之后
+  useSourceNoteMarks(shadowRef, chapter, !isLoadingHtml && !!(chapterHtmlContent || chapter.content), `${chapter.id}:${chapterHtmlContent.length}:${isDarkMode}`)
 
   // 字号通过宿主上的 CSS 变量传入 Shadow DOM（自定义属性可穿透继承），不重建 DOM、不丢滚动位置
   useEffect(() => {
@@ -378,22 +389,25 @@ export function EpubReader({
         // 原先此处有 50ms 人为延迟“等待 Shadow DOM”，但写入由上方 effect 在内容变化后执行，延迟无实际作用，已移除
         const processor = await getEpubProcessor()
         // 按章节区间（起始锚点 → 下一目录项）渲染，而不是整个 spine 文件，否则永远从文件开头显示
-        const htmlContent = await processor.getChapterHTML(bookData.book, chapter)
+        const { html: htmlContent, links } = await processor.getChapterHTMLWithLinks(bookData.book, chapter)
         if (cancelled) return
-        
+
         // 确保HTML内容有效后再设置
         if (htmlContent && htmlContent.trim()) {
           setChapterHtmlContent(htmlContent)
+          setChapterLinks(links)
         } else {
           // 如果获取的HTML内容为空，回退到使用原始content
           console.warn('获取的HTML内容为空，使用原始content')
           setChapterHtmlContent(chapter.content)
+          setChapterLinks(null)
         }
       } catch (error) {
         if (cancelled) return
         console.error('加载章节HTML失败:', error)
         // 如果获取HTML失败，回退到使用原始content
         setChapterHtmlContent(chapter.content)
+        setChapterLinks(null)
       } finally {
         if (!cancelled) setIsLoadingHtml(false)
       }
@@ -544,9 +558,19 @@ export function EpubReader({
               )}
             </div>
           </ScrollArea>
+          <EpubLinkLayer
+            hostRef={shadowRef}
+            ready={!isLoadingHtml}
+            book={bookData?.book}
+            chapter={chapter}
+            links={chapterLinks}
+            nav={sourceNav}
+            getProcessor={getEpubProcessor}
+          />
           {onFindSummary && (
             <FindSummaryButton hostRef={shadowRef} ready={!isLoadingHtml} onFind={(text) => onFindSummary(chapter.id, text)} />
           )}
+          {onFindSummary && <SourceSelectionToolbar hostRef={shadowRef} ready={!isLoadingHtml} chapter={chapter} />}
         </CardContent>
       </Card>
     </div>

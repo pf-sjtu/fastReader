@@ -113,6 +113,34 @@
       "expect": { "tokenUsage": 10, "byBook": { "新书|": { "title": "新书" }, "book-1": { "title": "书 1" } } }
     },
     {
+      "name": "书名超过 300 字被截断",
+      "setup": {},
+      "patch": {
+        "trackedTokens": 1,
+        "byBook": { "k|": { "title": { "$repeat": ["书", 400] }, "lastAt": "2026-12-05T10:00:00.000Z", "models": {} } }
+      },
+      "expectLen": { "byBook.k|.title": 300 }
+    },
+    {
+      "name": "非法日期键被忽略",
+      "setup": {},
+      "patch": {
+        "trackedTokens": 1,
+        "byDay": {
+          "not-a-day": { "m": { "input": 1, "output": 0, "blindTokens": 0, "costUSD": 0, "unpricedTokens": 1, "calls": 1 } },
+          "2026-12-05": { "m": { "input": 1, "output": 0, "blindTokens": 0, "costUSD": 0, "unpricedTokens": 1, "calls": 1 } }
+        }
+      },
+      "expectCounts": { "byDay": 1 }
+    },
+    {
+      "name": "每个键最多 60 个模型，超出的新模型被忽略",
+      "setup": {},
+      "patch": { "trackedTokens": 1, "byDay": { "2026-12-05": { "$models": 70 } } },
+      "expectCounts": { "byDay": 1 },
+      "expectLen": { "byDay.2026-12-05": 60 }
+    },
+    {
       "name": "lastRun 取较新者：旧的不覆盖新的",
       "current": {
         "tokenUsage": 100,

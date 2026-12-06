@@ -1,11 +1,13 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, ClipboardCopy, Download, Trash2 } from 'lucide-react'
+import { AlertTriangle, BookOpen, ClipboardCopy, Download, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { SectionHeading } from '@/components/ui/section-heading'
-import { groupNotes, notesToMarkdown, MAX_COMMENT } from '@/notes/notes'
+import { groupNotes, isSourceNote, notesToMarkdown, MAX_COMMENT } from '@/notes/notes'
+import { useSourceNotes } from './useSourceNotes'
+import type { TraceSourceProps } from '@/components/workspace/useSummaryTraceback'
 import { createNoteResolver, type NoteResolver } from '@/notes/anchor'
 import { noteSearchText } from '@/notes/noteText'
 import { useNotesStore } from '@/notes/notesStore'
@@ -16,15 +18,18 @@ interface Props {
   /** 需要 `summary`：用来判断每条划线在新正文里还能不能找到（找不到只标注，不删） */
   chapters: readonly { id: string; title: string; summary?: string }[]
   onJumpChapter: (chapterId: string) => void
+  /** 原文能力（原文三态、章节映射、跳到原文位置）；没有时原文笔记按「原文未加载」列出 */
+  trace?: TraceSourceProps
 }
 
 const BAR = ['border-l-primary', 'border-l-info', 'border-l-success', 'border-l-warning'] as const
 
 /** 笔记页签：按章节顺序列出划线与批注，可编辑批注、跳回章节、导出 Markdown */
-export function NotesPanel({ bookTitle, chapters, onJumpChapter }: Props) {
+export function NotesPanel({ bookTitle, chapters, onJumpChapter, trace }: Props) {
   const { t } = useTranslation()
   const { notes, editingId, update, remove, setEditing, sync } = useNotesStore()
-  const groups = useMemo(() => groupNotes(notes, chapters), [notes, chapters])
+  const src = useSourceNotes(notes, chapters, trace)
+  const groups = useMemo(() => groupNotes(notes, chapters, src.sourceChapterIndex), [notes, chapters, src.sourceChapterIndex])
 
   // 每条笔记在当前正文里还能不能定位：章节找不到（游离）或引文消失都算「已失去定位」，
   // 这只是标注——笔记一定保留，绝不因为找不到就删。
@@ -34,7 +39,7 @@ export function NotesPanel({ bookTitle, chapters, onJumpChapter }: Props) {
     const resolvers = new Map<number, NoteResolver>()
     for (const g of groups) {
       if (!g.chapter) {
-        for (const n of g.notes) map.set(n.id, false)
+        for (const n of g.notes) if (!isSourceNote(n)) map.set(n.id, false)
         continue
       }
       let resolver = resolvers.get(g.chapter.index)
@@ -43,12 +48,13 @@ export function NotesPanel({ bookTitle, chapters, onJumpChapter }: Props) {
         resolver = createNoteResolver(noteSearchText(chapters[g.chapter.index]?.summary ?? ''))
         resolvers.set(g.chapter.index, resolver)
       }
-      for (const n of g.notes) map.set(n.id, resolver.resolve(n) !== null)
+      // 原文笔记不拿总结文本去解析：它们的状态由 useSourceNotes 单独给出
+      for (const n of g.notes) if (!isSourceNote(n)) map.set(n.id, resolver.resolve(n) !== null)
     }
     return map
   }, [groups, chapters])
 
-  const markdown = () => notesToMarkdown(bookTitle, groups, { orphan: t('notes.orphan'), untitled: t('notes.untitled') })
+  const markdown = () => notesToMarkdown(bookTitle, groups, { orphan: t('notes.orphan'), untitled: t('notes.untitled'), source: t('notes.source.badge') })
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(markdown())
@@ -111,8 +117,15 @@ export function NotesPanel({ bookTitle, chapters, onJumpChapter }: Props) {
             }
           />
           {g.notes.map((n) => (
-            <article key={n.id} className={cn('space-y-1.5 rounded-md border border-l-4 bg-card p-2.5', BAR[n.color - 1])}>
-              {located.get(n.id) === false && (
+            <article key={n.id} data-note-card={n.id} className={cn('space-y-1.5 rounded-md border border-l-4 bg-card p-2.5', BAR[n.color - 1])}>
+              {isSourceNote(n) && (
+                <p className="t-caption flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground">
+                  <span className="rounded-md border px-1.5">{t('notes.source.badge')}</span>
+                  {src.status.get(n.id) === 'loading' && <span>{t('notes.source.loading')}</span>}
+                  {src.status.get(n.id) === 'unavailable' && <span>{t('notes.source.unavailable')}</span>}
+                </p>
+              )}
+              {(located.get(n.id) === false || src.status.get(n.id) === 'lost') && (
                 <p className="t-caption flex items-center gap-1 text-warning" title={t('notes.lostHint')}>
                   <AlertTriangle className="size-3.5 shrink-0" />
                   {t('notes.lost')}
@@ -136,7 +149,13 @@ export function NotesPanel({ bookTitle, chapters, onJumpChapter }: Props) {
                   {n.comment || t('notes.addComment')}
                 </button>
               )}
-              <div className="flex justify-end">
+              <div className="flex items-center justify-end gap-1">
+                {isSourceNote(n) && src.canJump && (
+                  <Button size="xs" variant="ghost" onClick={() => src.jump(n)}>
+                    <BookOpen className="size-3.5" />
+                    {t('notes.source.jump')}
+                  </Button>
+                )}
                 <Button size="icon-xs" variant="ghost" aria-label={t('notes.delete')} title={t('notes.delete')} onClick={() => remove(n.id)}>
                   <Trash2 className="size-3.5" />
                 </Button>

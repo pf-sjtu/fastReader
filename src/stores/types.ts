@@ -54,6 +54,12 @@ export interface ProcessingOptions {
    * 并行执行时结果仍按章节选择顺序提交/呈现。
    */
   chapterConcurrency: number
+  /**
+   * 书级上下文快照（仅 summary）：章节调用附带书名、作者、目录与前几章确定的规范实体名。
+   * 缺省 / false = 关闭（提示词与缓存键与从前逐字相同）；开启后已处理的书重跑会重新计费。
+   * 是否默认开启等 add-extraction-eval 的评测结论
+   */
+  bookContextSnapshot?: boolean
 }
 
 // WebDAV配置接口

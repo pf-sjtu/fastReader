@@ -11,7 +11,8 @@ export function RunEstimateNote({ estimate, selectedCount, excluded }: {
   /** 被预检排除（当前未勾选）的章的估算；没有则为 null */
   excluded: RunEstimate | null
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const sep = i18n.language?.startsWith('zh') ? '、' : ', '
   if (selectedCount === 0 && !excluded) return null
   return (
     <div className="space-y-1">
@@ -27,6 +28,19 @@ export function RunEstimateNote({ estimate, selectedCount, excluded }: {
                 chapters: estimate.chapters,
                 tokens: formatCount(estimate.inputTokens + estimate.outputTokens),
               })}
+        </p>
+      )}
+      {selectedCount > 0 && estimate.bookContextTokens !== undefined && (
+        <p className="text-xs text-muted-foreground" data-testid="run-estimate-book-context">
+          {t('bookContext.estimateLine', { tokens: formatCount(estimate.bookContextTokens) })}
+        </p>
+      )}
+      {selectedCount > 0 && estimate.bookContextSeeds && (
+        <p className="text-xs text-muted-foreground" data-testid="run-estimate-book-context-seeds">
+          {t('bookContext.seedExtraLine', {
+            chapters: estimate.bookContextSeeds.positions.join(sep),
+            tokens: formatCount(estimate.bookContextSeeds.tokens),
+          })}
         </p>
       )}
       {excluded && (

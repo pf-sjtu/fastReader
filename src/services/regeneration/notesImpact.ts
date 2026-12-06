@@ -4,12 +4,13 @@
  */
 import { resolveNote } from '@/notes/anchor'
 import { noteSearchText } from '@/notes/noteText'
-import { resolveChapterIndex, visibleNotes, type ChapterRef, type Note } from '@/notes/notes'
+import { isSourceNote, resolveChapterIndex, visibleNotes, type ChapterRef, type Note } from '@/notes/notes'
 
 /** 归属到第 index 章的可见笔记 */
 export function chapterNotes(notes: readonly Note[], chapters: readonly ChapterRef[], index: number): Note[] {
   if (index < 0) return []
-  return visibleNotes(notes).filter((n) => resolveChapterIndex(n, chapters) === index)
+  // 原文笔记锚在原文上，重生成总结不影响它们
+  return visibleNotes(notes).filter((n) => !isSourceNote(n) && resolveChapterIndex(n, chapters) === index)
 }
 
 /** 换成新总结后，这些笔记里有几条定位不到 */

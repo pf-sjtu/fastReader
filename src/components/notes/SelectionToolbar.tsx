@@ -5,9 +5,11 @@ import { Button } from '@/components/ui/button'
 import { makeNote } from '@/notes/notes'
 import { useNotesStore } from '@/notes/notesStore'
 import { placeCard } from '@/components/workspace/anchor'
+import { SelectionAskButtons, SELECTION_BUTTON_WIDTH } from '@/components/study/SelectionAskButtons'
 
 const CARD_PREFIX = 'chapter-summary-'
-const BAR = { width: 168, height: 40 }
+// 四个按钮：划线、批注、问 AI、解释（宽度按按钮数估算，placeCard 据此把整条夹在视口内）
+const BAR = { width: 4 * SELECTION_BUTTON_WIDTH + 8, height: 40 }
 
 interface Pending {
   text: string
@@ -106,6 +108,16 @@ export function SelectionToolbar({ bodyEl, chapters, onOpenNotes }: Props) {
         <MessageSquarePlus className="size-3.5" />
         {t('notes.annotate')}
       </Button>
+      <SelectionAskButtons
+        origin="summary"
+        chapterId={pending.chapterId}
+        chapterTitle={chapters.find((c) => c.id === pending.chapterId)?.title ?? ''}
+        text={pending.text}
+        onDone={() => {
+          setPending(null)
+          window.getSelection()?.removeAllRanges()
+        }}
+      />
     </div>
   )
 }

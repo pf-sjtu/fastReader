@@ -26,9 +26,11 @@ import { logger } from '@/lib/logger'
 import type { BookStepKind } from './useBookSteps'
 import { pipelineModelId, findFailedTargets } from '@/services/regeneration/regenerate'
 import { emptyRevisionBook, revisionDeps, sourceHashOf, unpinChapter, type ChapterRevision, type RevisionBook } from '@/services/regeneration/revisionStore'
-import { pullRevisions } from '@/services/regeneration/revisionSync'
+import { pullRevisions, saveAndPushRevisions } from '@/services/regeneration/revisionSync'
 import { regenerateChapterAction, retryFailedAction, rollbackChapterAction, type ActionContext, type ActionResult } from '@/services/regeneration/chapterActions'
 import { chapterNotes, countLostNotes } from '@/services/regeneration/notesImpact'
+import { startRegenPreview } from '@/services/regeneration/regenPreview'
+import { bookContextFrom } from '@/services/pipeline/bookContext'
 
 export type RegenBlock = 'processing' | 'busy' | 'loading' | 'unavailable' | 'unmapped'
 
@@ -164,14 +166,17 @@ export function useChapterRegeneration(deps: Deps) {
         concurrency: clampConcurrency(processingOptions.chapterConcurrency ?? 3),
       }
       const usageBook = { title: bookSummary.title, author: bookSummary.author }
+      // 书级上下文快照：与整书处理同一份输入；流水线只复用已冻结的快照（没有就不带）
+      const contextOn = processingOptions.bookContextSnapshot === true
       return {
+        ...(contextOn ? { bookContext: bookContextFrom(bookSummary.title, bookSummary.author, sources, processingOptions.outputLanguage) } : {}),
         book: bookSummary,
         bookKey,
         sources,
         mappings,
         revisions,
         ai: new AIService(aiConfig, () => useConfigStore.getState().promptConfig, { ...aiServiceOptions, onUsage: createUsageHandler(() => usageBook, isCurrent) }),
-        cacheCtx: bookId ? { bookId, modelId: pipelineModelId(aiConfig), ...settings } : null,
+        cacheCtx: bookId ? { bookId, modelId: pipelineModelId(aiConfig), ...settings, ...(contextOn ? { bookContext: true } : {}) } : null,
         settings,
         cloudKey: useConfigStore.getState().webdavConfig.enabled ? cloudKey : null,
         artifacts: syncContextFor(bookKey),
@@ -204,6 +209,8 @@ export function useChapterRegeneration(deps: Deps) {
         setLocalOnly(result.cloud === 'localOnly')
         toast.success(t('regen.done'), { id: toastId })
         if (result.cloud === 'localOnly') toast.warning(t('regen.localOnly'))
+        // 总结已上云，但来源旁路 / 上一版信封没写上：如实说明，不说成「只在本机」
+        if (result.cloud === 'partial') toast.warning(t('regen.partialSync'))
         if (lostFor) {
           const idx = result.book.chapters.findIndex((c) => c.id === lostFor)
           const lost = countLostNotes(chapterNotes(useNotesStore.getState().notes, result.book.chapters, idx), result.book.chapters[idx]?.summary ?? '')
@@ -221,7 +228,16 @@ export function useChapterRegeneration(deps: Deps) {
   )
 
   const regenerate = useCallback(
-    (chapterId: string, instruction: string) => execute(chapterId, (ctx) => regenerateChapterAction(ctx, chapterId, instruction), chapterId),
+    (chapterId: string, instruction: string) =>
+      execute(
+        chapterId,
+        (ctx) => {
+          // 流式预览只在动作真正开始后才建立；结束（成功 / 失败 / 取消）即移除，旧总结一直保留到最终结果写入
+          const live = startRegenPreview(chapterId)
+          return regenerateChapterAction({ ...ctx, onChapterStream: live.onChapterStream }, chapterId, instruction).finally(live.end)
+        },
+        chapterId
+      ),
     [execute]
   )
   const rollback = useCallback(
@@ -251,12 +267,16 @@ export function useChapterRegeneration(deps: Deps) {
       const map = mappingFor(mappings, chapterId)
       const src = map.sourceId ? sources.find((s) => s.id === map.sourceId) : undefined
       const hash = src ? sourceHashOf(src) : ch ? sourceHashOf(ch) : null
-      if (!hash || !bookKey || !revisions.chapters[hash]) return
-      const next = unpinChapter(revisions, hash)
-      setRevisions(next)
-      void revisionDeps.backend.save(bookKey, next).catch((e) => logger.warn('[regeneration] 取消钉选失败', e))
+      if (!hash || !bookKey || !bookSummary || !revisions.chapters[hash]) return
+      // 写墓碑并推送：只删本机的话，下次打开书时云端的钉选会被合并回来
+      const local = unpinChapter(revisions, hash, Date.now())
+      setRevisions(local)
+      const meta = { title: bookSummary.title, author: bookSummary.author }
+      void saveAndPushRevisions(bookKey, local, meta, syncContextFor(bookKey))
+        .then((next) => setRevisions((cur) => (cur === local ? next : cur)))
+        .catch((e) => logger.warn('[regeneration] 取消钉选失败', e))
     },
-    [chapters, mappings, sources, bookKey, revisions]
+    [chapters, mappings, sources, bookKey, bookSummary, revisions]
   )
 
   return {

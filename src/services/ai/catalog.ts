@@ -15,6 +15,8 @@ export interface CatalogModel {
   x?: number
   r?: boolean
   t?: boolean
+  /** 接受图片输入 */
+  v?: boolean
 }
 
 export interface CatalogProvider {
@@ -93,6 +95,7 @@ function toMeta(model: CatalogModel): ProviderModelMeta {
   if (typeof model.x === 'number') meta.outputCost = model.x
   if (typeof model.r === 'boolean') meta.reasoning = model.r
   if (typeof model.t === 'boolean') meta.temperature = model.t
+  if (typeof model.v === 'boolean') meta.vision = model.v
   return meta
 }
 

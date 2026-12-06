@@ -9,6 +9,7 @@ import {
   type ArtifactLoad,
 } from '@/services/artifacts'
 import {
+  NOTES_MAX_VERSION,
   NOTES_VERSION,
   TOMBSTONE_TTL_MS,
   markDeleted,
@@ -380,7 +381,7 @@ describe('笔记云同步', () => {
     const plain = fakePlainWriter()
     notesDeps.artifacts = createNotesArtifacts({ io, syncPath: '/sync', writeText: plain.write })
     // 云端那份是「将来版本」写的（data.version 更大）
-    const future = { version: NOTES_VERSION + 1, notes: [{ id: 'z', quote: 'q', createdAt: 1, updatedAt: 2 }] }
+    const future = { version: NOTES_MAX_VERSION + 1, notes: [{ id: 'z', quote: 'q', createdAt: 1, updatedAt: 2 }] }
     const envPath = artifactPath('/sync', BOOK_KEY, 'notes')
     io.files.set(envPath, JSON.stringify(buildEnvelope({ kind: 'notes', bookKey: BOOK_KEY, title: '人类简史', data: future, now: NOW })))
     const before = io.files.get(envPath)
@@ -579,7 +580,7 @@ describe('云端适配器的离线语义与危险信号', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const io = new FakeIO()
     const arts = createNotesArtifacts({ io, syncPath: '/sync', writeText: fakePlainWriter().write })
-    const future = { version: NOTES_VERSION + 1, notes: [{ id: 'a', quote: 'q', createdAt: 1, updatedAt: 2 }] }
+    const future = { version: NOTES_MAX_VERSION + 1, notes: [{ id: 'a', quote: 'q', createdAt: 1, updatedAt: 2 }] }
     io.files.set(
       artifactPath('/sync', BOOK_KEY, 'notes'),
       JSON.stringify(buildEnvelope({ kind: 'notes', bookKey: BOOK_KEY, title: '人类简史', data: future, now: NOW })),

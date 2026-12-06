@@ -1,7 +1,112 @@
 {
+  "ocr": {
+    "checking": "Looking for existing recognition results for this scan…",
+    "intro": "This is a scanned PDF ({{pages}} pages, no text layer). The current model can recognize the text page by page; results are saved locally and to WebDAV, so reopening costs nothing.",
+    "partial": "{{done}} pages are already recognized; only the rest will be charged.",
+    "alternative": "Results from model {{model}} already exist and can be used directly",
+    "useAlternative": "Use these results",
+    "notVision": "The current model doesn't accept images. Switch to a vision model in the model picker.",
+    "visionUnknown": "The catalog doesn't say whether this model accepts images: try 1 page first (costs one page); a rejection means it isn't supported.",
+    "rangeFrom": "From page",
+    "rangeTo": "To page",
+    "start": "Recognize text with the current model",
+    "trial": "Try 1 page first",
+    "trialNote": "The trial recognizes only 1 page; you'll confirm the whole book afterwards.",
+    "confirmTitle": "Confirm recognition cost",
+    "estimate": "{{pages}} pages to recognize, about {{input}} input and {{output}} output tokens, {{cost}}.",
+    "costUnknown": "price unknown (tokens only)",
+    "confirmNote": "Model: {{model}}. Rule of thumb: ~1500 input + 900 output tokens per page; recalibrated with real usage after 3 pages, and paused for your approval if it exceeds 1.5× the estimate.",
+    "confirmGo": "Confirm and start",
+    "progress": "{{done}}/{{total}} pages done · {{failed}} failed · {{tokens}} tokens used",
+    "unsupported": "The current model doesn't accept image input; recognition stopped. Switch to a vision model in the model picker.",
+    "failedPages": "{{count}} pages failed:",
+    "failedLine": "Page {{page}}: {{reason}}",
+    "retryFailed": "Retry failed pages only",
+    "ignoreFailed": "Ignore failed pages and continue",
+    "overrunTitle": "Usage exceeds the estimate",
+    "overrunBody": "Estimated {{before}} at confirmation; real usage of the first 3 pages projects about {{after}} in total. Continue?",
+    "overrunStop": "Stop (recognized pages are kept)",
+    "overrunGo": "Continue",
+    "reason": {
+      "too-large": "Page image too large",
+      "render-failed": "Page rendering failed",
+      "request-failed": "Request failed",
+      "empty-response": "The model returned no text"
+    }
+  },
+  "selectionAsk": {
+    "ask": "Ask AI",
+    "explain": "Explain",
+    "explainPrompt": "Please explain what this passage means and the role it plays in this chapter.",
+    "fromSummary": "{{title}}",
+    "fromSource": "Original · {{title}}",
+    "truncated": "Truncated, original selection {{count}} characters",
+    "remove": "Remove attached selection",
+    "attached": "Attached selection"
+  },
+  "streaming": {
+    "generating": "Generating",
+    "retrying": "Connection dropped, retrying…",
+    "aborted": "Cancelled (incomplete answer)",
+    "placeholder": "[Chart will appear when generation finishes]",
+    "rewriting": "Rewriting",
+    "repairing": "Repairing charts",
+    "regenPreview": "Preview of the new version (old summary kept until done)"
+  },
+  "docImport": {
+    "entry": "Import web page / document",
+    "title": "Import a web page or document",
+    "description": "Convert a web article, HTML or Word (.docx) file to Markdown, save it to the books folder, then process it like a book.",
+    "sourceUrl": "Web URL",
+    "sourceFile": "Local HTML / DOCX",
+    "urlLabel": "Article URL (https only)",
+    "fetch": "Fetch",
+    "fileHint": "Supports .html, .htm, .docx; .doc, .mobi and .azw3 are not supported.",
+    "pickFile": "Choose file",
+    "unsupported": "This format can't be imported: choose .html, .htm or .docx",
+    "titleLabel": "Title (the file name; it identifies the book)",
+    "summary": "{{chars}} characters, {{chapters}} chapters; preview of the first 2000 characters below",
+    "notConfigured": "WebDAV is not configured: you can process it here, but the source won't be kept; next time only the summary is available.",
+    "notKept": "Source not kept: next time this book only has its summary; the original text is unavailable.",
+    "saveAndOpen": "Save to books folder and open",
+    "openOnly": "Open on this device only",
+    "saveFailed": "Failed to write to the books folder: {{error}}",
+    "downloadFailed": "Failed to download the existing file",
+    "conflict": "\"{{name}}\" already exists in the books folder. Open it, or save another copy? The existing file won't be changed.",
+    "conflictAgain": "The target was just taken; please retry",
+    "openExisting": "Open existing",
+    "saveAs": "Save as {{name}}",
+    "fetchError": {
+      "unknown": "Fetch failed ({{code}})",
+      "invalid_url": "Invalid URL",
+      "https_only": "Only https URLs are supported",
+      "port_not_allowed": "Only the default port (443) is allowed",
+      "credentials_not_allowed": "URLs must not contain a username or password",
+      "host_not_allowed": "This address can't be fetched (private or reserved)",
+      "dns_failed": "Domain name lookup failed",
+      "not_html": "This URL is not a web page; download it and import as a file",
+      "too_large": "The page is larger than 5MB",
+      "timeout": "Fetch timed out (15 s)",
+      "too_many_redirects": "Too many redirects",
+      "upstream_status": "The site returned an error",
+      "upstream_unreachable": "Can't reach the site",
+      "unauthorized": "Session expired, please sign in again"
+    }
+  },
+  "bookContext": {
+    "estimateLine": "Of which book context ≈ {{tokens}} tokens (title, TOC and names attached to each chapter; provider cache discounts not counted)",
+    "seedExtraLine": "First run with this on also processes chapter(s) {{chapters}} to build the book context (≈ {{tokens}} tokens, included in the estimate above)",
+    "rebillTitle": "Re-processing will be billed again",
+    "rebillBody": "This book already has results. With \"Attach book context to chapters\" on, chapter prompts differ from before, so existing chapter cache will not be reused and every selected chapter is sent to the model again. Cancel if you only want to view the results, and open the existing results instead.",
+    "rebillEstimateWithCost": "About {{chapters}} chapters, ≈ {{tokens}} tokens, ≈ ¥{{cost}} (rough estimate)",
+    "rebillEstimateNoPrice": "About {{chapters}} chapters, ≈ {{tokens}} tokens (no price info for this model)",
+    "rebillCancel": "Cancel",
+    "rebillConfirm": "Re-process anyway"
+  },
   "extractionVersion": {
     "title": "Text extraction rules have been updated",
-    "body": "This book has a processing record (or the cloud record could not be confirmed), so its text is extracted with the original rules. Chapters already processed hit the cache and are not billed again.",
+    "body": "This book has a processing record, so its text is extracted with the original rules. Chapters already processed hit the cache and are not billed again.",
+    "bodyCloudUnknown": "Could not confirm whether the cloud has a processing record for this book (WebDAV not connected or read failed), so the original rules are used for now to avoid double billing. This is a temporary decision: it is not recorded and will be re-evaluated once the cloud status is known.",
     "keep": "Keep original extraction (processed chapters are not billed again)",
     "upgrade": "Re-extract with new rules (reprocessing will be billed again)",
     "upgradeTitle": "If you re-extract with the new rules",
@@ -451,6 +556,8 @@
     "epubTocDepthDescription": "Extract only chapters at the selected level, excluding parent or child chapters. For example, selecting Level 2 returns only Level 2 sub-chapters, not Level 1 main chapters",
     "epubTocRestructure": "Restore flat table-of-contents levels",
     "epubTocRestructureDescription": "Some books list parts, chapters and sections in one flat TOC. When on, levels are rebuilt from title numbering (Level 1 = chapters, Level 2 = sections); books with irregular numbering ask the current model once (cached; on failure the TOC is left as is)",
+    "bookContextSnapshot": "Attach book context to chapters (experimental)",
+    "bookContextSnapshotDescription": "Summaries only: each chapter call also gets the book title, author, full TOC and the names fixed by the first 3 chapters, so spellings stay consistent. Adds input tokens to every chapter; the first 3 chapters finish before the rest start. Chapter cache is not shared with the off state: re-processing an already processed book is billed again (opening existing results is not affected).",
     "chapterAndNotificationSettings": "Chapter and Notification Settings",
     "chapterNamingMode": "Chapter Naming Mode",
     "selectChapterNamingMode": "Select Chapter Naming Mode",
@@ -546,6 +653,22 @@
       "webp": "Download as WEBP"
     },
     "fileDownloaded": "Downloaded {{filename}}"
+  },
+  "bookLinks": {
+    "footnote": "Footnote",
+    "footnoteMissing": "Could not find the content of this footnote",
+    "truncated": "Showing the first 2000 characters",
+    "goTo": "Go to location",
+    "back": "Back ({{count}})",
+    "copy": "Copy",
+    "notInBook": "The link target is not in this book",
+    "unextracted": "The target is not in the extracted chapters",
+    "unavailable": "Links in this chapter are unavailable",
+    "noJump": "Jumping to other chapters is not available here"
+  },
+  "pdfTextLayer": {
+    "noText": "This page has no text layer, so text cannot be selected",
+    "pageOnly": "Only located the page"
   },
   "viewContent": {
     "originalText": "Original Content",
@@ -672,6 +795,54 @@
     "folded": "Description hidden until you read further",
     "untyped": "Uncategorised"
   },
+  "collections": {
+    "tagsLabel": "Tags",
+    "tagAll": "All tags",
+    "tagCount": "{{name}} {{count}}",
+    "manage": "Manage tags",
+    "manageDesc": "Rename or delete tags. Deleting removes the tag from every book.",
+    "manageEmpty": "No tags yet. Add the first one from a book's details.",
+    "rename": "Rename",
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "deleteTagConfirm": "Delete tag \"{{name}}\"? It will be removed from {{count}} books.",
+    "listsLabel": "Reading lists",
+    "newList": "New list",
+    "newListPlaceholder": "List name",
+    "create": "Create",
+    "tagPlaceholder": "Add a tag…",
+    "addTag": "Add",
+    "removeTag": "Remove tag {{name}}",
+    "tagsOfBook": "Tags",
+    "addToList": "Add to list",
+    "pickList": "Choose a list…",
+    "inLists": "In lists",
+    "alreadyInList": "Already in the list",
+    "addedToList": "Added to \"{{name}}\"",
+    "noLists": "No lists yet. Create one in the library first.",
+    "listBack": "Back to shelf",
+    "listEmpty": "This list is empty. Use \"Add to list\" in a book's details.",
+    "listCount": "{{count}} books",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "moveTop": "Move to top",
+    "remove": "Remove",
+    "missing": "No longer in library",
+    "cleanMissing": "Clean up stale references ({{count}})",
+    "cleanMissingConfirm": "Remove {{count}} books that are no longer in the library from all lists and tags?",
+    "deleteList": "Delete list",
+    "deleteListConfirm": "Delete list \"{{name}}\"? The books themselves are not affected.",
+    "renameList": "Rename list",
+    "readonly": "Tags and lists come from a newer version and are read-only",
+    "errors": {
+      "invalid-name": "Name must be 1–40 characters",
+      "limit": "Limit reached",
+      "duplicate": "Already exists",
+      "missing": "No longer exists",
+      "readonly": "Data comes from a newer version and is read-only"
+    }
+  },
   "library": {
     "title": "My library",
     "backToLibrary": "Back to library",
@@ -734,6 +905,7 @@
       "category": "By category",
       "year": "By year",
       "publisher": "By publisher",
+      "tag": "By tag",
       "all": "All"
     },
     "groupLabel": {
@@ -742,6 +914,7 @@
       "unprocessed": "Unread",
       "done": "Read",
       "unknownAuthor": "Unknown author",
+      "untagged": "Untagged",
       "unknown": "Not labelled",
       "root": "Root folder"
     },
@@ -1499,6 +1672,29 @@
       "high": "High"
     }
   },
+  "search": {
+    "title": "Search in book",
+    "description": "Search the source text, summaries and notes. Runs locally: no model calls, no network.",
+    "placeholder": "Type a word; separate several words with spaces",
+    "tooShort": "Type at least 2 characters",
+    "idle": "Type a keyword to start",
+    "empty": "Nothing found for \"{{query}}\"",
+    "ignorePunct": "Ignore punctuation",
+    "scope": { "source": "Source", "summary": "Summaries", "note": "Notes" },
+    "chapterCount": "{{count}}",
+    "more": "{{count}} more not listed; try a more specific term",
+    "orphan": "Not matched to a chapter",
+    "paletteEntry": "Search in book for \"{{query}}\"",
+    "keyHelp": "Search in book",
+    "jumpMissed": "Could not locate the match on the page; jumped to the chapter",
+    "source": {
+      "loading": "Source text is loading; searching summaries and notes only for now",
+      "unavailable": "Source text unavailable: {{reason}}. Searching summaries and notes only",
+      "building": "Building the source index ({{done}}/{{total}} chapters); searching summaries and notes only for now",
+      "ready": "Source text is ready",
+      "rerun": "Search again"
+    }
+  },
   "palette": {
     "title": "Command palette",
     "description": "Type to jump to a chapter, find an entity, switch a tab or run an action",
@@ -1535,7 +1731,16 @@
     "lostHint": "This quoted text is no longer in the chapter. The note is kept; you can delete it or re-anchor it.",
     "commentPlaceholder": "Write a comment…",
     "addComment": "Add a comment",
-    "delete": "Delete note"
+    "delete": "Delete note",
+    "source": {
+      "badge": "Source",
+      "loading": "Source loading",
+      "unavailable": "Source not loaded — cannot locate yet",
+      "unavailableToast": "The source is unavailable, cannot jump to it",
+      "jump": "Jump to source",
+      "unsupported": "This browser cannot highlight inside the source text",
+      "ambiguous": "This text appears several times in the chapter and cannot be pinned down — select a few more words"
+    }
   },
   "study": {
     "auto": {
@@ -1554,6 +1759,34 @@
       "stale": "This digest / quiz was generated from an earlier summary — use Regenerate to match the current one",
       "newer": "The cloud copy comes from a newer version; it is kept read-only and left untouched",
       "offline": "Cloud unavailable — this copy is only stored on this device"
+    },
+    "obsidian": {
+      "button": "Obsidian",
+      "title": "Export as an Obsidian vault (zip: book home + chapters + entities, with frontmatter and wikilinks)",
+      "building": "Building the Obsidian vault…",
+      "done": "Exported {{filename}} ({{count}} files)",
+      "failed": "Obsidian export failed",
+      "labels": {
+        "overallSummary": "Overall summary",
+        "connections": "Chapter connections",
+        "toc": "Chapters",
+        "notes": "Notes",
+        "unplacedNotes": "Unplaced notes",
+        "entitiesInChapter": "Entities in this chapter",
+        "appearsIn": "Appears in",
+        "author": "Author",
+        "untitled": "Untitled",
+        "color1": "Yellow",
+        "color2": "Green",
+        "color3": "Blue",
+        "color4": "Red",
+        "sourceNote": "Source",
+        "interactiveOnline": "Interactive content, available online only",
+        "correctAnswer": "Correct answer",
+        "explanation": "Explanation",
+        "example": "Example",
+        "contrast": "Counter-example"
+      }
     },
     "pack": {
       "button": "HTML",
@@ -1579,6 +1812,7 @@
       "diagramBelow": "Diagram (mermaid source)",
       "example": "Example",
       "contrast": "Contrast",
+      "sourceNote": "Source",
       "author": "Author",
       "generatedAt": "Generated",
       "correctAnswer": "Correct answer",
@@ -1725,7 +1959,8 @@
       "noSourcePath": "This book has no recorded source file path, so the original cannot be fetched.",
       "webdavUnreachable": "WebDAV is unreachable, so the original cannot be downloaded.",
       "downloadFailed": "Downloading the original failed.",
-      "extractFailed": "The original was downloaded but no chapters could be extracted."
+      "extractFailed": "The original was downloaded but no chapters could be extracted.",
+      "scannedNeedsOcr": "This is a scanned PDF (no text layer) that the current model hasn't recognized yet. Go back to the upload card and confirm text recognition there."
     },
     "retry": "Retry",
     "queued": "The original is still loading; it will open when ready.",
@@ -1776,6 +2011,8 @@
     },
     "stepBody": "Only this step is called; chapter summaries are untouched.",
     "staleStep": "Based on older chapters: chapter summaries have changed",
-    "staleRetry": "Regenerate from current chapters"
+    "staleRetry": "Regenerate from current chapters",
+    "partialSync": "The summary was written back to the cloud, but the source record or previous version was saved on this device only",
+    "pinsSkipped": "{{count}} chapter(s) have an adopted version made with a different configuration (model / language / prompt / purpose); it was not used and is kept"
   }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { PdfImportState } from '@/hooks/useBookFile'
+import { isScannedPdf } from '@/services/ocr/scanned'
 
 function pageRanges(pages: number[]): string {
   const ranges: string[] = []
@@ -11,7 +12,8 @@ function pageRanges(pages: number[]): string {
   return ranges.join(', ')
 }
 
-export function PdfImportStatus({ state, chinese }: { state: PdfImportState; chinese?: boolean }) {
+/** ocrEntry：识别入口已显示在下方时，不再把扫描件当错误报 */
+export function PdfImportStatus({ state, chinese, ocrEntry }: { state: PdfImportState; chinese?: boolean; ocrEntry?: boolean }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (state.status !== 'reading') return
@@ -37,7 +39,7 @@ export function PdfImportStatus({ state, chinese }: { state: PdfImportState; chi
         ? ` · 已尝试 ${progress.attemptedPages}/${progress.totalPages} 页`
         : ` · ${progress.attemptedPages}/${progress.totalPages} pages attempted`)}</p>
       <p className="t-note text-muted-foreground">{chinese ? `耗时 ${elapsed} 秒` : `Elapsed ${elapsed}s`}</p>
-      {state.status === 'failed' && (
+      {state.status === 'failed' && !(ocrEntry && isScannedPdf(state)) && (
         <p className="text-destructive">
           {report?.failedPages.length
             ? (chinese ? '有页面读取失败。重试会重新读取整份 PDF。' : 'Some pages failed to load. Retrying reads the entire PDF again.')

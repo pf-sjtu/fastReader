@@ -31,6 +31,8 @@ export interface PackNote {
   quote: string
   comment: string
   color: 1 | 2 | 3 | 4
+  /** 原文面的笔记（学习包只标注「原文」，不附原文内容） */
+  source?: boolean
 }
 
 export interface PackQuizItem {
@@ -119,6 +121,8 @@ export interface PackLabels {
   example: string
   /** concept 静态卡片的「反例 / 易混」前缀 */
   contrast: string
+  /** 原文面笔记的标注 */
+  sourceNote: string
   /** 「第 3 题」 */
   questionNo: (n: number) => string
   /** 「章节 2」「笔记 5」这类计数 */
@@ -148,6 +152,7 @@ export const DEFAULT_PACK_LABELS: PackLabels = {
   explanation: '解析',
   example: '例',
   contrast: '反例 / 易混',
+  sourceNote: '原文',
   questionNo: (n) => `第 ${n} 题`,
   countOf: (unit, n) => `${unit} ${n}`,
 }
@@ -305,6 +310,7 @@ function renderNotes(
         const comment = note.comment.trim()
         return [
           `<article class="note" style="border-left-color:${escapeHtml(palette[note.color])}">`,
+          note.source ? `<p class="note-source">${escapeHtml(L.sourceNote)}</p>` : '',
           `<blockquote>${quote}</blockquote>`,
           comment ? `<p class="comment">${escapeHtml(comment)}</p>` : '',
           `</article>`,
@@ -496,6 +502,7 @@ ${PACK_RICH_STYLE}
 .quote-line { display: block; }
 .quote-line + .quote-line { margin-top: 2px; }
 .note .comment { margin: 6px 0 0; color: var(--pack-muted-fg); }
+.note .note-source { margin: 0 0 4px; font-size: 0.8em; color: var(--pack-muted-fg); }
 .quiz-item {
   background: var(--pack-card);
   border: 1px solid var(--pack-border);

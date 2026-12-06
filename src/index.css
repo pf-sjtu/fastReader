@@ -609,6 +609,64 @@
   .note-mark[data-color='3'] { --note-color: var(--success); }
   .note-mark[data-color='4'] { --note-color: var(--warning); }
 
+  /* 书内搜索跳转：CSS Custom Highlight API 只登记 Range、不改文本节点（见 bookSearchReveal.ts） */
+  ::highlight(book-search) {
+    background-color: color-mix(in oklab, var(--warning) 45%, transparent);
+    color: inherit;
+  }
+
+  /* PDF 原文文本层：pdf.js 的 .textLayer 必需规则（取自 pdfjs-dist 5.4.x 的 web/pdf_viewer.css，只留定位 / 透明文字 / 选区）。
+     对齐靠 --total-scale-factor（PdfTextLayer 按画布显示宽度写入）；升级 pdfjs-dist 时核对这个变量名。颜色只用语义 token。 */
+  .textLayer {
+    position: absolute;
+    text-align: initial;
+    overflow: clip;
+    line-height: 1;
+    -webkit-text-size-adjust: none;
+    text-size-adjust: none;
+    forced-color-adjust: none;
+    transform-origin: 0 0;
+    z-index: 0;
+    --min-font-size: 1;
+    --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+    --min-font-size-inv: calc(1 / var(--min-font-size));
+  }
+  .textLayer :is(span, br) {
+    color: transparent;
+    position: absolute;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0% 0%;
+  }
+  .textLayer > :not(.markedContent),
+  .textLayer .markedContent span:not(.markedContent) {
+    z-index: 1;
+    --font-height: 0;
+    font-size: calc(var(--text-scale-factor) * var(--font-height));
+    --scale-x: 1;
+    --rotate: 0deg;
+    transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+  }
+  .textLayer .markedContent { display: contents; }
+  .textLayer span[role='img'] { user-select: none; cursor: default; }
+  .textLayer .endOfContent {
+    display: block;
+    position: absolute;
+    inset: 100% 0 0;
+    z-index: 0;
+    cursor: default;
+    user-select: none;
+  }
+  .textLayer.selecting .endOfContent { top: 0; }
+  .textLayer ::selection { background: color-mix(in oklab, var(--primary) 30%, transparent); }
+  .textLayer br::selection { background: transparent; }
+  /* 页内高亮：用 <mark>（pdf.js 的 span 规则会把嵌套 span 绝对定位）；文字本身透明，只画底色 */
+  .textLayer mark.pdf-text-hit {
+    background: color-mix(in oklab, var(--warning) 45%, transparent);
+    color: transparent;
+    border-radius: 2px;
+  }
+
   /* 跳转到达后的短暂高亮（≤2s）；reduced-motion 下改为静态描边 */
   .link-flash {
     --flash-color: var(--entity-color, var(--primary));

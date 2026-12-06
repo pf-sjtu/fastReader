@@ -37,7 +37,7 @@ export const useSyncStatusStore = create<SyncState>()((set) => ({
   setStatus: (status, patch) => set({ status, ...(patch ?? {}) }),
 }))
 
-export type SectionName = 'ai' | 'processing' | 'webdav' | 'prompts' | 'history' | 'batch' | 'usage' | 'modelQuirks'
+export type SectionName = 'ai' | 'processing' | 'webdav' | 'prompts' | 'history' | 'batch' | 'usage' | 'modelQuirks' | 'collections'
 
 interface SectionBinding<T = unknown> {
   /** 从 store 读当前可写数据 */
@@ -50,7 +50,7 @@ interface SectionBinding<T = unknown> {
   afterFlush?: () => void
 }
 
-const SECTIONS: SectionName[] = ['ai', 'processing', 'webdav', 'prompts', 'history', 'batch', 'usage', 'modelQuirks']
+const SECTIONS: SectionName[] = ['ai', 'processing', 'webdav', 'prompts', 'history', 'batch', 'usage', 'modelQuirks', 'collections']
 
 const bindings = new Map<SectionName, SectionBinding>()
 /** 上次成功同步（或 hydrate）的远端值，作为三方合并的 base */

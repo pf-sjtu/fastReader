@@ -94,6 +94,8 @@ export function groupLabel(t: TFunction, key: string, by?: GroupBy): string {
       return by === 'author' || by === undefined ? t('library.groupLabel.unknownAuthor') : t('library.groupLabel.unknown')
     case 'root':
       return t('library.groupLabel.root')
+    case 'untagged':
+      return t('library.groupLabel.untagged')
     default:
       return key.toUpperCase()
   }

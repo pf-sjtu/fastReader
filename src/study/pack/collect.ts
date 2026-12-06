@@ -22,6 +22,8 @@ export interface CollectNoteInput {
   quote: string
   comment: string
   color: 1 | 2 | 3 | 4
+  /** 原文面笔记（学习包只标注，不附原文） */
+  source?: boolean
 }
 
 export interface CollectQuestionInput {
@@ -101,6 +103,7 @@ export function collectPackData(input: CollectPackInput): PackData {
       comment: note.comment.trim(),
       // 存档可能来自旧版本或被改坏，颜色收敛到 1..4
       color: note.color === 2 || note.color === 3 || note.color === 4 ? note.color : 1,
+      ...(note.source ? { source: true } : {}),
     })
   }
 

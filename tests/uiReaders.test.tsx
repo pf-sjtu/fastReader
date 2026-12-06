@@ -36,6 +36,8 @@ const { getChapterHTML, meInstances, MockMindElixir, previewChapters } = vi.hois
 vi.mock('../src/services/epubProcessor', () => ({
   EpubProcessor: class {
     getChapterHTML = getChapterHTML
+    // 阅读器现在取「HTML + 链接表」；沿用同一个 mock，链接表为 null（兜底路径）
+    getChapterHTMLWithLinks = async (...args: unknown[]) => ({ html: await getChapterHTML(...args), links: null })
   },
 }))
 vi.mock('mind-elixir', () => ({ default: MockMindElixir }))

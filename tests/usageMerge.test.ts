@@ -18,6 +18,24 @@ interface MergeCase {
   expect?: Record<string, unknown>
   expectCounts?: Record<string, number>
   absent?: string[]
+  /** 路径上的字符串长度 / 对象键数 */
+  expectLen?: Record<string, number>
+}
+
+/** 展开夹具里的生成指令：{$repeat:[串,n]} -> 重复串；{$models:n} -> n 个模型的格 */
+function expand(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(expand)
+  if (!value || typeof value !== 'object') return value
+  const obj = value as Record<string, unknown>
+  if ('$repeat' in obj) {
+    const [s, n] = obj.$repeat as [string, number]
+    return s.repeat(n)
+  }
+  if ('$models' in obj) {
+    const cell = { input: 1, output: 0, blindTokens: 0, costUSD: 0, unpricedTokens: 1, calls: 1 }
+    return Object.fromEntries(Array.from({ length: obj.$models as number }, (_, i) => [`m${i}`, cell]))
+  }
+  return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, expand(v)]))
 }
 
 const fixture = cases as unknown as { now: string; cases: MergeCase[] }
@@ -57,8 +75,12 @@ const impls: Array<[string, (c: UsageDoc, p: Partial<UsageDoc>, now: string) => 
 
 describe.each(impls)('合并夹具：%s', (_name, merge) => {
   it.each(fixture.cases.map((c) => [c.name, c] as const))('%s', (_n, c) => {
-    const out = merge(buildCurrent(c), c.patch, fixture.now)
+    const out = merge(buildCurrent(c), expand(c.patch) as Partial<UsageDoc>, fixture.now)
     if (c.expect) expect(out).toMatchObject(c.expect)
+    for (const [path, n] of Object.entries(c.expectLen ?? {})) {
+      const v = pathGet(out, path)
+      expect(typeof v === 'string' ? v.length : Object.keys(v as object).length).toBe(n)
+    }
     for (const [key, n] of Object.entries(c.expectCounts ?? {})) {
       expect(Object.keys((out as unknown as Record<string, object>)[key])).toHaveLength(n)
     }

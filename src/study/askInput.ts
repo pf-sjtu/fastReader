@@ -9,6 +9,7 @@ import { isUsableText } from '@/utils/resultStatus'
 import type { BookSummary } from '@/types/book'
 import { askMaterialBudget } from './askBudget'
 import type { AskGrounding, AskMaterialsInput } from './askMaterials'
+import type { SelectionMaterial } from './selectionAsk'
 
 export const ASK_RETRIEVE_K = 4
 export const ASK_HISTORY_TURNS = 3
@@ -25,9 +26,11 @@ export function askMaterialsInput(
   book: Pick<BookSummary, 'chapters' | 'overallSummary'>,
   question: string,
   chat: readonly Turn[],
-  grounding?: AskGrounding | null
+  grounding?: AskGrounding | null,
+  selection?: SelectionMaterial | null
 ): AskMaterialsInput {
   return {
+    selection,
     question,
     chapters: promptChapters(book.chapters).map((c) => ({ id: c.id, title: c.title, summary: c.summary ?? '' })),
     overallSummary: isUsableText(book.overallSummary) ? book.overallSummary : '',

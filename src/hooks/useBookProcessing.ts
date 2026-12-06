@@ -72,6 +72,7 @@ export function useBookProcessing() {
     generationRef,
     setFile: book.setFile,
     extractChapters: book.extractChapters,
+    extractWithOcr: book.extractWithOcr,
     hasChapters: !!book.extractedChapters?.length,
     extracting: book.extractingChapters,
   })
@@ -444,12 +445,14 @@ export function useBookProcessing() {
     extractingChapters: book.extractingChapters,
     pdfImport: book.pdfImport,
     cancelPdfImport: book.cancelPdfImport,
+    extractWithOcr: book.extractWithOcr,
     preflight: book.preflight,
     progress: run.progress,
     currentStep: run.currentStep,
     currentProcessingChapter: run.currentProcessingChapter,
     extractedChapters: book.extractedChapters,
     bookData: book.bookData,
+    getBookId,
     selectedChapters: book.selectedChapters,
     customPrompt,
     bookSummary,
@@ -520,6 +523,7 @@ export function useBookProcessing() {
     fullBookData: book.fullBookData,
     // 提取版本：旧规则提取的书在开始处理前要确认（见 useExtractionChoice）
     extractionVersion: book.extractionVersion,
+    extractionReason: book.extractionReason,
     reextractWithCurrentRules,
   }
 }

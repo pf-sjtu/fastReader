@@ -1,0 +1,36 @@
+{
+  "_comment": "三个元数据源各含接受图片 / 不接受图片 / 缺字段的模型各一个；字段名 2026-12 抽样核对：models.dev modalities.input、OpenRouter architecture.input_modalities、LiteLLM supports_vision",
+  "modelsDev": {
+    "vendor-a": {
+      "name": "Vendor A",
+      "models": {
+        "md-vision": { "name": "MD Vision", "modalities": { "input": ["text", "image"], "output": ["text"] } },
+        "md-text": { "name": "MD Text", "modalities": { "input": ["text"], "output": ["text"] } },
+        "md-unknown": { "name": "MD Unknown" }
+      }
+    }
+  },
+  "openRouter": {
+    "data": [
+      { "id": "vendor-b/or-vision", "architecture": { "input_modalities": ["text", "image", "file"] } },
+      { "id": "vendor-b/or-text", "architecture": { "input_modalities": ["text"] } },
+      { "id": "vendor-b/or-unknown" }
+    ]
+  },
+  "liteLlm": {
+    "ll-vision": { "mode": "chat", "supports_vision": true },
+    "ll-text": { "mode": "chat", "supports_vision": false },
+    "ll-unknown": { "mode": "chat" }
+  },
+  "expected": {
+    "md-vision": true,
+    "md-text": false,
+    "md-unknown": null,
+    "or-vision": true,
+    "or-text": false,
+    "or-unknown": null,
+    "ll-vision": true,
+    "ll-text": false,
+    "ll-unknown": null
+  }
+}

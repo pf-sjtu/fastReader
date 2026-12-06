@@ -24,6 +24,8 @@ import {
 } from './epub/sectionSlice'
 import { LEGACY_EXTRACTION_VERSION, type ExtractionVersion } from './extraction/version'
 import { buildOutlineTree, inferOutline, isBoundaryNode, isFlatToc } from './epub/tocOutline'
+import { buildLinkTable, type BookLink } from './epub/bookLinks'
+import type { LinkAccess } from './epub/linkResolve'
 import type { ChapterData, BookData, ChapterInfo, ChapterNamingMode, ChapterDetectionMode } from './epub/types'
 import { ConcurrencyLimiter } from '../utils/async'
 
@@ -761,12 +763,25 @@ export class EpubProcessor {
     book: Book,
     chapter: { href?: string; endSpineIndex?: number; endAnchor?: string }
   ): Promise<string> {
+    return (await this.getChapterHTMLWithLinks(book, chapter)).html
+  }
+
+  /**
+   * 同 getChapterHTML，另返回链接表（净化前、按各片段自己的文件求出的规范化目标，见 epub/bookLinks.ts）。
+   * 走退回整文件的兜底路径时 links 为 null：阅读面板会降级为「只拦截、不跳转」。
+   */
+  async getChapterHTMLWithLinks(
+    book: Book,
+    chapter: { href?: string; endSpineIndex?: number; endAnchor?: string }
+  ): Promise<{ html: string; links: BookLink[] | null }> {
     const href = chapter.href ?? ''
+    const fallback = async () => ({ html: await this.getSingleChapterHTML(book, href), links: null })
     try {
       const plan = this.planSpineParts(book, href, chapter.endSpineIndex, chapter.endAnchor)
-      if (!plan) return this.getSingleChapterHTML(book, href)
+      if (!plan) return fallback()
 
       const htmlParts: string[] = []
+      const links: BookLink[] = []
       for (const part of plan) {
         const doc = await this.loadSectionDoc(book, part.index)
         if (!doc) continue
@@ -778,13 +793,28 @@ export class EpubProcessor {
         // 近空页（纯插图 SVG 页等）只在文字或图片存在时保留
         if (textLength >= 20 || /<img\b|<svg\b|<image\b/i.test(html)) {
           htmlParts.push(html)
+          // 相对 href 以各片段所属文件为基准，拼接后就没法再解析了，所以此刻（净化前）记下
+          links.push(...buildLinkTable(fragment, book.spine?.spineItems?.[part.index]?.href ?? ''))
         }
       }
       // 切片为空（锚点异常等）：退回整文件，宁可多显示也不要空白
-      return htmlParts.length > 0 ? htmlParts.join('\n') : this.getSingleChapterHTML(book, href)
+      return htmlParts.length > 0 ? { html: htmlParts.join('\n'), links } : fallback()
     } catch (error) {
       console.warn(`获取章节HTML失败 (href: ${href}):`, error)
-      return this.getSingleChapterHTML(book, href)
+      return fallback()
+    }
+  }
+
+  /** 链接解析用的书读取入口（区间计划与提取、阅读面板共用同一份 planSpineParts） */
+  linkAccess(book: Book): LinkAccess {
+    return {
+      indexOf: (file) => {
+        const items = book.spine?.spineItems ?? []
+        const exact = items.findIndex((item) => normalizeHref(item?.href) === file)
+        return exact >= 0 ? exact : this.resolveSpineIndex(book, file)
+      },
+      loadDoc: (index) => this.loadSectionDoc(book, index),
+      plan: (c) => this.planSpineParts(book, c.href, c.endSpineIndex, c.endAnchor),
     }
   }
 

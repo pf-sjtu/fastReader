@@ -113,7 +113,7 @@ git push -u origin HEAD
 ## Key Patterns
 - Service layer (`services/`) handles business logic；单书与批量共用 `services/pipeline/bookPipeline.ts`
 - `useBookProcessing` 只做组合，逻辑在 `useBookFile` / `useProcessingRun` / `useKeyCharts` / `useReaderPanel`
-- **共享状态**：每类数据对应一个分区（`ai|processing|webdav|prompts|history|batch|usage`），子 store 用 `registerSection()` 绑定；
+- **共享状态**：每类数据对应一个分区（`ai|processing|webdav|prompts|history|batch|usage|collections`），子 store 用 `registerSection()` 绑定；
   写入经 `markDirty()` 防抖、`POST /api/state/:section/append` 处理追加型数据（历史/用量）。子 store **不再使用** zustand `persist`。
 - **秘密字段**（`apiKey`/`password`）只存在于服务端：客户端状态是 `{ hasSecret: true }`，新输入经 `setProviderSecret` /
   `setWebDAVPassword` 暂存于内存 pending，随写回提交后被清掉。服务端 `functions/_lib/secrets.js` 负责脱敏与合并。
@@ -172,13 +172,30 @@ git push -u origin HEAD
 - **提取版本**（`src/services/extraction/`，PDF 与 EPUB 共用 `extractionVersion`：1 = 规则变更前，2 = 当前）：`resolveExtractionVersion` 云端明确记录 > 本机标记 > 云端有结果没记 / 状态不明 / 本机有旧缓存 → 1 > 新书 → 2。**批量从不升级旧书**；单书只有用户在 `ExtractionVersionDialog` 选「按新规则重新提取」才升级。解析器缺省版本 1，漏传不会悄悄重付费；元数据头只在有版本时写 `extractionVersion:`。回归锁 `tests/extractionVersion.test.ts`。
   PDF 版本 2：`pdf/textLayout.ts`（行、双栏）→ `pdf/paragraphs.ts`（全书去页眉页脚、脚注外移、分段断词）→ `pdf/chapters.ts`，`pdfProcessor.ts` 只接线、版本 1 分支原样保留。EPUB 版本 2 只改送模型的纯文本（表格转 GFM `epub/tableText.ts`、`[图：alt]`、MathML 留 TeX），`getChapterHTML` 与切片区间不变。CLI 不镜像。
 - **单章重生成**（`src/services/regeneration/`，`useChapterRegeneration`）：只把选中的章送进章节阶段（`runBookPipeline({ chaptersOnly: true })`），其它章键与结果不动（锁 `tests/regeneration/regenerationE2e.test.ts`）。指示（≤200 字）与阅读目的同一拼法接在附加说明后；**指示为空时缓存键逐字不变**（`cacheKeyCompat.test.ts`）。
-  上一版与用户采用版存独立库 `juhua-revisions`（不进 LRU），按 `书名|作者` + 原文章哈希分章；`LocalCacheContext.pins` 让整书重跑优先取采用版，回退不发请求；清单章缓存同时取消钉选。单章写云端走 `cloudWriteback.ts`（ETag + `If-Match`，412 重读合并最多 3 轮，拿不到 ETag 就只存本机）；**整书同步仍整文件覆盖**。速读 / 自测指纹改 `study2:`（标题 + 总结哈希），旧 `study:` 按旧算法比对后迁移。
-- **原文词法索引**（`src/services/textIndex/`）：CJK 二元组 + 拉丁词（截 8 字），与问书总结检索共用分词；只存「排序后的词项 → 块号 + 词频」，**不存正文与位置**（按出现顺序存会被拼回正文）。改分词或格式就把 `TOKENIZER_VERSION` 加一（整本重建，零成本）。独立库 `juhua-text-index`（64MB 按书 LRU、单书 >16MB 只留内存），Worker 构建、无 Worker 退主线程。书内 / 跨书搜索复用 `queryBookIndex`。
+  不带指示的重生成既不读也不写默认键（新版只进钉选表）；带指示时不查旧语义键。
+  上一版与用户采用版存独立库 `juhua-revisions`（不进 LRU），按 `书名|作者` + 原文章哈希分章；`LocalCacheContext.pins(ch, configFp)` **只在采用版记录的配置指纹与本轮一致时**生效（不一致走正常缓存、结束后提示），回退不发请求；取消钉选写**墓碑**并推送。
+  单章写云端走 `cloudWriteback.ts`：带 ETag 读 → `cloudMerge` **文本级**只替换目标章正文（头部与别的章逐字节保留，`isPartial` 只在补跑补齐全书时改 false）→ `If-Match`，412 重读合并最多 3 轮；无 ETag / 读失败一律不写云端，旁路成败单独上报；**整书同步仍整文件覆盖**。
+  统一摘要 MD 解析一律走 `src/services/unifiedMdScan.ts`（跳过闭合围栏、只认已知二级标题、章节按 `## 章节摘要` 内恰好三个 `#` 切分），改规则跑 `tests/regeneration/unifiedMdParse.test.ts`。旁路可选 `provenance` / `steps`（书级产物的章节指纹，用于过期判定）。速读 / 自测指纹改 `study2:`（标题 + 总结哈希），旧 `study:` 按旧算法比对后迁移。
+- **原文词法索引**（`src/services/textIndex/`）：CJK 二元组 + 拉丁词（截 8 字），与问书总结检索共用分词；只存「排序后的词项 → 块号 + 词频」，不直接存正文与位置——这只是为了不重复存一份正文，**不是保密手段**（按块收集二元组走欧拉路径仍能拼回大部分原句）。改分词或格式就把 `TOKENIZER_VERSION` 加一（整本重建，零成本）。独立库 `juhua-text-index`（64MB 按书 LRU、单书 >16MB 只留内存），Worker 构建、无 Worker 退主线程。书内 / 跨书搜索复用 `queryBookIndex`。
   问书材料（`study/askMaterials.ts`）按原文片段 50% / 总结 30% / 综述 15% / 历史 5% 分配；回答里「〔原n〕」点击走 `jumpToSource`，无片段时标「仅依据总结」。问书不走章节缓存，改 `ask-book.md` 不会让旧书重新付费。
 - **用量**：服务商经 `onUsage(UsageReport)` 上报真实输入 / 输出（`services/ai/usageReport.ts`；Anthropic 输入含提示缓存读写），只有总数的整笔记 `blindTokens` 不拆分；调用点用 `services/usage/recorder.ts#createUsageHandler`，不要再用只带总数的 `onTokenUsage` 记账。`usage` 分区合并规则 `functions/_lib/usageMerge.js` ↔ `services/usage/ledger.ts`（契约 `tests/fixtures/usage-insights/merge-cases.json`）。价格未知只记 token，不估价、不回填历史；写入本地累加、120 秒或一本书结束时提交。
 - **批量纯文本**：与单书同一份 `BOOK_EXTENSIONS` 和 `decodePlainText` / `splitPlainText`；主干名相同的书写同一个云端摘要，只提示不改名（改名会让缓存失联）。
 - **评测**（`tests/tour/eval_run.py`，见 `docs/eval/README.md`）：公版样本下载到 `.tmp/eval-corpus/`（不入库）；真实运行有费用、不进 CI、须用户批准，`--mock` 零成本验证管线。凭据只读进程环境（`envctl run -- ...`，`EVAL_GEN_*` / `EVAL_JUDGE_*`），脚本不得解析 `.env`；生成与评判模型必须不同厂商。
 - **代理限速与响应头**：`/api/ai`、`/api/dav` 按 IP 60 秒窗口计数（`functions/_lib/rateLimit.js`，只用 isolate 内存、软上限，默认 3000 次/分，`RATE_LIMIT_*_PER_MIN` 覆盖、`0` 关闭），超限 429 + `Retry-After`。HSTS 与 Permissions-Policy 在 `public/_headers` 与 `_middleware.js` 两处，`tests/securityHeaders.test.ts` 守一致。
+
+## 原文查阅（书内搜索 / 链接脚注 / PDF 文本层 / 原文划线）
+- **书内搜索**（`src/services/search/` 纯逻辑，界面 `workspace/BookSearchDialog.tsx` + `useBookSearch.tsx`，落点 `bookSearchReveal.ts`）：原文（原文三态与文本索引都就绪才搜）/ 总结（剔除旁路与富内容块）/ 笔记三类，不调模型不联网。NFKC + 小写 + 空白折叠的子串匹配，≥2 有效字符，多词须同块；纯 CJK 用原文索引预筛。每范围最多 200 条。入口 `/` 与命令面板，**不拦截 Ctrl/Cmd+F**；总结高亮用 CSS Custom Highlight（`::highlight(book-search)`），不改文本节点。
+- **EPUB 链接与脚注**（`services/epub/bookLinks.ts` / `bookTarget.ts` / `linkResolve.ts` / `linkBackStack.ts`，UI `components/epub/EpubLinkLayer.tsx` + `FootnotePopover.tsx`）：链接表在**净化前**的惰性文档里按片段自身文件求出（`getChapterHTMLWithLinks`），点击时在净化后节点上按 `<a>` 顺序对齐，数量对不上整章降级为只拦截；**不改 `sanitizeBookHtml`**。书内跳转用 `planSpineParts` 区间判目标章、走 `jumpToSource`（返回 false = 被原文三态拦下）；返回栈按 Book 实例隔离、≤20 项。
+- **PDF 文本层**（`src/components/pdf/`）：`getPageContent` 另返回 `pdfPage / pdfText / viewport`（正文字符串不变，缓存键不受影响）；`PdfTextLayer` 只为当前页创建，翻页卸载并 cancel；对齐靠 `--total-scale-factor`（**升级 pdfjs-dist 要核对变量名**），样式 `index.css` 的 `.textLayer`。页内高亮 `pageText.ts` 复用 `createNoteResolver`，找不到只提示「只定位到页」。夹具 PDF 由 `tests/fixtures/source-reader/make-pdf.mjs` 运行时生成。目前只支持横排。
+- **原文划线**：`Note.surface?: 'source'`（缺省 = 总结，旧笔记原样可读）+ `block`（EPUB 章内块序号 / PDF 章内页序号）；含原文笔记的载荷 `NotesFile.version` 写 3，否则仍 2，信封 `schema` 不变（旧客户端走「更新版本只读」，不抹字段）。纯函数 `src/notes/sourceNote.ts`（块序号只是提示，对不上整章重定位；原文未就绪不判「失去定位」；同句多处按前后文唯一确定，定不出拒绝建笔记），DOM 侧 `services/source/sourceMarks.ts`。**总结面划线与重生成影响统计必须跳过原文笔记（`isSourceNote`）**；新增读笔记的地方先想原文笔记要不要进来。夹具 `tests/fixtures/notes/source-notes-cases.json`。
+
+## 提炼输入与交互扩展（快照 / 导入 / 扫描件 / 选区提问 / 流式）
+- **书级上下文快照**（`pipeline/bookContext.ts`，`processingOptions.bookContextSnapshot`，**默认关闭**，评测达标前不开）：书名作者 + 目录（≈1500 token 截断）+ 整本书前 3 个正文种子章的实体（≤40）；**每本书只冻结一次**（`book_context` 键只含书 id 与配置），改选章 / 单章重生成都复用，不连带重新付费。模板不改：`renderChapterPrompt` 渲染后插在 `{{title}}` 小节前。关闭时章节键与 `configFp` 逐字不变（`tests/bookContextPipeline.test.ts`）；开启时键追加快照哈希、`configFp` 加 `bookContext:v1`，已处理的书会重新计费，由 `BookContextRebillDialog` 确认。CLI 不镜像（启动告警后按关闭处理）。
+- **文档导入**（`src/services/import/` + `components/import/ImportDialog.tsx`，懒加载）：网页 / `.html` / `.docx` → `sanitizeBookHtml` → Readability → turndown（DOCX 复用 `bookMeta.ts` 的 ZIP 读取，不引 mammoth）→ 以 `<标题>.md` 写进书目录（`If-None-Match: *`，重名不覆盖）→ 按普通 `.md` 打开。**不写导入时间**，同一来源重新导入逐字相同。夹具 `tests/fixtures/doc-import/`。
+  抓取 `POST /api/fetch-page`（守卫 `functions/_lib/pageGuard.js`）：只 https/443、无 userinfo，字面量拦私网与 IPv6 等价写法、重绑定域名后缀，DoH 解析任一私网即拒（失败也拒）；重定向 ≤3 跳逐跳复检；仅 HTML；5MB / 15 秒；限速 `RATE_LIMIT_FETCH_PER_MIN`。守卫 `tests/securityFetchPage.test.ts`。
+- **扫描版 PDF 识别**（`src/services/ocr/`、`useScannedPdfOcr`、`OcrPanel`）：能力看目录 `v`（vision）；强制确认 + 前 3 页校准，超 1.5 倍暂停。页键 = `bookIdentity` + 页码 + 模型 + 提示词哈希（**先统一换行**，否则 CRLF 检出换设备重付费）+ 档位；同键文本永不改写。产物种类 `ocr`（`ocr.json.gz`，`inputsFp` = 内容指纹，不符即不采用不覆盖）。带补丁时 `pdfProcessor` 只填空页，不传补丁行为不变。`GenerateContentRequest.images` 四个 provider 各自编码。
+- **选区提问**（`study/selectionAsk.ts`）：总结 / 原文选区工具条的「问 AI / 解释」经 `juhua:selection-ask` 预填问书（**只预填不发请求**），选区截 ≤1000 字到句末；发送时强带材料（总结章，或原文所在块 ±1 块 + 映射总结章），先从问书预算扣除。
+- **流式预览**（`services/ai/streamPreview.ts`）：`onDelta`（累积原文）/ `onRetry` 只用于呈现，不改请求、返回值、重试与用量，回调抛错吞掉；`cleanStreamPreview` 去思考块、藏旁路、富块换占位；110ms 节流。只接问书与单章重生成，落库与不传回调时逐字节一致（`tests/regeneration/streamingPreview.test.ts`）。
 
 ## Library Covers (Cloudflare KV)
 - 书库封面与元数据放 KV（`/api/covers`，实现 `functions/_lib/covers.js`）：`id = bookIdOf(书名主干)`，前端 `bookId.ts` ↔ 脚本 `scripts/covers_prepare.py` 同一算法，契约 `tests/fixtures/book-id-cases.json`
@@ -186,6 +203,7 @@ git push -u origin HEAD
 - 打开虚拟条目前 `resolveEntry`：连接正常且扫描成功却找不到 → 询问是否删云端 metadata；连不上 / 扫描失败 / 扫到 0 本书（多半目录配错）→ 只报错，**绝不提示删除**。点开时按 `size` / 完整度补传或 `?replace=1` 覆盖。细节与全生命周期见 `docs/covers-kv.md`
 - **索引存 D1，封面图存 KV**：绑定 `FASTREADER_DB`（库 `fastreader-index`，每书一行、逐书 CAS，`functions/_lib/coversStore.js`）；没绑定回退 KV 的 `covers:index`；首次使用自动把 KV 旧索引复制进 D1（KV 里的旧索引留作回退、绑定后不再读写）。改索引读写只动 `coversStore.js` 与 `covers.js`，D1 路径测试见 `tests/coversD1.test.ts`（真 SQLite 适配器）
 - 预处理脚本 `scripts/covers_prepare.py --upload` 封面直写 KV、索引在声明了 D1 时写 D1（Cloudflare REST，token 取 `CLOUDFLARE_API_TOKEN` 或 cloudflare-cli skill 的 .env），项目 `.env` 不需要任何变量；D1 迁移 / 核对 `python scripts/covers_d1.py migrate|verify`
+- **标签与书单**存共享状态分区 `collections`（非追加型，乐观锁 + 三方合并；白名单 `functions/_lib/kv.js` 与 `sharedState.ts` 各一份），**不写** `library.json` 与云端书目。全用「键 → 对象」+ 分数位置 `pos` 以便逐键合并（纯函数 `services/library/collections.ts`，夹具 `tests/fixtures/collections/merge-cases.json`）。书 id 一律 `bookIdOfEntry(entry)`；标签 id 由归一名哈希得到。失效引用只在云端书目成功加载且非空时判定，**不自动移除**。
 
 ## Cloud Cache Reading
 - 检查 WebDAV 上 `{syncPath}/{sanitizedName}-完整摘要.md` 是否存在
@@ -201,6 +219,7 @@ git push -u origin HEAD
 - 结果页标题栏「HTML」按钮（`src/components/study/ExportPackButton.tsx`，与「MD」并列）导出单文件、断网可读、可打印的学习包：总结 / 关联 / 综述 / 人物志 / 图谱与时间线 / 笔记 / 自测与作答
 - 纯渲染在 `src/study/pack/**`（无 React / store / i18n 依赖），接线在 `src/study/exportPack.ts`（笔记按当前章节归位、`var(--entity-N)` 解析成具体色值、文案走 i18n `study.pack.*`）
 - 图谱与时间线是**自绘 SVG**（`src/study/exportFigures.ts`）：时间线复用 `layoutEntityTimeline` 的几何，人物关系图用圆环布局；不引新依赖、不改图表组件。图里只能用十六进制色（SVG 在 data URI 里读不到 CSS 变量）。细节见 `docs/study-pack.md`
+- **Obsidian 导出**（纯渲染 `src/study/obsidian/`，接线 `src/study/exportObsidian.ts`，见 `docs/obsidian-export.md`）：一书一文件夹（首页 / `章节/` / `实体/`），链接只追加不改写正文；`jszip` 只在 `obsidian/zip.ts` 动态 import，别处不要静态引入。
 
 ## 富内容块（总结里的 mermaid / genui / html）
 - 总结可含围栏块：```mermaid（懒加载，strict，`<img data:>`；指南放行的图型为 graph LR/TD、sequenceDiagram、timeline、mindmap、stateDiagram-v2、quadrantChart（收窄是给模型选型用，解析器本身不限））/ ```genui（JSON → 九种原生组件：steps / compare / timeline / hierarchy / concept / cards / callout / tabs / quiz）/ ```html（独立沙箱页）；**不计字数**，下游 prompt / 图表 / 综述只喂剔除块后的正文（`src/lib/richBlocks.ts` ↔ `src/cli/rich_blocks.py`，夹具 `tests/fixtures/rich-blocks/cases.json`）

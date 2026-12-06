@@ -4,8 +4,10 @@
  * 为什么按原文章哈希而不是章节 id：结果章的 id 有 `chapter-N` / `cloud-N` / `history-N` 三种，
  * 换设备、换加载方式都会变；原文章哈希两台设备一致，流水线的章节输入也能直接算出来。
  *
- * - `current` = 用户当前采用的版本（钉选）：整书重跑时它优先于按键查缓存，不回退、不付费；
- * - `previous` = 上一版：回退就是把两者对调，不发任何模型请求。
+ * - `current` = 用户当前采用的版本（钉选）：整书重跑时，**同一配置**下它优先于按键查缓存，不回退、不付费；
+ *   配置不同（换了模型 / 语言 / 提示词 / 阅读目的）就不用它，按正常缓存走，钉选记录保留；
+ * - `previous` = 上一版：回退就是把两者对调，不发任何模型请求；
+ * - 取消钉选写**墓碑**（`tombstones[哈希] = 时刻`），跨设备合并时墓碑比条目新就删条目，否则云端旧钉选会被合并回来。
  * 存在独立的 IndexedDB（不进 50MB 结果缓存的 LRU，不会被淘汰）；跨设备经 `revisions` 信封同步。
  * 本文件是纯函数 + 可替换的存储后端。
  */
@@ -15,11 +17,18 @@ import { chapterHash } from '@/services/source/chapterHash'
 import type { PinLookup } from '@/services/pipeline/persistence'
 
 export const REVISIONS_VERSION = 1
+/** 墓碑保留期：过了这段时间不再有人拿旧副本复活它 */
+export const REVISION_TOMBSTONE_TTL_MS = 30 * 24 * 3600 * 1000
 
 export interface ChapterVersion {
   /** 章节总结 + 旁路（`joinChapterMeta` 的拼接文本，与章节缓存值同一格式） */
   text: string
   provenance: ChapterProvenance
+  /**
+   * 生成这一版时的章节配置指纹（不含指示，与整书处理的 `PipelineCache.configFp` 同值）。
+   * 缺失 = 不知道（例如重生成前屏幕上那版）：整书重跑时不用它，也不算「配置不同」。
+   */
+  configFp?: string
 }
 
 export interface ChapterRevision {
@@ -32,6 +41,8 @@ export interface RevisionBook {
   version: typeof REVISIONS_VERSION
   /** 原文章哈希 → 该章的当前版与上一版 */
   chapters: Record<string, ChapterRevision>
+  /** 原文章哈希 → 取消钉选的时刻 */
+  tombstones?: Record<string, number>
 }
 
 export const emptyRevisionBook = (): RevisionBook => ({ version: REVISIONS_VERSION, chapters: {} })
@@ -40,6 +51,13 @@ export const emptyRevisionBook = (): RevisionBook => ({ version: REVISIONS_VERSI
 export function sourceHashOf(ch: { title: string; content?: string; source?: { hash: string } }): string | null {
   if (ch.source?.hash) return ch.source.hash
   return ch.content ? chapterHash(ch.title, ch.content) : null
+}
+
+function withoutTombstone(book: RevisionBook, hash: string): RevisionBook['tombstones'] {
+  if (!book.tombstones?.[hash]) return book.tombstones
+  const t = { ...book.tombstones }
+  delete t[hash]
+  return Object.keys(t).length ? t : undefined
 }
 
 /**
@@ -56,9 +74,11 @@ export function recordVersion(
   const cur = book.chapters[hash]
   const before = cur?.current ?? prior ?? undefined
   const previous = before && before.text !== next.text ? before : cur?.previous
+  const tombstones = withoutTombstone(book, hash)
   return {
-    ...book,
+    version: book.version,
     chapters: { ...book.chapters, [hash]: { title, current: next, ...(previous ? { previous } : {}) } },
+    ...(tombstones ? { tombstones } : {}),
   }
 }
 
@@ -71,35 +91,69 @@ export function rollbackVersion(book: RevisionBook, hash: string, now: number): 
   return { ...book, chapters: { ...book.chapters, [hash]: { title: cur.title, current: restored, previous: cur.current } } }
 }
 
-/** 取消某章钉选（用户清掉该章缓存 = 想要全新的一版） */
-export function unpinChapter(book: RevisionBook, hash: string): RevisionBook {
+/** 取消某章钉选（用户清掉该章缓存 = 想要全新的一版）：删条目并写墓碑，墓碑随信封同步到别的设备 */
+export function unpinChapter(book: RevisionBook, hash: string, now: number): RevisionBook {
   if (!book.chapters[hash]) return book
   const chapters = { ...book.chapters }
+  const at = Math.max(now, chapters[hash].current.provenance.at + 1)
   delete chapters[hash]
-  return { ...book, chapters }
+  return { ...book, chapters, tombstones: { ...(book.tombstones ?? {}), [hash]: at } }
 }
 
-/** 钉选查找：流水线章节输入按原文章哈希命中当前版 */
-export function pinLookupOf(book: RevisionBook | null | undefined, onHit?: (chapterId: string, v: ChapterVersion) => void): PinLookup | undefined {
+/**
+ * 钉选查找：流水线章节输入按原文章哈希命中当前版，且该版是按本轮同一配置生成的才用。
+ * onHit：采用了钉选；onMismatch：有钉选但配置不同（本轮没用它，钉选记录保留）。
+ */
+export function pinLookupOf(
+  book: RevisionBook | null | undefined,
+  onHit?: (chapterId: string, v: ChapterVersion) => void,
+  onMismatch?: (chapterId: string, v: ChapterVersion) => void
+): PinLookup | undefined {
   if (!book || !Object.keys(book.chapters).length) return undefined
-  return (ch) => {
+  return (ch, configFp) => {
     const hit = book.chapters[chapterHash(ch.title, ch.content)]?.current
     if (!hit) return null
+    if (!hit.configFp || hit.configFp !== configFp) {
+      // 来源不明（configFp 缺失）的版本不算「配置不同」：它本来就是按键查缓存能拿到的那版
+      if (hit.configFp) onMismatch?.(ch.id, hit)
+      return null
+    }
     onHit?.(ch.id, hit)
     return hit.text
   }
 }
 
-/** 两份记录合并：逐章取「当前版」更新的那份（时间相同取本机）；返回合并结果与两侧是否需要更新 */
-export function mergeRevisionBooks(local: RevisionBook, remote: RevisionBook): { book: RevisionBook; changedLocal: boolean; changedRemote: boolean } {
+/** 过期墓碑清掉（它要防的旧副本早该同步过了） */
+function pruneTombstones(t: Record<string, number>, now: number): Record<string, number> | undefined {
+  const kept = Object.entries(t).filter(([, at]) => now - at < REVISION_TOMBSTONE_TTL_MS)
+  return kept.length ? Object.fromEntries(kept) : undefined
+}
+
+/**
+ * 两份记录合并：逐章取「当前版」更新的那份（时间相同取本机）；墓碑取两边较新的，
+ * 墓碑不早于条目的当前版时刻就删掉条目。返回合并结果与两侧是否需要更新。
+ */
+export function mergeRevisionBooks(
+  local: RevisionBook,
+  remote: RevisionBook,
+  now: number = Date.now()
+): { book: RevisionBook; changedLocal: boolean; changedRemote: boolean } {
   const chapters: Record<string, ChapterRevision> = { ...remote.chapters }
   for (const [hash, l] of Object.entries(local.chapters)) {
     const r = remote.chapters[hash]
     if (!r || l.current.provenance.at >= r.current.provenance.at) chapters[hash] = l
   }
-  const book: RevisionBook = { version: REVISIONS_VERSION, chapters }
-  const same = (a: RevisionBook) => JSON.stringify(a.chapters) === JSON.stringify(chapters)
-  return { book, changedLocal: !same(local), changedRemote: !same(remote) }
+  const allTombs: Record<string, number> = { ...(remote.tombstones ?? {}) }
+  for (const [hash, at] of Object.entries(local.tombstones ?? {})) allTombs[hash] = Math.max(at, allTombs[hash] ?? 0)
+  for (const [hash, at] of Object.entries(allTombs)) {
+    if (chapters[hash] && at >= chapters[hash].current.provenance.at) delete chapters[hash]
+    else if (chapters[hash]) delete allTombs[hash]
+  }
+  const tombstones = pruneTombstones(allTombs, now)
+  const book: RevisionBook = { version: REVISIONS_VERSION, chapters, ...(tombstones ? { tombstones } : {}) }
+  const key = (b: RevisionBook) => JSON.stringify([b.chapters, b.tombstones ?? {}])
+  const merged = key(book)
+  return { book, changedLocal: key(local) !== merged, changedRemote: key(remote) !== merged }
 }
 
 function coerceVersion(raw: unknown): ChapterVersion | null {
@@ -114,6 +168,7 @@ function coerceVersion(raw: unknown): ChapterVersion | null {
       at: p.at,
       ...(typeof p.instruction === 'string' && p.instruction ? { instruction: p.instruction } : {}),
     },
+    ...(typeof v.configFp === 'string' && v.configFp ? { configFp: v.configFp } : {}),
   }
 }
 
@@ -121,12 +176,18 @@ function coerceVersion(raw: unknown): ChapterVersion | null {
 export function sanitizeRevisionBook(raw: unknown): RevisionBook {
   const r = raw as Partial<RevisionBook> | null
   const out = emptyRevisionBook()
-  if (!r || typeof r !== 'object' || !r.chapters || typeof r.chapters !== 'object') return out
-  for (const [hash, c] of Object.entries(r.chapters)) {
-    const current = coerceVersion(c?.current)
-    if (!current) continue
-    const previous = coerceVersion(c?.previous)
-    out.chapters[hash] = { title: typeof c.title === 'string' ? c.title : '', current, ...(previous ? { previous } : {}) }
+  if (!r || typeof r !== 'object') return out
+  if (r.chapters && typeof r.chapters === 'object') {
+    for (const [hash, c] of Object.entries(r.chapters)) {
+      const current = coerceVersion(c?.current)
+      if (!current) continue
+      const previous = coerceVersion(c?.previous)
+      out.chapters[hash] = { title: typeof c.title === 'string' ? c.title : '', current, ...(previous ? { previous } : {}) }
+    }
+  }
+  if (r.tombstones && typeof r.tombstones === 'object') {
+    const t = Object.entries(r.tombstones).filter(([, at]) => typeof at === 'number' && Number.isFinite(at))
+    if (t.length) out.tombstones = Object.fromEntries(t)
   }
   return out
 }

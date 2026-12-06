@@ -19,7 +19,7 @@ import { buildEntityStyles } from '@/charts/linking/entityColors'
 import { getEntityGraph, type BookCharts } from '@/charts/types'
 import i18n from '@/i18n'
 import { listRichBlocks } from '@/lib/richBlocks'
-import { resolveChapterIndex, visibleNotes, type ChapterRef, type Note } from '@/notes/notes'
+import { isSourceNote, resolveChapterIndex, visibleNotes, type ChapterRef, type Note } from '@/notes/notes'
 import {
   buildStudyPackHtml,
   captureDiagramImages,
@@ -112,6 +112,7 @@ export function packNotesOf(notes: readonly Note[], chapters: readonly PackChapt
       quote: note.quote.trim(),
       comment: note.comment.trim(),
       color: note.color,
+      ...(isSourceNote(note) ? { source: true } : {}),
     })
   }
   return out
@@ -268,6 +269,7 @@ export function packLabels(t: TranslateFn): PackLabels {
     explanation: text('explanation'),
     example: text('example'),
     contrast: text('contrast'),
+    sourceNote: text('sourceNote'),
     questionNo: (n) => t('study.pack.questionNo', { n, defaultValue: DEFAULT_PACK_LABELS.questionNo(n) }),
     countOf: (unit, n) =>
       t('study.pack.countOf', { unit, n, defaultValue: DEFAULT_PACK_LABELS.countOf(unit, n) }),

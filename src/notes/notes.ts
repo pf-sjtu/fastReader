@@ -9,7 +9,12 @@
  */
 import { findIndexAt, findIndexByTitle } from '@/services/source/chapterMatch'
 
+/** 普通载荷版本（只有总结笔记）；含原文笔记时升到 `NOTES_VERSION_SOURCE`，见 `notesFileOf` */
 export const NOTES_VERSION = 2
+/** 含原文笔记（含其墓碑）的载荷版本：旧客户端读到会走「更新版本 → 只读」，不会抹掉 surface / block */
+export const NOTES_VERSION_SOURCE = 3
+/** 本机能读的最高载荷版本 */
+export const NOTES_MAX_VERSION = NOTES_VERSION_SOURCE
 export const MAX_QUOTE = 500
 export const MAX_COMMENT = 2000
 /** 墓碑保留期：过了这段时间就不再有人拿旧副本复活它，可以从两端彻底忘掉 */
@@ -33,12 +38,27 @@ export interface Note {
   updatedAt: number
   /** 墓碑：这一条被用户删了。UI / 导出 / 可读副本都必须先过 `visibleNotes` */
   deleted?: boolean
+  /**
+   * 所在面：缺省 = 总结（含本字段出现之前的全部旧笔记）。
+   * 原文笔记的 chapterId / chapterIndex / chapterTitle 记**原文章**，quote / prefix / suffix 是定位符的引文与前后文。
+   */
+  surface?: 'source'
+  /** 原文笔记的章内块序号（PDF 为章内页序号）；仅用于快速命中，漂移后由引文重定位 */
+  block?: number
 }
 
 export interface NotesFile {
-  version: typeof NOTES_VERSION
+  version: typeof NOTES_VERSION | typeof NOTES_VERSION_SOURCE
   notes: Note[]
 }
+
+export const isSourceNote = (n: Pick<Note, 'surface'>): boolean => n.surface === 'source'
+
+/** 按需决定载荷版本：含任何原文笔记（含墓碑）→ 3，否则仍是 2，旧客户端对没有原文笔记的书完全不受影响 */
+export const notesFileOf = (notes: Note[]): NotesFile => ({
+  version: notes.some(isSourceNote) ? NOTES_VERSION_SOURCE : NOTES_VERSION,
+  notes,
+})
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s)
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
@@ -65,12 +85,26 @@ export function makeNote(input: {
   color?: NoteColor
   now?: number
   id?: string
+  /** 原文面：chapter* 为原文章，chapterText 为原文章纯文本，block 为章内块序号 */
+  surface?: 'source'
+  block?: number
+  /** 调用方已按用户实际选区取好的前后文（同一句出现多次时用它区分第几处）；缺省才在章文本里找第一处 */
+  context?: { prefix: string; suffix: string }
 }): Note | null {
   const quote = clip(squash(input.selected), MAX_QUOTE)
   if (!quote) return null
-  const ctx = captureContext(input.chapterText ?? '', quote)
+  const ctx = input.context
+    ? {
+        prefix: input.context.prefix.slice(-CONTEXT_LEN),
+        // 引文被截断时，选区末尾的「后文」不再紧跟在引文后面，丢掉
+        suffix: squash(input.selected).length > MAX_QUOTE ? '' : clip(input.context.suffix, CONTEXT_LEN),
+      }
+    : captureContext(input.chapterText ?? '', quote)
   const createdAt = input.now ?? Date.now()
   return {
+    ...(input.surface === 'source'
+      ? { surface: 'source' as const, ...(Number.isInteger(input.block) && (input.block as number) >= 0 ? { block: input.block } : {}) }
+      : {}),
     id: input.id ?? `n${createdAt.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     chapterId: input.chapterId,
     chapterIndex: input.chapterIndex,
@@ -93,8 +127,8 @@ export function makeNote(input: {
 export function sanitizeNotes(raw: unknown, now: number = Date.now()): Note[] {
   const file = raw as { version?: unknown; notes?: unknown } | null
   if (!file || typeof file !== 'object') return []
-  // 只认 1（旧存档，缺 updatedAt）与 2（现状）；更高的版本是别的客户端写的，读不懂就别动它
-  if (file.version !== 1 && file.version !== NOTES_VERSION) return []
+  // 认 1（旧存档，缺 updatedAt）、2（总结笔记）、3（含原文笔记）；更高的版本是别的客户端写的，读不懂就别动它
+  if (file.version !== 1 && file.version !== NOTES_VERSION && file.version !== NOTES_VERSION_SOURCE) return []
   if (!Array.isArray(file.notes)) return []
   const byId = new Map<string, Note>()
   for (const n of file.notes as Partial<Note>[]) {
@@ -118,6 +152,9 @@ export function sanitizeNotes(raw: unknown, now: number = Date.now()): Note[] {
       createdAt,
       updatedAt,
       ...(deleted ? { deleted: true } : {}),
+      ...(n.surface === 'source'
+        ? { surface: 'source' as const, ...(Number.isInteger(n.block) && (n.block as number) >= 0 ? { block: n.block } : {}) }
+        : {}),
     }
     const prev = byId.get(note.id)
     if (!prev || note.updatedAt > prev.updatedAt) byId.set(note.id, note)
@@ -163,6 +200,8 @@ export function notesEqual(a: readonly Note[], b: readonly Note[]): boolean {
       String(n.createdAt),
       String(n.updatedAt),
       n.deleted ? '1' : '0',
+      n.surface ?? '',
+      n.block === undefined ? '' : String(n.block),
     ].join('\u0000')
   const ka = a.map(key).sort()
   const kb = b.map(key).sort()
@@ -193,11 +232,17 @@ export interface NoteGroup {
 }
 
 /** 按章节顺序分组，组内按创建时间；游离笔记放最后。墓碑不参与（调用方不用先过滤） */
-export function groupNotes(notes: readonly Note[], chapters: readonly ChapterRef[]): NoteGroup[] {
+export function groupNotes(
+  notes: readonly Note[],
+  chapters: readonly ChapterRef[],
+  /** 原文笔记归位：原文章 → 总结章下标（章节映射）；返回 -1 / 缺省则回退到按原文章标题找同名总结章 */
+  sourceChapterIndex?: (note: Note) => number
+): NoteGroup[] {
   const byIndex = new Map<number, Note[]>()
   const orphans: Note[] = []
   for (const n of visibleNotes(notes)) {
-    const i = resolveChapterIndex(n, chapters)
+    const mapped = isSourceNote(n) ? (sourceChapterIndex?.(n) ?? -1) : -1
+    const i = mapped >= 0 ? mapped : resolveChapterIndex(n, chapters)
     if (i < 0) orphans.push(n)
     else byIndex.set(i, [...(byIndex.get(i) ?? []), n])
   }
@@ -210,12 +255,13 @@ export function groupNotes(notes: readonly Note[], chapters: readonly ChapterRef
 }
 
 /** 导出 Markdown：书名标题，每章一节，引用块 + 批注；游离笔记单列 */
-export function notesToMarkdown(bookTitle: string, groups: readonly NoteGroup[], labels: { orphan: string; untitled: string }): string {
+export function notesToMarkdown(bookTitle: string, groups: readonly NoteGroup[], labels: { orphan: string; untitled: string; source?: string }): string {
   const lines: string[] = [`# ${bookTitle || labels.untitled}`, '']
   for (const g of groups) {
     lines.push(`## ${g.chapter ? g.chapter.title : labels.orphan}`, '')
     for (const n of visibleNotes(g.notes)) {
-      lines.push(...n.quote.split('\n').map((l) => `> ${l}`))
+      const mark = isSourceNote(n) && labels.source ? `【${labels.source}】` : ''
+      lines.push(...n.quote.split('\n').map((l, i) => `> ${i === 0 ? mark : ''}${l}`))
       if (n.comment.trim()) lines.push('', n.comment.trim())
       lines.push('')
     }

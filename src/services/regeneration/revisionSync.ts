@@ -12,7 +12,24 @@ import {
   type SyncContext,
 } from '@/services/artifacts'
 import { logger } from '@/lib/logger'
-import { mergeRevisionBooks, sanitizeRevisionBook, type RevisionBook } from './revisionStore'
+import { mergeRevisionBooks, revisionDeps, sanitizeRevisionBook, type RevisionBook } from './revisionStore'
+
+/**
+ * 本机落盘 + 推送（取消钉选等不经模型的改动用）：先存本机，再与云端合并写回，合并结果也存回本机。
+ * 返回合并后的记录（推送失败时就是本机那份）。
+ */
+export async function saveAndPushRevisions(
+  bookKey: string,
+  book: RevisionBook,
+  meta: { title: string; author?: string },
+  ctx: SyncContext | null
+): Promise<RevisionBook> {
+  await revisionDeps.backend.save(bookKey, book)
+  if (!ctx) return book
+  const pushed = await pushRevisions(ctx, book, meta)
+  if (pushed.book !== book) await revisionDeps.backend.save(bookKey, pushed.book)
+  return pushed.book
+}
 
 export type RevisionPull =
   | { status: 'ok'; book: RevisionBook; changedLocal: boolean; changedRemote: boolean }

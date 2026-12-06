@@ -3,7 +3,10 @@
  */
 import type { LibraryEntry, LibraryIndex } from './types'
 
-export type GroupBy = 'none' | 'status' | 'format' | 'author' | 'folder' | 'category' | 'year' | 'publisher'
+export type GroupBy = 'none' | 'status' | 'format' | 'author' | 'folder' | 'category' | 'year' | 'publisher' | 'tag'
+
+/** 用户标签分组：一本书有几个标签就出现在几个组里；组键 `u:<tagId>`，没有标签的书归 `untagged` */
+export const UNTAGGED_KEY = 'untagged'
 
 export interface BookGroup {
   /** 稳定键：用于 React key 与折叠状态记忆 */
@@ -12,7 +15,7 @@ export interface BookGroup {
 }
 
 /** 分组键：在 UI 里再翻译成文案（这里只给稳定的内部键，不含语言） */
-export function groupKeyOf(e: LibraryEntry, by: Exclude<GroupBy, 'none'>): string {
+export function groupKeyOf(e: LibraryEntry, by: Exclude<GroupBy, 'none' | 'tag'>): string {
   switch (by) {
     case 'status':
       return e.readProgress && e.status !== 'done' && e.readProgress.pct > 0 ? 'reading' : e.status
@@ -35,20 +38,26 @@ export function groupKeyOf(e: LibraryEntry, by: Exclude<GroupBy, 'none'>): strin
   }
 }
 
-const GROUP_ORDER: Record<string, number> = { reading: 0, partial: 1, unprocessed: 2, done: 3, epub: 0, pdf: 1, txt: 2, md: 3, root: 0, unknown: 9999 }
+const GROUP_ORDER: Record<string, number> = { reading: 0, partial: 1, unprocessed: 2, done: 3, epub: 0, pdf: 1, txt: 2, md: 3, root: 0, unknown: 9999, [UNTAGGED_KEY]: 9999 }
 
 /**
  * 分组，组内保持传入顺序（调用方先排序）。组顺序：固定语义的键按 GROUP_ORDER，
  * 其余（作者/目录名）按书数量降序、再按名称；「未知作者」永远最后。
  */
-export function groupEntries(entries: readonly LibraryEntry[], by: GroupBy): BookGroup[] {
+export function groupEntries(entries: readonly LibraryEntry[], by: GroupBy, tagIdsOf?: (e: LibraryEntry) => readonly string[]): BookGroup[] {
   if (by === 'none') return entries.length ? [{ key: 'all', entries: [...entries] }] : []
   const map = new Map<string, LibraryEntry[]>()
-  for (const e of entries) {
-    const k = groupKeyOf(e, by)
+  const put = (k: string, e: LibraryEntry) => {
     const list = map.get(k)
     if (list) list.push(e)
     else map.set(k, [e])
+  }
+  for (const e of entries) {
+    if (by === 'tag') {
+      const ids = tagIdsOf?.(e) ?? []
+      if (ids.length === 0) put(UNTAGGED_KEY, e)
+      else for (const id of ids) put(`u:${id}`, e)
+    } else put(groupKeyOf(e, by), e)
   }
   return [...map.entries()]
     .map(([key, list]) => ({ key, entries: list }))

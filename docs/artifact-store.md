@@ -11,6 +11,8 @@
 | v3 章节旁路（别名等） | WebDAV `{名}-完整摘要.meta.json` | 合理 | 保持 |
 | 速读 / 自测 / 答题记录 | WebDAV 信封 `.juhua/books/<bookFolder>/study.json.gz`（速读、自测、答题同一封装）；本机 IndexedDB `juhua-study` 作缓存 | ✅ 已实现（§2）：换设备不再重新付费生成 | 保持；过时只标注不删 |
 | 笔记（划线 / 批注） | WebDAV 信封 `.juhua/books/<bookFolder>/notes.json.gz` + 人可读副本 `{名}-笔记.json`；本机 IndexedDB `juhua-notes` | ✅ 已实现（§2）：条目级合并 + 墓碑，本机为准 | 保持；含用户数据，清理默认不碰 |
+| 单章重生成的上一版 / 采用版 | WebDAV 信封 `.juhua/books/<bookFolder>/revisions.json.gz`（`inputsFp` 恒空）；本机 IndexedDB `juhua-revisions`（不进 LRU） | 已实现：钉选只在配置指纹一致时生效，取消钉选写墓碑 | 保持 |
+| 扫描版 PDF 识别文本 | WebDAV 信封 `.juhua/books/<bookFolder>/ocr.json.gz`（`inputsFp` = 文件内容指纹）；本机结果缓存 | 已实现：按页合并、同键不改写；`inputsFp` 不符（同名不同文件）不采用也不覆盖；过时清理不判它过时 | 保持；花钱生成，清理默认不碰 |
 | 问书对话 | 内存 | ✅ 有意不持久（一次性问答，答案依据可再现） | 保持 |
 | 书库索引 / 封面 | WebDAV `.juhua/library.json.gz`；KV 云端书目 | ✅ 已按「云端为主数据」重做并审查过 | 保持（见 covers- kv.md） |
 | 处理历史 / 用量 | D1 共享状态（追加型分区） | ✅ | 冲突后重读合并 |
@@ -39,6 +41,8 @@
 - **写**：本机立即写入 IndexedDB，待写任务按 WebDAV 目标和书身份持久化。云端防抖提交（`study` 2 秒、`notes` 3 秒），提交前重新读取并合并，已有文件带强 ETag 的 `If-Match`，首次创建用 `If-None-Match: *`。收到 412 后重读合并，写入失败则在下一次改动、换书或网络恢复时重试。已有云端文件缺少强 ETag 时保留本机改动并提示同步不可用。
 - **绝不覆盖云端**的三种情形：①读到 `schema` 更高的信封 → 界面提示「云端那份来自更新的版本」，只读；②信封结构读不懂；③这一轮读取失败（网络抖动 / 5xx）。后两种按「云端暂不可用」处理，本机内容照常但一封都不写出去（笔记连人可读副本也不写，免得两份互相矛盾）。只有确知「云端还没有这份存档」（`missing`）时，才把本机已有内容推上去。
 - **笔记合并**：条目级 `id + updatedAt`，同 id 取较新者、相等保留本机；删除写墓碑（`deleted: true`，30 天后丢弃），否则旧副本会把它复活。UI、Markdown 导出与人可读副本只消费 `visibleNotes`；载荷版本（`NotesFile.version`）比本机认识的新时同样只读不写。
+- **笔记的「所在面」与按需 v3**：`Note.surface?: 'source'`（缺省 = 总结，旧笔记原样可读）与 `block`（原文章内块序号）让笔记可以画在原文上；原文笔记的 `chapter*` 记原文章，`quote / prefix / suffix` 即块级定位符的引文与前后文。**载荷版本按需提升**（`notesFileOf`）：只要有一条笔记（含墓碑）是原文笔记，`NotesFile.version` 写 3，否则仍写 2；本机读取认 1 / 2 / 3（`NOTES_MAX_VERSION`）。原因：旧客户端的 `sanitizeNotes` 按已知字段重建每一条，会把 `surface / block` 抹掉，原文笔记就退化成「引文在总结里找不到」的总结笔记，再被它改过批注后 `updatedAt` 更大，新字段在合并里永久丢失；升到 3 后旧客户端走既有的「载荷版本更新 → 只读」分支，不写信封也不写副本。信封 `schema` 不动（它被速读 / 自测共用，升了会让旧客户端的速读与自测一起只读）。代价：含原文笔记的书，旧客户端在本机新写的笔记不会推上云端，直到该设备升级。合并规则与所在面无关。
+- **原文笔记的锚点**：新建时前后文取自用户实际选区在渲染文本里的位置（`selectionContext`），同一句在章里出现多次时据此确定是第几处；前后文也分不出时（`anchorSourceSelection` 返回 `ambiguous`）不建笔记并提示多选几个字。块序号只是提示，解析时前后文对不上就不采信、改整章重定位（`createSourceNoteLocator`）。
 - 读不懂的信封（`schema` 更高 / 结构坏 / JSON 不合法）：当作不存在，不覆盖、不报错、不删除。
 - 代码坐标：信封与 IO 在 `src/services/artifacts/`（`envelope.ts` 纯函数、`io.ts` 走 `webdavService` + `gzipText`）；接入点 `src/study/studyStore.ts`（速读/自测/答题）与 `src/notes/notesStore.ts`（笔记）。
 

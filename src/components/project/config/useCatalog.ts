@@ -40,6 +40,7 @@ function toMeta(raw: Record<string, unknown> | undefined): ProviderModelMeta | u
   if (typeof raw.r === 'boolean') meta.reasoning = raw.r
   if (typeof raw.t === 'boolean') meta.temperature = raw.t
   if (typeof raw.e === 'boolean') meta.reasoningEffort = raw.e
+  if (typeof raw.v === 'boolean') meta.vision = raw.v
   return Object.keys(meta).length > 0 ? meta : undefined
 }
 

@@ -4,7 +4,7 @@
  * - 锁死：没选新规则时，同一本书的章节正文与缓存键与变更前逐字相同，已处理章节全部命中缓存
  * - 元数据：extractionVersion 写入 / 读回；没有时不写这一行（旧文件头逐字不变）
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { webdavMock, davConfig } = vi.hoisted(() => ({
   webdavMock: { getFileContents: vi.fn(), existsStatus: vi.fn(), uploadFile: vi.fn() },
@@ -27,10 +27,17 @@ import pdfFixtures from './fixtures/pdf-extraction/cases.json'
 import {
   CURRENT_EXTRACTION_VERSION,
   LEGACY_EXTRACTION_VERSION,
+  explainExtractionVersion,
+  getActiveExtractionVersion,
+  getPersistableExtractionVersion,
+  pickVersionByHits,
   resolveExtractionVersion,
+  setActiveExtractionVersion,
+  shouldProbeByCache,
   type CloudRecord,
 } from '../src/services/extraction/version'
-import { readLocalEvidence, writeLocalMark } from '../src/services/extraction/localMark'
+import { markDeps, readLocalEvidence, writeLocalMark } from '../src/services/extraction/localMark'
+import { probeVersionByCache } from '../src/services/extraction/cacheProbe'
 import { resolveBatchExtractionVersion } from '../src/services/extraction/batchVersion'
 import { needsExtractionChoice } from '../src/hooks/useExtractionChoice'
 import { createLocalPipelineCache } from '../src/services/pipeline/persistence'
@@ -81,15 +88,69 @@ describe('resolveExtractionVersion', () => {
   })
 })
 
+describe('判定依据与临时判断', () => {
+  it.each([
+    [{ cloud: { status: 'unknown' } as CloudRecord, ...none }, 'cloud-unknown'],
+    [{ cloud: { status: 'unknown' } as CloudRecord, localMark: null, hasLocalEntries: true }, 'record'],
+    [{ cloud: { status: 'found', version: null } as CloudRecord, ...none }, 'record'],
+    [{ cloud: { status: 'missing' } as CloudRecord, ...none }, 'new'],
+    [{ cloud: { status: 'missing' } as CloudRecord, localMark: 2 as const, hasLocalEntries: true }, 'mark'],
+  ])('%o → %s', (e, reason) => {
+    expect(explainExtractionVersion(e).reason).toBe(reason)
+  })
+
+  it('云端状态不明的临时判断不写本机标记', () => {
+    setActiveExtractionVersion(1, false)
+    expect(getActiveExtractionVersion()).toBe(1)
+    expect(getPersistableExtractionVersion()).toBeNull()
+    setActiveExtractionVersion(2)
+    expect(getPersistableExtractionVersion()).toBe(2)
+    setActiveExtractionVersion(null)
+  })
+
+  it('命中数：多的胜出，相同或都为 0 按原规则', () => {
+    expect(pickVersionByHits(0, 3, 1)).toBe(2)
+    expect(pickVersionByHits(2, 1, 1)).toBe(1)
+    expect(pickVersionByHits(0, 0, 1)).toBe(1)
+    expect(pickVersionByHits(2, 2, 1)).toBe(1)
+  })
+
+  it('只在「没标记、有本机缓存、云端没明确记版本」时复核', () => {
+    expect(shouldProbeByCache({ cloud: { status: 'missing' }, localMark: null, hasLocalEntries: true })).toBe(true)
+    expect(shouldProbeByCache({ cloud: { status: 'found', version: null }, localMark: null, hasLocalEntries: true })).toBe(true)
+    expect(shouldProbeByCache({ cloud: { status: 'found', version: 1 }, localMark: null, hasLocalEntries: true })).toBe(false)
+    expect(shouldProbeByCache({ cloud: { status: 'missing' }, localMark: 2, hasLocalEntries: true })).toBe(false)
+    expect(shouldProbeByCache({ cloud: { status: 'missing' }, localMark: null, hasLocalEntries: false })).toBe(false)
+  })
+})
+
 describe('本机证据', () => {
-  it('标记写在书 id 前缀下；有标记读标记，只有缓存条目时报告「有旧缓存」', async () => {
+  const marks = new Map<string, unknown>()
+  const original = markDeps.backend
+  beforeEach(() => {
+    marks.clear()
+    markDeps.backend = { load: async (id) => marks.get(id), save: async (id, v) => void marks.set(id, v) }
+  })
+  afterEach(() => {
+    markDeps.backend = original
+  })
+
+  it('标记写进独立库（不进 LRU 结果缓存）；只有缓存条目时报告「有旧缓存」', async () => {
     const store = memStore()
     expect(await readLocalEvidence('book-a', store)).toEqual(none)
     store.m.set(`${bookPrefix('book-a')}summary:chapter-1:abc`, 'x')
     expect(await readLocalEvidence('book-a', store)).toEqual({ localMark: null, hasLocalEntries: true })
-    await writeLocalMark('book-a', 2, store)
+    await writeLocalMark('book-a', 2)
+    expect(marks.get('book-a')).toBe(2)
+    expect([...store.m.keys()].some((k) => k.endsWith(':extraction'))).toBe(false)
     expect(await readLocalEvidence('book-a', store)).toEqual({ localMark: 2, hasLocalEntries: true })
     expect(await readLocalEvidence(null, store)).toEqual(none)
+  })
+
+  it('兼容旧位置：结果缓存里的标记仍能读到', async () => {
+    const store = memStore()
+    store.m.set(`${bookPrefix('book-b')}extraction`, { version: 2 })
+    expect(await readLocalEvidence('book-b', store)).toEqual({ localMark: 2, hasLocalEntries: true })
   })
 })
 
@@ -140,6 +201,31 @@ describe('锁死：没选新规则时，已处理的书章节正文与缓存键�
     expect(await hits(cache, await extractEpub(2))).toEqual([false, true])
   })
 
+  it('标记丢失、本机有版本 2 的章节缓存：按缓存命中数复核判为版本 2', async () => {
+    const store = memStore()
+    const v2 = await extractEpub(2)
+    const cache = await seedProcessed(store, 'epub-v2-book', v2)
+    const evidence = { cloud: { status: 'missing' } as CloudRecord, ...(await readLocalEvidence('epub-v2-book', store)) }
+    expect(evidence).toMatchObject({ localMark: null, hasLocalEntries: true })
+    expect(shouldProbeByCache(evidence)).toBe(true)
+    const fallback = resolveExtractionVersion(evidence)
+    expect(fallback).toBe(1)
+    const extractOther = vi.fn((v: 1 | 2) => extractEpub(v))
+    const picked = await probeVersionByCache({ cache, kind: 'summary', fallback, current: await extractEpub(1), extractOther })
+    expect(picked).toBe(2)
+    expect(extractOther).toHaveBeenCalledWith(2)
+  })
+
+  it('复核：版本 1 全部命中时不再提另一版；两版都不命中按原规则', async () => {
+    const store = memStore()
+    const cache = await seedProcessed(store, 'epub-v1-book', epubBook.chapters)
+    const extractOther = vi.fn((v: 1 | 2) => extractEpub(v))
+    expect(await probeVersionByCache({ cache, kind: 'summary', fallback: 1, current: epubBook.chapters, extractOther })).toBe(1)
+    expect(extractOther).not.toHaveBeenCalled()
+    const empty = await seedProcessed(memStore(), 'other-book', [])
+    expect(await probeVersionByCache({ cache: empty, kind: 'summary', fallback: 1, current: epubBook.chapters, extractOther })).toBe(1)
+  })
+
   it('PDF：变更前处理过（只有本机缓存、无标记）→ 判为版本 1 → 全部命中；新规则全部失配', async () => {
     const c = pdfFixtures.cases.find((x) => x.name === 'running-header') as unknown as PdfFixtureCase
     // 变更前的算法：文本项空格拼接、10 页一组
@@ -170,7 +256,10 @@ describe('批量：不升级旧书', () => {
 
   it('云端读不到 → 1；云端确知没有的新书 → 当前版本；纯文本 → 不记版本', async () => {
     webdavMock.existsStatus.mockResolvedValue('unknown')
-    expect((await resolveBatchExtractionVersion('a.epub', new ArrayBuffer(8))).version).toBe(1)
+    const unknown = await resolveBatchExtractionVersion('a.epub', new ArrayBuffer(8))
+    expect(unknown.version).toBe(1)
+    // 云端状态不明的临时判断：不写本机标记
+    expect(unknown.persist).toBe(false)
     webdavMock.existsStatus.mockResolvedValue('missing')
     expect((await resolveBatchExtractionVersion('new.epub', new ArrayBuffer(16))).version).toBe(CURRENT_EXTRACTION_VERSION)
     expect((await resolveBatchExtractionVersion('a.txt', new ArrayBuffer(8))).version).toBeNull()

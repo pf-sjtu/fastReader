@@ -46,6 +46,7 @@ Cloudflare Dashboard → **Workers & Pages** → 项目 → **Settings** → **V
 | `APP_PASSWORD` | **必填** | 共享登录密码。正式环境留空时 `/api/auth/login` 直接返回 503（`password_not_configured`）——只在 `localhost`/`127.0.0.1`/`*.local` 这类本机开发环境才允许回落到缺省 `123456a` |
 | `SESSION_SECRET` | 可选 | 会话签名密钥。留空时由 `APP_PASSWORD` 派生 |
 | `RATE_LIMIT_AI_PER_MIN` / `RATE_LIMIT_DAV_PER_MIN` | 可选 | `/api/ai`、`/api/dav` 每 IP 每分钟请求上限，缺省 3000（约合法批量峰值的 2 倍），`0` 关闭。见下方「请求限速」 |
+| `RATE_LIMIT_FETCH_PER_MIN` | 可选 | `/api/fetch-page`（网页导入的服务端抓取）每 IP 每分钟请求上限，同样缺省 3000、`0` 关闭；规则同上 |
 | `ALLOWED_ORIGINS` | 可选 | 额外的 CORS 白名单，逗号分隔（默认已含 `fast-read.pages.dev`、`read-app.navira.blog`、本机开发端口） |
 
 **改密码 = 让所有已登录浏览器立刻失效**（会话签名里带密码指纹），无需额外操作。
@@ -55,7 +56,7 @@ Cloudflare Dashboard → **Workers & Pages** → 项目 → **Settings** → **V
 
 #### 请求限速与响应头
 
-- **限速是 isolate 级软上限**：`/api/ai` 与 `/api/dav` 按 `cf-connecting-ip` 做 60 秒固定窗口计数，计数只在 isolate 内存里，不写 KV/D1
+- **限速是 isolate 级软上限**：`/api/ai`、`/api/dav` 与 `/api/fetch-page` 按 `cf-connecting-ip` 做 60 秒固定窗口计数，计数只在 isolate 内存里，不写 KV/D1
   （KV 免费额度约 1000 写/天且最终一致，不适合逐请求计数）。Cloudflare 会把同一客户端分到多个 isolate，实际放行量可能是阈值的数倍，
   所以它只用来截住失控的重试风暴，不防有预谋的攻击者。超限返回 429 + `Retry-After` + `X-Proxy-Error: 1`，前端按限流退避重试。
 - 需要更硬的限制时可在 Cloudflare 侧加：自定义域名的 WAF 速率限制规则（`*.pages.dev` 上不可用）；Workers Rate Limiting 绑定能否用于 Pages Functions 尚未核实。

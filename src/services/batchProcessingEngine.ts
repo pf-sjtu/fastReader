@@ -14,7 +14,7 @@ import { isAbortError } from '../utils/runGuard'
 import { logger } from '../lib/logger'
 import { runBookPipeline } from './pipeline/bookPipeline'
 import { plainBookTitle } from './pipeline/plainText'
-import { estimateRun } from './runEstimate'
+import { bookContextFrom, estimateSelection, hasFrozenSnapshot } from './pipeline/bookContext'
 import { calculateCost } from './metadataFormatter'
 import { beginBookRunWith, endBookRun, recordUsageReport } from './usage/recorder'
 import type { RunEstimateInput } from '../stores/usage'
@@ -22,7 +22,9 @@ import type { UsageReport } from '../types/ai'
 import { planBatchPreflight } from './preflight/batch'
 import { hasLimit, preflightCheck, type Spent } from './batch/costGuard'
 import type { ExtractionOptions } from './pipeline/extract'
-import { resolveBatchExtractionVersion } from './extraction/batchVersion'
+import { extractForBatch } from './extraction/batchVersion'
+import { probeKindOf } from './extraction/cacheProbe'
+import { pipelineModelId } from './regeneration/regenerate'
 import { writeLocalMark } from './extraction/localMark'
 import {
   batchMsg as msg,
@@ -43,6 +45,10 @@ export type {
 } from '../types/batch'
 
 const SUPPORTED_MODES: readonly string[] = ['summary', 'mindmap', 'combined-mindmap']
+
+/** 批量书名：epub / pdf 保持原正则；其余（纯文本等）与单书同一规则：去掉任意扩展名 */
+const bookTitleOf = (fileName: string) =>
+  /\.(epub|pdf)$/i.test(fileName) ? fileName.replace(/\.(epub|pdf)$/i, '') : plainBookTitle(fileName)
 
 /**
  * 失败尝试的花费：按服务商上报的真实输入 / 输出算价；只有总数的那部分不拆分、不计价（价格未知时金额记 0）。
@@ -285,11 +291,22 @@ export class BatchProcessingEngine {
 
       progress(10, msg('batch.progress.extracting', '解析章节中...'))
       // 提取版本按记录决定（批量不升级旧书，已处理的章节照样命中缓存）
-      const extraction = await resolveBatchExtractionVersion(item.fileName, download.data)
-      const chapters = await this.extractChapters(item.fileName, download.data, {
-        ...extractionOptions,
-        extractionVersion: extraction.version ?? undefined,
-      })
+      // 没有标记却有本机章节缓存时，两版各算章节键按本机缓存命中数复核（不调模型）
+      const extraction = await extractForBatch(
+        item.fileName,
+        download.data,
+        (v) => this.extractChapters(item.fileName, download.data!, { ...extractionOptions, extractionVersion: v ?? undefined }),
+        {
+          cacheCtx: {
+            modelId: pipelineModelId(useConfigStore.getState().aiConfig),
+            outputLanguage,
+            bookType,
+            promptConfig: useConfigStore.getState().promptConfig,
+          },
+          kind: probeKindOf(mode),
+        }
+      )
+      const { chapters } = extraction
       if (chapters.length === 0) throw new Error('未能提取到任何章节')
       logger.info(`[BatchEngine] 提取到 ${chapters.length} 个章节`)
 
@@ -307,13 +324,36 @@ export class BatchProcessingEngine {
         return { success: true, skipped: true, fileName: item.fileName, skipReason: plan.skipReason }
       }
       const selectedChapters = plan.selection
+      // 书级上下文快照（默认关闭）：批量没有作者信息；目录用整本书、章 id 与下面 selected 同一拼法
+      const bookContextOn = mode === 'summary' && config.bookContextSnapshot === true
+      const batchBookContext = bookContextOn
+        ? bookContextFrom(bookTitleOf(item.fileName), undefined, chapters.map((c, i) => ({ ...c, id: c.id || `chapter-${i + 1}` })), outputLanguage)
+        : null
+      const { aiConfig, promptConfig } = useConfigStore.getState()
+      // 缓存先于费用预估建好：预估要查本书是否已有冻结的书级快照（只读一条本机缓存）
+      const cache = await createBatchCache(download.data, {
+        // 思考强度会改变输出：auto 之外的取值进入缓存键，切换后不会命中旧结果
+        modelId: `${aiConfig.provider}:${aiConfig.model}${
+          aiConfig.reasoningEffort && aiConfig.reasoningEffort !== 'auto' ? `@${aiConfig.reasoningEffort}` : ''
+        }`,
+        outputLanguage,
+        bookType,
+        promptConfig,
+        bookContext: bookContextOn,
+      })
       // 费用上限：提取完成后、调用模型前，「已花费 + 本书预估」超限则不开始
       // 同一份预估也给用量对比用；未设上限时不为此额外估算
       let usageEstimate: RunEstimateInput | null = null
       if (hasLimit(config.costLimit) && spent) {
-        const est = estimateRun(
-          chapters.filter((_, i) => selectedChapters.includes(i + 1)).map((c) => c.content),
-          useConfigStore.getState().aiConfig.model
+        const picked = chapters
+          .map((c, i) => ({ ...c, id: c.id || `chapter-${i + 1}` }))
+          .filter((_, i) => selectedChapters.includes(i + 1))
+        // 开启书级快照且本书尚无冻结快照时，没选中的种子章（首次冻结会额外处理）也计入
+        const est = estimateSelection(
+          picked,
+          useConfigStore.getState().aiConfig.model,
+          batchBookContext,
+          { frozen: batchBookContext ? await hasFrozenSnapshot(cache) : true }
         )
         const costBlock = preflightCheck(config.costLimit, spent, {
           rmb: est.costRMB,
@@ -341,28 +381,16 @@ export class BatchProcessingEngine {
       }
 
       // epub / pdf 保持原正则；其余（纯文本等）与单书同一规则：去掉任意扩展名
-      const bookTitle = /\.(epub|pdf)$/i.test(item.fileName)
-        ? item.fileName.replace(/\.(epub|pdf)$/i, '')
-        : plainBookTitle(item.fileName)
+      const bookTitle = bookTitleOf(item.fileName)
       usageTitle = bookTitle // 用量归属与书名同一口径
       const throttleMs = this.getRequestThrottleMs(config)
       const selected = chapters
         .map((chapter, i) => ({ chapter, n: i + 1 }))
         .filter(({ n }) => selectedChapters.includes(n))
         .map(({ chapter, n }) => ({ id: chapter.id || `chapter-${n}`, title: chapter.title, content: chapter.content }))
-      const { aiConfig, promptConfig } = useConfigStore.getState()
-      const cache = await createBatchCache(download.data, {
-        // 思考强度会改变输出：auto 之外的取值进入缓存键，切换后不会命中旧结果
-        modelId: `${aiConfig.provider}:${aiConfig.model}${
-          aiConfig.reasoningEffort && aiConfig.reasoningEffort !== 'auto' ? `@${aiConfig.reasoningEffort}` : ''
-        }`,
-        outputLanguage,
-        bookType,
-        promptConfig,
-      })
 
-      // 早于任何章节缓存写入记下提取版本（下次沿用同一版本）
-      if (extraction.version) await writeLocalMark(extraction.bookId, extraction.version)
+      // 早于任何章节缓存写入记下提取版本（下次沿用同一版本）；云端状态不明下的临时判断不写
+      if (extraction.version && extraction.persist) await writeLocalMark(extraction.bookId, extraction.version)
       // 用量：记下运行前估算；批量没有作者信息，书身份只用书名
       usageRunKey = beginBookRunWith({ title: bookTitle }, usageEstimate)
       const result = await runBookPipeline({
@@ -372,6 +400,7 @@ export class BatchProcessingEngine {
         bookTitle,
         bookType,
         outputLanguage,
+        bookContext: batchBookContext,
         concurrency: clampConcurrency(config.chapterConcurrency ?? currentOptions.chapterConcurrency ?? 3),
         signal,
         cache,
@@ -392,8 +421,6 @@ export class BatchProcessingEngine {
       })
       this.throwIfStopped(signal)
       endBookRun(usageRunKey, { cached: result.stats.cached, total: result.stats.total })
-      // 跑完刷新标记：开跑时写的标记比本书章节条目都旧，LRU 会先淘汰它
-      if (extraction.version) await writeLocalMark(extraction.bookId, extraction.version)
       progress(95, msg('batch.progress.saving', '保存结果...'))
 
       const { stats } = result

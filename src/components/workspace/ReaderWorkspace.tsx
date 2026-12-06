@@ -51,6 +51,7 @@ import { useStudyStore } from '@/study/studyStore'
 import { useWorkspaceLinking } from './useWorkspaceLinking'
 import { useSummaryTraceback, type TraceSourceProps } from './useSummaryTraceback'
 import { NotesPanel } from '@/components/notes/NotesPanel'
+import { OPEN_NOTES_EVENT } from '@/notes/sourceNoteEvents'
 import { SelectionToolbar } from '@/components/notes/SelectionToolbar'
 import { useReadingCommands } from './useReadingCommands'
 import { StepRetryNote } from '@/components/sections/StepRetryNote'
@@ -65,6 +66,7 @@ import { notesKeyOf, useNotesStore } from '@/notes/notesStore'
 import { useLibraryStore } from '@/services/library/libraryStore'
 import { bookKeyOf } from '@/services/artifacts'
 import { mergeAliasedEntities } from '@/charts/linking/entityMerge'
+import { useSelectionAskListener } from '@/study/selectionAskEvents'
 
 const ResultsSection = lazy(() =>
   import('@/components/sections/ResultsSection').then((m) => ({ default: m.ResultsSection }))
@@ -374,6 +376,18 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     setCompanionOpen(true)
     if (narrow) setDockSheetOpen(true)
   }, [setCompanionTab, setCompanionOpen, narrow])
+  // 选区「问 AI / 解释」（总结正文与原文页签）：带着选区打开问书页签，不发送
+  const openAsk = useCallback(() => {
+    setCompanionTab('ask')
+    setCompanionOpen(true)
+    if (narrow) setDockSheetOpen(true)
+  }, [setCompanionTab, setCompanionOpen, narrow])
+  useSelectionAskListener(openAsk)
+  // 原文面板上点「批注」：同样打开笔记页签
+  useEffect(() => {
+    window.addEventListener(OPEN_NOTES_EVENT, openNotes)
+    return () => window.removeEventListener(OPEN_NOTES_EVENT, openNotes)
+  }, [openNotes])
   const selectionToolbar = <SelectionToolbar bodyEl={bodyEl} chapters={chapters} onOpenNotes={openNotes} />
 
   const tabs = useMemo<DockTab[]>(() => {
@@ -392,7 +406,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
       },
       { id: 'study', label: t('study.tabs.study'), content: <StudyKitPanel bookSummary={bookSummary} onJumpChapter={handleNavClick} /> },
       { id: 'quiz', label: t('study.tabs.quiz'), content: <QuizPanel bookSummary={bookSummary} currentChapterId={currentViewingChapter} onJumpChapter={handleNavClick} /> },
-      { id: 'notes', label: t('notes.tab'), content: <NotesPanel bookTitle={bookSummary.title} chapters={bookSummary.chapters} onJumpChapter={handleNavClick} /> },
+      { id: 'notes', label: t('notes.tab'), content: <NotesPanel bookTitle={bookSummary.title} chapters={bookSummary.chapters} onJumpChapter={handleNavClick} trace={trace} /> },
       { id: 'ask', label: t('study.tabs.ask'), content: <AskPanel bookSummary={bookSummary} onJumpChapter={handleNavClick} trace={trace} textIndex={textIndex} /> },
       {
         id: 'overall',
@@ -454,6 +468,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     linking: link.linking,
     toggleFocusMode,
     fileName: file?.name ?? null,
+    search: trace ? { sourceState: trace.sourceState, sources: trace.sources, textIndex, jumpToSource: trace.jumpToSource } : undefined,
   })
 
   const body = (

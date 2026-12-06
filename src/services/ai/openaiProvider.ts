@@ -32,7 +32,8 @@ export class OpenAIProvider extends BaseAIProvider {
   readonly type: AIProviderConfig['provider']
   readonly name: string
   readonly supportsSystemPrompt = true
-  readonly supportsStreaming = false
+  /** 能经 onDelta 向上暴露增量（请求本身一直是流式的） */
+  readonly supportsStreaming = true
 
   constructor(config: AIProviderConfig, options?: AIServiceOptions) {
     super(config, options)
@@ -57,15 +58,21 @@ export class OpenAIProvider extends BaseAIProvider {
     request: GenerateContentRequest,
     opts?: AICallOptions
   ): Promise<AIGenerateResult> {
-    const { prompt, systemPrompt, temperature, format } = request
+    const { prompt, systemPrompt, temperature, format, images } = request
 
-    const messages: Array<{ role: 'system' | 'user'; content: string }> = []
+    const messages: Array<{ role: 'system' | 'user'; content: string | Array<Record<string, unknown>> }> = []
 
     // system prompt 只放 system 消息，避免在 user 消息末尾重复一遍浪费 token
     if (systemPrompt) {
       messages.push({ role: 'system', content: systemPrompt })
     }
-    messages.push({ role: 'user', content: prompt })
+    // 有图片时 user 内容改成分段数组（OpenAI 兼容的 image_url + data URL）
+    messages.push({
+      role: 'user',
+      content: images?.length
+        ? [{ type: 'text', text: prompt }, ...images.map((img) => ({ type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.base64}` } }))]
+        : prompt,
+    })
 
     const url = `${this.apiUrl}/chat/completions`
     // 输出上限自动取模型最大值（meta.output），并保证「输入 + 输出」不超过上下文窗口
@@ -178,7 +185,7 @@ export class OpenAIProvider extends BaseAIProvider {
     }
 
     if (streaming && isEventStream(response)) {
-      const stream = await parseOpenAIStream(response)
+      const stream = await parseOpenAIStream(response, opts?.onDelta)
       if (stream.unsupported) {
         // 标成 SSE 却没有任何数据帧：正文已读掉，交给上层重试
         throw new AIRequestError(`${this.name} 流式响应无数据`, { status: 502 })

@@ -10,6 +10,7 @@ import type { CompanionTab } from '@/stores/readingFocus'
 import { useReadingFocusStore } from '@/stores/readingFocus'
 import { adjacentChapter, cycleTab, libraryResumePoint, loadResume, resolveResume, resumeKeyOf, saveResume, type Command } from '@/reading/commands'
 import { CommandPalette } from './CommandPalette'
+import { useBookSearch, type BookSearchSource } from './useBookSearch'
 import { syncLibraryProgress, useLibraryStore } from '@/services/library/libraryStore'
 import { chapterReadOffset, resolveScrollContainer, scrollInsideChapter } from '@/utils/scrollTo'
 
@@ -27,6 +28,8 @@ interface Params {
   toggleFocusMode: () => void
   /** 源文件名：有且书库里有对应条目时，把阅读进度同步到书库（封面上的进度条） */
   fileName?: string | null
+  /** 书内搜索需要的原文侧信息（没有原文时只搜总结与笔记） */
+  search?: BookSearchSource
 }
 
 /** 输入框 / 对话框里不触发单键快捷键 */
@@ -56,6 +59,10 @@ export function useReadingCommands(p: Params): { overlay: ReactNode; openPalette
     live.current.navigateChapter(id)
   }, [])
 
+  const { dialog: searchDialog, openSearch } = useBookSearch({ chapters: p.chapters, source: p.search, goChapter, openTab: p.openTab })
+  const openSearchRef = useRef(openSearch)
+  openSearchRef.current = openSearch
+
   /* ---------- 快捷键 ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -81,6 +88,10 @@ export function useReadingCommands(p: Params): { overlay: ReactNode; openPalette
       } else if (e.key === '?') {
         e.preventDefault()
         setHelpOpen(true)
+      } else if (e.key === '/') {
+        // 只接管不带修饰键的 `/`；Ctrl/⌘+F 是浏览器原生查找，这里不碰（上面已对修饰键提前返回）
+        e.preventDefault()
+        openSearchRef.current()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -186,12 +197,14 @@ export function useReadingCommands(p: Params): { overlay: ReactNode; openPalette
     ['Ctrl / ⌘ + K', t('palette.keys.palette')],
     ['j / k', t('palette.keys.chapter')],
     ['[ / ]', t('palette.keys.tab')],
+    ['/', t('search.keyHelp')],
     ['\\', t('palette.keys.focus')],
     ['?', t('palette.keys.help')],
   ]
   const overlay = (
     <>
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} commands={commands} />
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} commands={commands} onSearchBook={(q) => openSearch(q)} />
+      {searchDialog}
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
         <DialogContent className="max-w-sm">
           <DialogHeader>

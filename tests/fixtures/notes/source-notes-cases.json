@@ -1,0 +1,39 @@
+{
+  "_comment": "原文划线契约夹具：手写，不含任何真书文本。旧存档 / 混合存档 / 合并 / 期望的 Markdown 导出。",
+  "legacyArchive": {
+    "version": 2,
+    "notes": [
+      { "id": "s1", "chapterId": "c1", "chapterIndex": 0, "chapterTitle": "第一章 起点", "quote": "甲方发起了收购", "prefix": "", "suffix": "", "comment": "", "color": 1, "createdAt": 100, "updatedAt": 100 },
+      { "id": "s2", "chapterId": "c2", "chapterIndex": 1, "chapterTitle": "第二章 转折", "quote": "乙方随后反制", "prefix": "", "suffix": "", "comment": "关键", "color": 2, "createdAt": 200, "updatedAt": 250 }
+    ]
+  },
+  "mixedArchive": {
+    "version": 3,
+    "notes": [
+      { "id": "s1", "chapterId": "c1", "chapterIndex": 0, "chapterTitle": "第一章 起点", "quote": "甲方发起了收购", "prefix": "", "suffix": "", "comment": "", "color": 1, "createdAt": 100, "updatedAt": 100 },
+      { "id": "o1", "surface": "source", "block": 14, "chapterId": "chapter-0", "chapterIndex": 0, "chapterTitle": "第一章 起点", "quote": "原文里的一句话", "prefix": "前文", "suffix": "后文", "comment": "出处", "color": 3, "createdAt": 300, "updatedAt": 300 }
+    ]
+  },
+  "merge": {
+    "now": 1000000,
+    "local": [
+      { "id": "o1", "surface": "source", "block": 3, "chapterId": "chapter-0", "chapterIndex": 0, "chapterTitle": "第一章", "quote": "引文甲", "prefix": "", "suffix": "", "comment": "旧批注", "color": 1, "createdAt": 10, "updatedAt": 10 },
+      { "id": "o2", "surface": "source", "block": 5, "chapterId": "chapter-0", "chapterIndex": 0, "chapterTitle": "第一章", "quote": "引文乙", "prefix": "", "suffix": "", "comment": "", "color": 1, "createdAt": 20, "updatedAt": 20 }
+    ],
+    "remote": [
+      { "id": "o1", "surface": "source", "block": 3, "chapterId": "chapter-0", "chapterIndex": 0, "chapterTitle": "第一章", "quote": "引文甲", "prefix": "", "suffix": "", "comment": "新批注", "color": 1, "createdAt": 10, "updatedAt": 50 },
+      { "id": "o2", "surface": "source", "block": 5, "chapterId": "chapter-0", "chapterIndex": 0, "chapterTitle": "第一章", "quote": "引文乙", "prefix": "", "suffix": "", "comment": "", "color": 1, "createdAt": 20, "updatedAt": 60, "deleted": true }
+    ],
+    "expectComments": { "o1": "新批注" },
+    "expectTombstones": ["o2"]
+  },
+  "markdown": {
+    "title": "示例书",
+    "chapters": [{ "id": "c1", "title": "第一章 起点" }],
+    "notes": [
+      { "id": "a", "chapterId": "c1", "chapterIndex": 0, "chapterTitle": "第一章 起点", "quote": "总结里的句子", "prefix": "", "suffix": "", "comment": "", "color": 1, "createdAt": 1, "updatedAt": 1 },
+      { "id": "b", "surface": "source", "block": 2, "chapterId": "chapter-0", "chapterIndex": 0, "chapterTitle": "第一章 起点", "quote": "原文里的句子", "prefix": "", "suffix": "", "comment": "出处在此", "color": 2, "createdAt": 2, "updatedAt": 2 }
+    ],
+    "expected": "# 示例书\n\n## 第一章 起点\n\n> 总结里的句子\n\n> 【原文】原文里的句子\n\n出处在此\n"
+  }
+}

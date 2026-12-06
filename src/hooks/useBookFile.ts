@@ -20,12 +20,16 @@ import type { PdfReadProgress, PdfReadReport } from '@/services/pdfProcessor'
 import { safeRunPreflight, type PreflightReport } from '@/services/preflight/report'
 import {
   asExtractionVersion,
-  resolveExtractionVersion,
+  explainExtractionVersion,
   setActiveExtractionVersion,
+  shouldProbeByCache,
   type CloudRecord,
   type ExtractionVersion,
+  type VersionReason,
 } from '@/services/extraction/version'
 import { readLocalEvidence } from '@/services/extraction/localMark'
+import { createProbeCache, probeKindOf, probeVersionByCache } from '@/services/extraction/cacheProbe'
+import { extractChaptersFromData } from '@/services/pipeline/batchItem'
 import {
   applyExtractionVersion,
   createProcessor,
@@ -91,6 +95,8 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
   const [isCheckingCloudCache, setIsCheckingCloudCache] = useState(false)
   /** 当前章节用的提取版本（纯文本 / 未提取为 null） */
   const [extractionVersion, setExtractionVersion] = useState<ExtractionVersion | null>(null)
+  /** 为什么是这个版本（确认框据此区分「有处理记录」与「云端状态未知」） */
+  const [extractionReason, setExtractionReason] = useState<VersionReason | null>(null)
   /**
    * 云端结果的三态（提取版本据此决定）：同步记在 ref 里，因为选书后「查云端 → 提取」是连着调用的，等不到重渲染。
    * 没查过 / 查不到都是 unknown（按版本 1，宁可旧规则也不悄悄重付费）
@@ -98,6 +104,8 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
   const cloudRecordRef = useRef<CloudRecord>({ status: 'unknown' })
   /** 用户在确认框里为本书明确选择的版本（只有「按新规则重新提取」会设） */
   const forcedVersionRef = useRef<ExtractionVersion | null>(null)
+  /** 扫描版 PDF 的识别补丁（页码 → 文本）：只在用户识别过 / 命中识别缓存后才有，换书清空 */
+  const ocrPagesRef = useRef<ReadonlyMap<number, string> | null>(null)
   const noteCloudFound = useCallback((metadata: ProcessingMetadata | null | undefined) => {
     const version = asExtractionVersion(metadata?.extractionVersion)
     cloudRecordRef.current = { status: 'found', version }
@@ -162,7 +170,9 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
     setCloud(EMPTY_CLOUD)
     cloudRecordRef.current = { status: 'unknown' }
     forcedVersionRef.current = null
+    ocrPagesRef.current = null
     setExtractionVersion(null)
+    setExtractionReason(null)
     setActiveExtractionVersion(null)
   }, [setCloud])
 
@@ -197,44 +207,66 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
           )
         }
         let result: AnyBookData & { chapters: ChapterData[] }
-        // 有处理记录的书沿用记录的提取版本（缺记录按版本 1），新书用当前版本
-        // 用户为这本书选过新规则：之后改选项重新取章也保持（换书时清掉）
-        if (forceVersion) forcedVersionRef.current = forceVersion
-        const version: ExtractionVersion | null = !format
-          ? null
-          : (forcedVersionRef.current ??
-            resolveExtractionVersion({
-              cloud: cloudRecordRef.current,
-              ...(await readLocalEvidence(await getBookId(targetFile))),
-            }))
-        if (format === 'pdf') {
-          const pdfProcessor = await createProcessor('pdf')
-          processor = pdfProcessor
-          result = await pdfProcessor.extractBookData(targetFile, ...extractionArgs(processingOptions), {
-            extractionVersion: version ?? undefined,
-            signal: controller.signal,
-            onProgress: (progress) => updatePdfImport({ progress }),
-            onReport: (report) => {
-              pdfReport = report
-              updatePdfImport({ report })
-            },
-          })
-        } else if (format === 'epub') {
-          processor = await createProcessor('epub')
-          applyTocRestructure(processor, processingOptions.epubTocRestructure !== false)
-          applyExtractionVersion(processor, version)
-          result = await processor.extractBookData(targetFile, ...extractionArgs(processingOptions))
-        } else {
+        const extractWith = async (version: ExtractionVersion | null): Promise<AnyBookData & { chapters: ChapterData[] }> => {
+          if (format === 'pdf') {
+            const pdfProcessor = await createProcessor('pdf')
+            processor = pdfProcessor
+            return pdfProcessor.extractBookData(targetFile, ...extractionArgs(processingOptions), {
+              extractionVersion: version ?? undefined,
+              ocrPages: ocrPagesRef.current ?? undefined,
+              signal: controller.signal,
+              onProgress: (progress) => updatePdfImport({ progress }),
+              onReport: (report) => {
+                pdfReport = report
+                updatePdfImport({ report })
+              },
+            })
+          }
+          if (format === 'epub') {
+            const epub = await createProcessor('epub')
+            processor = epub
+            applyTocRestructure(epub, processingOptions.epubTocRestructure !== false)
+            applyExtractionVersion(epub, version)
+            return epub.extractBookData(targetFile, ...extractionArgs(processingOptions))
+          }
           // .txt / .md：没有解析器，正文就是文件本身（批量处理一直是这么做的）
           const text = await readPlainText(targetFile)
           if (!text.trim()) throw new Error(t('upload.emptyFile', { name: targetFile.name }))
-          result = {
+          return {
             title: plainBookTitle(targetFile.name),
             author: '',
             plain: true,
             chapters: splitPlainText(text, plainBookTitle(targetFile.name)),
           }
         }
+        // 有处理记录的书沿用记录的提取版本（缺记录按版本 1），新书用当前版本；
+        // 用户为这本书选过新规则：之后改选项重新取章也保持（换书时清掉）
+        if (forceVersion) forcedVersionRef.current = forceVersion
+        const bookId = format ? await getBookId(targetFile) : null
+        const evidence = format ? { cloud: cloudRecordRef.current, ...(await readLocalEvidence(bookId)) } : null
+        const decided: { version: ExtractionVersion; reason: VersionReason } | null = !evidence
+          ? null
+          : forcedVersionRef.current
+            ? { version: forcedVersionRef.current, reason: 'mark' }
+            : explainExtractionVersion(evidence)
+        result = await extractWith(decided?.version ?? null)
+        // 没有标记却有本机章节缓存：两版各算章节键，按本机缓存命中数复核（不调模型）
+        if (decided && evidence && !forcedVersionRef.current && shouldProbeByCache(evidence) && !isStale()) {
+          const picked = await probeVersionByCache({
+            cache: await createProbeCache(bookId),
+            kind: probeKindOf(processingOptions.processingMode),
+            fallback: decided.version,
+            current: result.chapters,
+            extractOther: async (v) =>
+              extractChaptersFromData(targetFile.name, await targetFile.arrayBuffer(), { ...processingOptions, extractionVersion: v }),
+          })
+          if (picked !== decided.version && !isStale()) {
+            releaseBookResources(processor, null)
+            decided.version = picked
+            result = await extractWith(picked)
+          }
+        }
+        const version = decided?.version ?? null
         if (isStale()) {
           releaseBookResources(processor, processor ? null : result)
           return
@@ -249,7 +281,9 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
         setFullBookData(result)
         setExtractedChapters(result.chapters)
         setExtractionVersion(version)
-        setActiveExtractionVersion(version)
+        setExtractionReason(decided?.reason ?? null)
+        // 云端状态不明下的判断只是临时的：开始处理时不写本机标记，下次云端状态明确再定
+        setActiveExtractionVersion(version, decided?.reason !== 'cloud-unknown')
         setBookData({ title: result.title, author: result.author })
         // 提取预检：只判断不改文本；空章与乱码章默认不勾选，预检本身失败不挡路
         const report = safeRunPreflight({
@@ -283,6 +317,8 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
         const message = error instanceof Error ? error.message : t('upload.extractError')
         updatePdfImport({ status: 'failed', endedAt: Date.now(), error: message })
         if (format !== 'pdf') toast.error(message)
+        // 扫描件（整本无文字层、无读取失败页）：告诉后台补原文的调用方，它可以去找已缓存的识别结果
+        if (format === 'pdf' && pdfReport && !pdfReport.textPages.length && !pdfReport.failedPages.length) return { scanned: true as const }
       } finally {
         if (!isStale()) {
           extractionRef.current = null
@@ -291,6 +327,16 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
       }
     },
     [file, processingOptions, t, generationRef, getBookId]
+  )
+
+  /** 扫描版 PDF：带上识别文本重新提取（识别补丁随这本书保留，之后改选项重新取章也带着） */
+  const extractWithOcr = useCallback(
+    // targetFile：后台补原文时 file 状态还没刷新，必须显式传入刚下载的文件
+    (pages: ReadonlyMap<number, string>, targetFile?: File) => {
+      ocrPagesRef.current = pages
+      return extractChapters(targetFile)
+    },
+    [extractChapters]
   )
 
   // 检查云端缓存（MD + 同名 JSON）；三态，unknown 不当作「无缓存」
@@ -370,6 +416,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
     extractingChapters,
     pdfImport,
     cancelPdfImport,
+    extractWithOcr,
     preflight,
     extractedChapters,
     bookData,
@@ -380,6 +427,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
     setCloud,
     isCheckingCloudCache,
     extractionVersion,
+    extractionReason,
     cloudCacheKeyRef,
     getBookId,
     resetFile,

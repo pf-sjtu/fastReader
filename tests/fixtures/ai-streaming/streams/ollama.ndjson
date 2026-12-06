@@ -1,0 +1,4 @@
+{"model":"m","message":{"role":"assistant","content":"**结论**："},"done":false}
+{"model":"m","message":{"role":"assistant","content":"作者认为习惯来自重复。"},"done":false}
+{"model":"m","message":{"role":"assistant","content":"【第一章 习惯】"},"done":false}
+{"model":"m","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":120,"eval_count":30}

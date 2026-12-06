@@ -11,6 +11,7 @@ import type { EpubBookData } from '@/types/chapter'
 import type { BookData as PdfBookData } from '@/services/pdfProcessor'
 import type { AnyBookData } from '@/services/pipeline/extract'
 import type { SourceJumpTarget } from '@/services/source/jumpDom'
+import type { EpubSourceNav } from '@/components/epub/EpubLinkLayer'
 
 interface PreviewPanelProps {
   chapter: ChapterData
@@ -30,6 +31,8 @@ interface PreviewPanelProps {
   jumpTarget?: SourceJumpTarget
   /** 原文里选中一段后「看这段的总结」（仅阅读工作台提供） */
   onFindSummary?: (chapterId: string, text: string) => void
+  /** EPUB 原文里的书内链接跳转出口 */
+  sourceNav?: EpubSourceNav
 }
 
 export function PreviewPanel({
@@ -46,7 +49,8 @@ export function PreviewPanel({
   variant = 'sidebar',
   className,
   jumpTarget,
-  onFindSummary
+  onFindSummary,
+  sourceNav
 }: PreviewPanelProps) {
   const { t } = useTranslation()
   const cardRef = useRef<HTMLDivElement>(null)
@@ -147,6 +151,7 @@ export function PreviewPanel({
               onToggleFullscreen={onToggleFullscreen}
               jumpTarget={jumpTarget}
               onFindSummary={onFindSummary}
+              sourceNav={sourceNav}
             />
           ) : (
             <PdfReader

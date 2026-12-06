@@ -1,0 +1,20 @@
+{
+  "_说明": "富内容块：第 1 章混排 mermaid / genui steps / html；第 2 章最后一个 genui 围栏未闭合（输出被截断）",
+  "book": {
+    "title": "富内容测试",
+    "chapters": [
+      {
+        "title": "富内容",
+        "processed": true,
+        "summary": "前文。\n\n```mermaid\ngraph LR\n  A --> B\n```\n\n```genui\n{\"type\":\"steps\",\"items\":[{\"label\":\"一\",\"detail\":\"先做\"},{\"label\":\"二\"}]}\n```\n\n```html\n<b>x</b>\n```\n\n后文。"
+      },
+      {
+        "title": "截断章",
+        "processed": true,
+        "summary": "开头。\n\n```genui\n{\"type\":\"steps\",\"items\":["
+      }
+    ]
+  },
+  "notes": [],
+  "exportedAt": "2026-12-05T10:00:00+08:00"
+}

@@ -16,11 +16,13 @@ import {
   pinLookupOf,
   recordVersion,
   rollbackVersion,
+  revisionDeps,
   sanitizeRevisionBook,
   unpinChapter,
   type ChapterVersion,
 } from '../../src/services/regeneration/revisionStore'
-import { pullRevisions, pushRevisions } from '../../src/services/regeneration/revisionSync'
+import { pullRevisions, pushRevisions, saveAndPushRevisions } from '../../src/services/regeneration/revisionSync'
+import { memRevisionBackend } from './helpers'
 import { ENVELOPE_FILE, classifyStalePackages } from '../../src/services/library/artifactCleanup'
 
 const v = (text: string, at: number, model = 'm'): ChapterVersion => ({ text, provenance: { model, promptFp: 'p', at } })
@@ -43,17 +45,45 @@ describe('钉选表与上一版', () => {
     expect(r.chapters.h.current.provenance.at).toBe(6)
     expect(r.chapters.h.previous?.text).toBe('新')
     expect(rollbackVersion(emptyRevisionBook(), 'h', 1)).toBeNull()
-    expect(unpinChapter(r, 'h').chapters.h).toBeUndefined()
+    const un = unpinChapter(r, 'h', 100)
+    expect(un.chapters.h).toBeUndefined()
+    expect(un.tombstones).toEqual({ h: 100 })
   })
 
-  it('钉选查找按原文章哈希命中，并回报命中的章', () => {
+  it('钉选查找按原文章哈希命中，且只在配置指纹相同时采用；配置不同回报 mismatch，来源不明的版本不算 mismatch', () => {
     const hash = chapterHash('第二章', '正文')
+    const other = chapterHash('第三章', '正文')
     const hits: string[] = []
-    const pins = pinLookupOf(recordVersion(emptyRevisionBook(), hash, '第二章', v('采用版', 1)), (id) => hits.push(id))!
-    expect(pins({ id: 'chapter-2', title: '第二章', content: '正文' })).toBe('采用版')
-    expect(pins({ id: 'chapter-3', title: '第三章', content: '正文' })).toBeNull()
+    const miss: string[] = []
+    let book = recordVersion(emptyRevisionBook(), hash, '第二章', { ...v('采用版', 1), configFp: 'cfgA' })
+    book = recordVersion(book, other, '第三章', v('来源不明', 1))
+    const pins = pinLookupOf(book, (id) => hits.push(id), (id) => miss.push(id))!
+    expect(pins({ id: 'chapter-2', title: '第二章', content: '正文' }, 'cfgA')).toBe('采用版')
+    expect(pins({ id: 'chapter-2', title: '第二章', content: '正文' }, 'cfgB')).toBeNull()
+    expect(pins({ id: 'chapter-3', title: '第三章', content: '正文' }, 'cfgA')).toBeNull()
+    expect(pins({ id: 'chapter-4', title: '第四章', content: '正文' }, 'cfgA')).toBeNull()
     expect(hits).toEqual(['chapter-2'])
+    expect(miss).toEqual(['chapter-2'])
     expect(pinLookupOf(emptyRevisionBook())).toBeUndefined()
+  })
+
+  it('取消钉选的墓碑跨设备生效：云端旧钉选不会被合并回来；之后重新采用的版本比墓碑新则保留', () => {
+    const pinned = recordVersion(emptyRevisionBook(), 'h', 't', v('采用版', 5))
+    const local = unpinChapter(pinned, 'h', 10)
+    const merged = mergeRevisionBooks(local, pinned, 20)
+    expect(merged.book.chapters.h).toBeUndefined()
+    expect(merged.book.tombstones).toEqual({ h: 10 })
+    expect(merged.changedRemote).toBe(true)
+    expect(mergeRevisionBooks(pinned, local, 20).book.chapters.h).toBeUndefined()
+    // 重新采用（更晚）：条目胜出，墓碑撤掉
+    const again = recordVersion(local, 'h', 't', v('新采用', 30))
+    expect(again.tombstones).toBeUndefined()
+    const m2 = mergeRevisionBooks(again, local, 40)
+    expect(m2.book.chapters.h.current.text).toBe('新采用')
+    expect(m2.book.tombstones).toBeUndefined()
+    // 过期墓碑清掉
+    expect(mergeRevisionBooks(local, emptyRevisionBook(), 10 + 31 * 24 * 3600 * 1000).book.tombstones).toBeUndefined()
+    expect(sanitizeRevisionBook({ chapters: {}, tombstones: { a: 1, b: 'x' } }).tombstones).toEqual({ a: 1 })
   })
 
   it('合并：逐章取当前版更新的一份；损坏数据被清洗', () => {
@@ -121,6 +151,20 @@ describe('revisions 信封', () => {
     const pushed = await pushRevisions(ctxOf(io), local, { title: '书' })
     expect(pushed.result).toBe('saved')
     expect(Object.keys(pushed.book.chapters).sort()).toEqual(['a', 'b'])
+  })
+
+  it('取消钉选推送墓碑：另一台设备拉取后也取消，下次打开不会被云端合并回来', async () => {
+    revisionDeps.backend = memRevisionBackend()
+    const { io } = memArtifacts()
+    const T = Date.now()
+    const pinned = recordVersion(emptyRevisionBook(), 'h', 't', v('采用版', T - 1000))
+    await pushRevisions(ctxOf(io), pinned, { title: '书' })
+    const pushed = await saveAndPushRevisions(bookKey, unpinChapter(pinned, 'h', T), { title: '书' }, ctxOf(io))
+    expect(pushed.chapters.h).toBeUndefined()
+    expect((await revisionDeps.backend.load(bookKey))?.tombstones).toEqual({ h: T })
+    // 设备乙本机还留着旧钉选
+    const pulled = await pullRevisions(ctxOf(io), pinned)
+    expect(pulled.status === 'ok' && pulled.book.chapters.h).toBeUndefined()
   })
 
   it('清理：revisions 是登记过的种类；书还在时不列为过时', () => {

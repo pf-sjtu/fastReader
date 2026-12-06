@@ -1,0 +1,50 @@
+{
+  "description": "选区截断契约（truncateSelection）。为免写入长文本，input / expect.text 都写成 [片段, 重复次数] 的序列，测试里展开拼接；字数按 Unicode 码点计。夹具为合成文本，不含真书内容。",
+  "cases": [
+    {
+      "name": "2600 字、句末对齐：截在第 1000 字的句号",
+      "input": [["一二三四五六七八九。", 260]],
+      "expect": { "text": [["一二三四五六七八九。", 100]], "originalLength": 2600, "truncated": true }
+    },
+    {
+      "name": "句末不对齐：退到 1000 字以内最后一个句号",
+      "input": [["甲乙丙丁戊己。", 150]],
+      "expect": { "text": [["甲乙丙丁戊己。", 142]], "originalLength": 1050, "truncated": true }
+    },
+    {
+      "name": "无标点：硬切在 1000 字",
+      "input": [["字", 1200]],
+      "expect": { "text": [["字", 1000]], "originalLength": 1200, "truncated": true }
+    },
+    {
+      "name": "中英混排：英文句点后跟空格也算句末，取最后一个",
+      "input": [["Hello world. 你好世界！", 60]],
+      "expect": { "text": [["Hello world. 你好世界！", 55]], "originalLength": 1080, "truncated": true }
+    },
+    {
+      "name": "英文小数点不算句末：没有句末标点就硬切，去掉尾部空白",
+      "input": [["圆周率约 3.14 ", 100], ["结束", 1]],
+      "expect": { "text": [["圆周率约 3.14 ", 99], ["圆周率约 3.14", 1]], "originalLength": 1002, "truncated": true }
+    },
+    {
+      "name": "恰好 1000 字：不截断",
+      "input": [["字", 999], ["。", 1]],
+      "expect": { "text": [["字", 999], ["。", 1]], "originalLength": 1000, "truncated": false }
+    },
+    {
+      "name": "句末带收尾引号：引号在 1000 字以内时一起留下，在界外时停在句号",
+      "input": [["他说：“好。”", 200]],
+      "expect": { "text": [["他说：“好。”", 142], ["他说：“好。", 1]], "originalLength": 1400, "truncated": true }
+    },
+    {
+      "name": "句末带收尾引号：引号紧跟句号且都在界内",
+      "input": [["你说：“行。”", 140], ["后面还有很多字没有标点", 10]],
+      "expect": { "text": [["你说：“行。”", 140]], "originalLength": 1090, "truncated": true }
+    },
+    {
+      "name": "按码点计字：emoji 不被劈成半个",
+      "input": [["😀", 1001]],
+      "expect": { "text": [["😀", 1000]], "originalLength": 1001, "truncated": true }
+    }
+  ]
+}

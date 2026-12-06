@@ -25,3 +25,11 @@ export function bookIdOf(pathOrName: string): string {
   }
   return `bk_${h.toString(36)}`
 }
+
+/**
+ * 书架条目的云端书目 id：有 `catalogId`（模糊匹配得到的）沿用它，否则按路径算。
+ * 云端封面、标签、书单都用这个 id 指书——别各处再写一遍 `catalogId ?? bookIdOf(path)`。
+ */
+export function bookIdOfEntry(entry: { catalogId?: string; path: string }): string {
+  return entry.catalogId ?? bookIdOf(entry.path)
+}

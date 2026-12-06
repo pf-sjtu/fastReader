@@ -11,7 +11,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { RemarkPlugins } from '@/components/MarkdownCard'
 import { remarkEntityMark } from '@/charts/linking/remarkEntityMark'
 import { remarkNoteMark } from '@/notes/remarkNoteMark'
-import { resolveChapterIndex, visibleNotes, type Note } from '@/notes/notes'
+import { isSourceNote, resolveChapterIndex, visibleNotes, type Note } from '@/notes/notes'
 import { useNotesStore } from '@/notes/notesStore'
 import {
   chapterEntityIds,
@@ -79,6 +79,8 @@ export function useWorkspaceLinking({
   const notesByChapter = useMemo(() => {
     const map = new Map<string, Note[]>()
     for (const n of visibleNotes(notes)) {
+      // 原文笔记画在原文面板里，不进总结的划线
+      if (isSourceNote(n)) continue
       const i = resolveChapterIndex(n, bookSummary.chapters)
       if (i < 0) continue
       const id = bookSummary.chapters[i]?.id

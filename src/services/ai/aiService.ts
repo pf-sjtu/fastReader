@@ -10,6 +10,7 @@ import type {
   Chapter,
   PromptConfig
 } from './types'
+import type { ImageInput } from '../../types/ai'
 import type { MindElixirData } from 'mind-elixir'
 import { expandRichGuide } from '../prompts/richGuide'
 import { stripRichBlocks } from '../../lib/richBlocks'
@@ -41,6 +42,7 @@ import { createAIProvider } from './factory'
 import { RESULT_PREFIX } from '../../utils/resultStatus'
 import { renderPrompt } from '../prompts/render'
 import { splitChapterMeta } from '../prompts/chapterMeta'
+import { renderChapterPrompt } from '../pipeline/bookContext'
 import {
   arrowVars,
   chapterVars,
@@ -288,11 +290,13 @@ export class AIService {
     depth = 0
   ): Promise<string> {
     const budget = this.inputBudget()
-    // 提示词模板本身也占输入：从预算里扣掉模板长度
-    const room = budget ? Math.max(budget - basePrompt.length, 1000) : undefined
+    // 书级上下文快照（开关开启时才有）：分段总结的每一段都带同一快照
+    const block = opts?.bookContext
+    // 提示词模板本身也占输入：从预算里扣掉模板长度（含快照块）
+    const room = budget ? Math.max(budget - basePrompt.length - (block?.length ?? 0), 1000) : undefined
     // 到达递归上限时不再切分，交给服务商（超窗会报错，由上层计为失败章节）
     if (!room || chapterContent.length <= room || depth >= MAX_SEGMENT_DEPTH) {
-      return this.generateContent(renderPrompt(basePrompt, chapterVars(chapterTitle, chapterContent)), outputLanguage, opts)
+      return this.generateContent(renderChapterPrompt(basePrompt, chapterVars(chapterTitle, chapterContent), block), outputLanguage, opts)
     }
 
     const parts = splitByBudget(chapterContent, room)
@@ -300,7 +304,7 @@ export class AIService {
     const partials: string[] = []
     for (let i = 0; i < parts.length; i++) {
       const title = `${chapterTitle}（第 ${i + 1}/${parts.length} 部分）`
-      const partial = await this.generateContent(renderPrompt(basePrompt, chapterVars(title, parts[i])), outputLanguage, opts)
+      const partial = await this.generateContent(renderChapterPrompt(basePrompt, chapterVars(title, parts[i]), block), outputLanguage, opts)
       partials.push(stripRichBlocks(splitChapterMeta(partial).text))
     }
     // 合并：把分段总结当作「章节内容」再走一次同一提示词，保证输出格式与普通章节一致。
@@ -580,6 +584,15 @@ export class AIService {
     } catch {
       return []
     }
+  }
+
+  /**
+   * 扫描页识别（add-scanned-pdf-ocr）：一张页图 + 识别提示词，返回转写文本。
+   * 不参与请求去重（每页内容不同）；不加语言指令（逐字转写，不翻译）。用量照常经 onUsage 上报。
+   */
+  async recognizePageImage(prompt: string, image: ImageInput, opts?: AICallOptions): Promise<string> {
+    const response = await this.createProvider().generateContent({ prompt, images: [image] }, opts)
+    return response.content
   }
 
   /**

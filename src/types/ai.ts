@@ -34,6 +34,8 @@ export interface ProviderModelMeta {
   temperature?: boolean
   /** 支持 OpenAI 风格的 reasoning_effort 参数（来源：OpenRouter supported_parameters） */
   reasoningEffort?: boolean
+  /** 接受图片输入（models.dev modalities.input / OpenRouter input_modalities / LiteLLM supports_vision）；缺省 = 未知 */
+  vision?: boolean
 }
 
 /**
@@ -128,6 +130,8 @@ export interface AIProviderConfig {
   supportsTemperature?: boolean
   /** 目录明确标注不是推理模型（meta.reasoning === false）时为 false：不发思考强度参数 */
   supportsReasoning?: boolean
+  /** 目录明确标注的图片输入能力；缺省 = 未知（扫描件识别据此决定入口） */
+  supportsVision?: boolean
   proxyUrl?: string
   proxyEnabled?: boolean
   /** 历史字段：旧配置的附加项，导入时忽略 */
@@ -191,6 +195,14 @@ export interface GenerateContentRequest {
   outputLanguage?: SupportedLanguage
   /** 格式化输出：有 schema = 上游结构化输出（json_schema）；无 schema = 仅要求合法 JSON。不认识的上游会逐档降级 */
   format?: StructuredFormat
+  /** 图片输入（扫描页识别）：各 provider 按自己的协议编码，跟在用户提示之后 */
+  images?: ImageInput[]
+}
+
+/** 一张随请求发送的图片：base64 不带 data: 前缀 */
+export interface ImageInput {
+  mime: 'image/jpeg' | 'image/png'
+  base64: string
 }
 
 /** 结构化输出的格式声明（见 services/ai/structured.ts） */

@@ -10,7 +10,7 @@ import { extractBookMeta, type BookMeta } from './bookMeta'
 import { makeThumb, pdfFirstPageThumb } from './coverThumb'
 import { titleFromPath } from './libraryIndex'
 import { recordMetadataBatch, type LibraryIO } from './libraryService'
-import { bookIdOf } from './bookId'
+import { bookIdOfEntry } from './bookId'
 import { uploadCover, type CoverMeta } from './cloudCovers'
 import { buildCatalogMeta } from './cloudCatalog'
 import type { LibraryEntry, LibraryIndex } from './types'
@@ -103,7 +103,7 @@ export async function fillLibraryMetadata(io: LibraryIO, entries: readonly Libra
       const { meta, thumb } = await inspect(buf, e.path)
       let coverKey: string | undefined
       // 模糊匹配到的条目带 catalogId：沿用它，不能按路径重新算（否则会在云端另起一条重复记录）
-      const id = e.catalogId ?? bookIdOf(e.path)
+      const id = bookIdOfEntry(e)
       if (thumb) {
         coverKey = id
         await io.putLocalCover(id, thumb)

@@ -31,12 +31,22 @@ export interface RunEstimate {
   /** 价格未知时 costRMB/costUSD 为 null，界面只显示 token */
   costUSD: number | null
   costRMB: number | null
+  /** 书级上下文快照带来的输入增量（已计入 inputTokens；开关关闭时不出现）。不计服务商提示词缓存折扣 */
+  bookContextTokens?: number
+  /** 首次开启书级快照要额外处理的种子章（不在本次选章里）：目录序号与输入 + 输出 token（已计入总数） */
+  bookContextSeeds?: { positions: number[]; tokens: number }
 }
 
-export function estimateRun(contents: readonly string[], model: string | undefined): RunEstimate {
+export function estimateRun(
+  contents: readonly string[],
+  model: string | undefined,
+  extra?: { bookContextTokens?: number }
+): RunEstimate {
   const chars = contents.reduce((n, c) => n + c.length, 0)
-  const inputTokens = contents.reduce((n, c) => n + estimateTokens(c), 0)
-  const outputTokens = Math.round(inputTokens * OUTPUT_RATIO)
+  const contextTokens = extra?.bookContextTokens ?? 0
+  const inputTokens = contents.reduce((n, c) => n + estimateTokens(c), 0) + contextTokens
+  // 输出按正文估：快照只是参考信息，不会让总结变长
+  const outputTokens = Math.round((inputTokens - contextTokens) * OUTPUT_RATIO)
   const cost = model ? calculateCost(model, inputTokens, outputTokens) : null
   return {
     chapters: contents.length,
@@ -45,6 +55,7 @@ export function estimateRun(contents: readonly string[], model: string | undefin
     outputTokens,
     costUSD: cost?.pricingKnown ? cost.costUSD : null,
     costRMB: cost?.pricingKnown ? cost.costRMB : null,
+    ...(extra?.bookContextTokens !== undefined ? { bookContextTokens: contextTokens } : {}),
   }
 }
 

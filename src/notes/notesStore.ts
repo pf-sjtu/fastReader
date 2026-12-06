@@ -16,10 +16,11 @@ import { cloudCacheService } from '@/services/cloudCacheService'
 import { webdavService } from '@/services/webdavService'
 import { logger } from '@/lib/logger'
 import {
-  NOTES_VERSION,
+  NOTES_MAX_VERSION,
   markDeleted,
   mergeNotes,
   notesEqual,
+  notesFileOf,
   sanitizeNotes,
   visibleNotes,
   type Note,
@@ -60,7 +61,7 @@ export interface NotesArtifactsOptions {
 const DEFAULT_SYNC_PATH = '/fastReader'
 const readableNotes = (data: unknown): data is NotesFile => {
   const file = data as Partial<NotesFile> | null
-  return !!file && typeof file.version === 'number' && file.version <= NOTES_VERSION && Array.isArray(file.notes)
+  return !!file && typeof file.version === 'number' && file.version <= NOTES_MAX_VERSION && Array.isArray(file.notes)
 }
 
 /** 人可读副本文件名：`{stem}-笔记.json`，与 `{名}-完整摘要.md` 同层，便于在网盘里直接翻 */
@@ -140,7 +141,8 @@ export function createNotesArtifacts(opts?: NotesArtifactsOptions): NotesArtifac
         if (known?.status === 'ok' && !readableNotes(remote)) return false
         const remoteNotes = remote ? sanitizeNotes(remote, notesDeps.now()) : null
         const merged = remoteNotes ? mergeNotes(file.notes, remoteNotes, notesDeps.now()) : file.notes
-        const data: NotesFile = { version: NOTES_VERSION, notes: merged }
+        // 含原文笔记（含墓碑）才升到 v3：旧客户端读到会只读，不会把原文笔记抹成总结笔记
+        const data: NotesFile = notesFileOf(merged)
         if (remoteNotes && notesEqual(merged, remoteNotes)) return data
         const result = await writeArtifact(envelope(data), ctx, known)
         if (result === 'conflict') continue
@@ -149,7 +151,7 @@ export function createNotesArtifacts(opts?: NotesArtifactsOptions): NotesArtifac
           return false
         }
         const copyPath = `${ctx.syncPath.replace(/\/+$/, '')}/${notesCopyName(title, author)}`
-        const ok = await writeText(copyPath, JSON.stringify({ version: NOTES_VERSION, notes: visibleNotes(merged) }),
+        const ok = await writeText(copyPath, JSON.stringify(notesFileOf(visibleNotes(merged))),
           target ? await webdavTargetToken(target) : undefined)
         if (!ok) logger.warn('[notes] 人可读副本写入失败', copyPath)
         return ctx.io.readVersion ? data : true
@@ -183,7 +185,7 @@ export const notesDeps: {
 export const notesKeyOf = (book: { title?: string; author?: string }) => `notes:${book.title ?? ''}|${book.author ?? ''}`
 
 const outbox = createArtifactOutbox<Note[]>('notes', NOTES_SYNC_DEBOUNCE_MS, () => notesDeps.artifacts === defaultArtifacts, async (key, notes) => {
-  const result = await notesDeps.artifacts.save(bookKeyOfNotesKey(key), { version: NOTES_VERSION, notes })
+  const result = await notesDeps.artifacts.save(bookKeyOfNotesKey(key), notesFileOf(notes))
   const state = useNotesStore.getState()
   if (state.bookKey === key && state.sync !== 'newer') {
     if (!result || notesEqual(state.allNotes, notes)) useNotesStore.setState({ sync: result ? 'synced' : 'offline' })
@@ -193,7 +195,7 @@ const outbox = createArtifactOutbox<Note[]>('notes', NOTES_SYNC_DEBOUNCE_MS, () 
     const local = state.bookKey === key ? state.allNotes : sanitizeNotes(await notesDeps.backend.load(key), now)
     const merged = mergeNotes(local, result.notes, now)
     if (state.bookKey === key && !notesEqual(merged, local)) useNotesStore.setState({ allNotes: merged, notes: visibleNotes(merged) })
-    if (!notesEqual(merged, local)) await notesDeps.backend.save(key, { version: NOTES_VERSION, notes: merged })
+    if (!notesEqual(merged, local)) await notesDeps.backend.save(key, notesFileOf(merged))
   }
   return !!result
 })
@@ -219,7 +221,7 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
   /** 本机立即写（spec：先写本机）。失败只 warn：离线是常态，不能打断编辑 */
   const persistLocal = (key: string, notes: Note[]) => {
     void notesDeps.backend
-      .save(key, { version: NOTES_VERSION, notes })
+      .save(key, notesFileOf(notes))
       .catch((e) => logger.warn('[notes] 本机保存失败', key, e))
   }
 

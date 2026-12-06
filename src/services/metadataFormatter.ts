@@ -5,6 +5,7 @@
 
 import type { ProcessingMetadata } from './cloudCacheService'
 import { isFailedText, isPlaceholderText } from '../utils/resultStatus'
+import { scanUnifiedMarkdown } from './unifiedMdScan'
 
 // 默认汇率（USD -> CNY）
 const DEFAULT_EXCHANGE_RATE = 7.0
@@ -606,56 +607,36 @@ export function parseUnifiedMarkdown(content: string): {
     chapters: []
   }
 
-  // 解析书名（一级标题）
-  const titleMatch = cleanContent.match(/^#\s+(.+)$/m)
-  if (titleMatch) {
-    data.title = titleMatch[1].trim()
-  }
+  // 结构扫描（unifiedMdScan）：跳过围栏代码块；全书级段落只认已知二级标题；
+  // 章节只在「## 章节摘要」段内按恰好三个 # 的行切分——总结里的 `#### 小节`、html / css 块里的 `#app{}` 都是正文
+  const scan = scanUnifiedMarkdown(cleanContent)
+  const bodyOf = (s: { body: { start: number; end: number } } | undefined) =>
+    s ? cleanContent.slice(s.body.start, s.body.end) : undefined
 
-  // 解析作者
-  const authorMatch = cleanContent.match(/\*\*作者\*\*:\s*(.+)$/m)
+  // 解析书名（一级标题）
+  if (scan.title) data.title = scan.title
+
+  // 解析作者（书名与第一个段落之间）
+  const firstSection = Math.min(...Object.values(scan.sections).map((s) => s!.block.start), cleanContent.length)
+  const authorMatch = cleanContent.slice(0, firstSection).match(/\*\*作者\*\*:\s*(.+)$/m)
   if (authorMatch) {
     data.author = authorMatch[1].trim()
   }
 
-  // 顶层区块：仅在「标准二级标题」处切分，避免全书总结正文里的 ## 一、… 被误切
-  // 注意：中文后勿用 \b（JS 的 \b 只认 [A-Za-z0-9_]，对中文标题会失效）
-  const SECTION_STOP = String.raw`\n##[ \t]+(?:全书总结|章节关联分析|关键图表|章节摘要)(?:\s|$)`
-
-  // 解析全书总结
-  const overallSummaryMatch = cleanContent.match(
-    new RegExp(String.raw`##[ \t]+全书总结\s*\n+([\s\S]*?)(?=${SECTION_STOP}|$)`)
-  )
-  if (overallSummaryMatch) {
-    data.overallSummary = overallSummaryMatch[1].trim()
-  }
-
-  // 解析章节关联分析
-  const connectionsMatch = cleanContent.match(
-    new RegExp(String.raw`##[ \t]+章节关联分析\s*\n+([\s\S]*?)(?=${SECTION_STOP}|$)`)
-  )
-  if (connectionsMatch) {
-    data.connections = connectionsMatch[1].trim()
-  }
+  const overall = bodyOf(scan.sections['全书总结'])
+  if (overall !== undefined) data.overallSummary = overall
+  const connections = bodyOf(scan.sections['章节关联分析'])
+  if (connections !== undefined) data.connections = connections
 
   // 解析关键图表（## 关键图表 下 fenced json，或区块内裸 JSON）
   data.charts = extractChartsFromMarkdown(cleanContent)
 
-  // 解析章节摘要（从 ## 章节摘要 到文件末尾或下一个一级/二级标题）
-  const chaptersSectionMatch = cleanContent.match(/##\s+章节摘要\n\n([\s\S]*$)/)
-  if (chaptersSectionMatch) {
-    const chaptersContent = chaptersSectionMatch[1]
-    
-    // 匹配各章节（### 标题）
-    const chapterRegex = /###\s+(.+?)\n\n([\s\S]*?)(?=\n###|\n##|\n#|$)/g
-    let match
-    while ((match = chapterRegex.exec(chaptersContent)) !== null) {
-      data.chapters.push({
-        id: `chapter-${data.chapters.length + 1}`,
-        title: match[1].trim(),
-        summary: match[2].trim()
-      })
-    }
+  for (const ch of scan.chapters) {
+    data.chapters.push({
+      id: `chapter-${data.chapters.length + 1}`,
+      title: ch.title,
+      summary: cleanContent.slice(ch.body.start, ch.body.end),
+    })
   }
 
   return { metadata, data }

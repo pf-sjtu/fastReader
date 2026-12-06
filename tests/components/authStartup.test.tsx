@@ -54,7 +54,7 @@ describe('认证后的共享状态启动', () => {
     vi.spyOn(sharedApi, 'getState').mockResolvedValue({
       initialized: false,
       sections: {},
-      missing: ['ai', 'processing', 'webdav', 'prompts', 'history', 'batch', 'usage', 'modelQuirks'],
+      missing: ['ai', 'processing', 'webdav', 'prompts', 'history', 'batch', 'usage', 'modelQuirks', 'collections'],
     })
 
     view = mount(<AuthGate><div data-app-ready /></AuthGate>)

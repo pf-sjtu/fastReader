@@ -13,7 +13,8 @@ interface Props {
 /** 对照栏「原文」页签的非就绪呈现：加载中 / 不可用（原因 + 重试）/ 未映射 */
 export function SourceStatusPanel({ kind, reason, onRetry }: Props) {
   const { t } = useTranslation()
-  const canRetry = kind === 'unavailable' && !!onRetry && reason !== 'no-source-path'
+  // 没有路径、扫描件待识别：重试不会有不同结果
+  const canRetry = kind === 'unavailable' && !!onRetry && reason !== 'no-source-path' && reason !== 'scanned-needs-ocr'
   return (
     <div role="status" className="flex flex-col items-center gap-3 px-4 py-10 text-center text-muted-foreground">
       {kind === 'loading' && <Loader2 className="size-5 animate-spin" aria-hidden />}

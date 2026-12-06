@@ -80,8 +80,19 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
    * 生成内容（带重试逻辑）
    */
   async generateContent(request: GenerateContentRequest, opts?: AICallOptions): Promise<AIGenerateResult> {
+    let attempt = 0
     const result = await this.executeWithRetry(
-      () => this.doGenerateContent(request, opts),
+      () => {
+        // 整请求重试：通知流式预览清空重来（只用于呈现，回调抛错吞掉）
+        if (++attempt > 1 && opts?.onRetry) {
+          try {
+            opts.onRetry(attempt)
+          } catch {
+            /* 呈现层的错误不影响请求 */
+          }
+        }
+        return this.doGenerateContent(request, opts)
+      },
       '内容生成',
       {
         provider: this.type,

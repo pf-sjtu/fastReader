@@ -1,0 +1,19 @@
+{
+  "$comment": "书内搜索的匹配夹具：text 是被搜文本，hits 是命中区间在原文里切出的文字（按起点排序、重叠合并后）；null 表示该块不命中。ignorePunct 缺省为 false。",
+  "cases": [
+    { "name": "全角字母匹配半角查询", "query": "ai", "text": "本章讨论ＡＩ与社会。", "hits": ["ＡＩ"] },
+    { "name": "半角字母匹配全角文本的大小写", "query": "AI", "text": "reading ai today", "hits": ["ai"] },
+    { "name": "全角数字", "query": "2024", "text": "２０２４年发布", "hits": ["２０２４"] },
+    { "name": "换行与多空格视为一个空格", "query": "hello world", "text": "say hello\n\n   world now", "hits": ["hello", "world"] },
+    { "name": "多词必须同块内都出现", "query": "张衡 地动仪", "text": "张衡发明了地动仪。", "hits": ["张衡", "地动仪"] },
+    { "name": "多词缺一个就不命中", "query": "张衡 浑天仪", "text": "张衡发明了地动仪。", "hits": null },
+    { "name": "同一词多次出现", "query": "张衡", "text": "张衡生于南阳，张衡擅长天文。", "hits": ["张衡", "张衡"] },
+    { "name": "默认模式下标点不同则不命中", "query": "人工智能", "text": "人工·智能的兴起", "hits": null },
+    { "name": "忽略标点：中点", "query": "人工智能", "text": "人工·智能的兴起", "ignorePunct": true, "hits": ["人工·智能"] },
+    { "name": "忽略标点：查询里带标点", "query": "人工·智能", "text": "人工智能的兴起", "ignorePunct": true, "hits": ["人工智能"] },
+    { "name": "忽略标点：空格也丢", "query": "hello world", "text": "Hello, World!", "ignorePunct": true, "hits": ["Hello", "World"] },
+    { "name": "拉丁词内部的子串也命中", "query": "ell", "text": "Hello", "hits": ["ell"] },
+    { "name": "表情等代理对不被截断", "query": "苹果", "text": "😀苹果😀", "hits": ["苹果"] },
+    { "name": "全角标点折叠后可被半角查询命中", "query": "a,b", "text": "a，b", "hits": ["a，b"] }
+  ]
+}

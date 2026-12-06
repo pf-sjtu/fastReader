@@ -24,7 +24,7 @@ describe('分词夹具', () => {
 describe('倒排表与查询', () => {
   const text = ['甲乙丙丁戊己庚辛壬癸子丑寅卯', '青石渡口的船夫', '船夫船夫说话', '与本题无关的一段'].join('\n')
 
-  it('只存倒排与块长：块号 + 词频；词项排序存放（不能按出现顺序串回正文），不长于 8 字', () => {
+  it('只存倒排与块长：块号 + 词频；词项排序存放（存储里不出现成段正文字符串），不长于 8 字', () => {
     const idx = buildChapterIndex(text)
     expect(Array.from(idx.blockLens)).toEqual(splitBlocks(text).map((b) => b.length))
     const terms = termList(idx)

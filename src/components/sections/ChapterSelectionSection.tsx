@@ -12,7 +12,8 @@ import { toast } from 'sonner'
 import { useConfigStore } from '@/stores/configStore'
 import type { ChapterData } from '@/services/epubProcessor'
 import { memo, useState, useMemo } from 'react'
-import { estimateRun } from '@/services/runEstimate'
+import { useBookContextEstimate } from '@/hooks/useBookContextEstimate'
+import { BookContextRebillDialog } from './BookContextRebillDialog'
 import type { PreflightState } from '@/hooks/useBookFile'
 import { usePreflightExcluded } from '@/hooks/usePreflight'
 import { ChapterFlags, PreflightConfirmDialog, PreflightSummary } from './PreflightPanel'
@@ -35,6 +36,12 @@ interface ChapterSelectionSectionProps {
   onCustomPromptChange: (value: string) => void
   onViewChapterContent: (chapter: ChapterData) => void
   onStartProcessing: () => void
+  /** 这本书已有处理结果（云端摘要存在）：书级快照开启时开跑前提示会重新计费 */
+  hasExistingResult?: boolean
+  /** 本机是否有该书的章节总结缓存（书级快照开启时才查） */
+  checkLocalResult?: () => Promise<boolean>
+  /** 本书在当前配置下是否已有冻结的书级快照（预估是否要计入首次冻结的种子章） */
+  probeFrozen?: () => Promise<boolean>
 }
 
 export const ChapterSelectionSection = memo(function ChapterSelectionSection({
@@ -50,7 +57,10 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
   onSetSelection,
   onCustomPromptChange,
   onViewChapterContent,
-  onStartProcessing
+  onStartProcessing,
+  hasExistingResult = false,
+  checkLocalResult,
+  probeFrozen
 }: ChapterSelectionSectionProps) {
   const { t } = useTranslation()
   // 密钥只在服务端：这里看「当前模型是否有可用凭据」，而不是明文 apiKey
@@ -65,10 +75,15 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
   const [endChapterId, setEndChapterId] = useState<string>('')
   const [confirmOpen, setConfirmOpen] = useState(false)
 
-  const estimate = useMemo(
-    () => estimateRun(extractedChapters.filter(c => selectedChapters.has(c.id)).map(c => c.content ?? ''), model),
-    [extractedChapters, selectedChapters, model]
-  )
+  // 书级上下文快照开启时：预估单列快照增量；对已有结果的书开跑前确认会重新计费
+  const [rebillOpen, setRebillOpen] = useState(false)
+  const { estimate, bookContextOn } = useBookContextEstimate({ extractedChapters, selectedChapters, bookData, model, customPrompt, probeFrozen })
+  // 已有结果 = 云端有摘要，或本机有本书的章节总结条目（只枚举键，零费用）
+  const startOrConfirmRebill = async () => {
+    const existing = bookContextOn && (hasExistingResult || (await checkLocalResult?.().catch(() => false)))
+    if (existing) setRebillOpen(true)
+    else onStartProcessing()
+  }
 
   const preflightExcluded = usePreflightExcluded(preflight, extractedChapters, selectedChapters, model)
 
@@ -184,7 +199,7 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
       setConfirmOpen(true)
       return
     }
-    onStartProcessing()
+    void startOrConfirmRebill()
   }
 
   return (
@@ -392,8 +407,9 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
           open={confirmOpen}
           onOpenChange={setConfirmOpen}
           findings={preflight?.report?.findings.filter(f => f.severity === 'block') ?? []}
-          onConfirm={onStartProcessing}
+          onConfirm={() => void startOrConfirmRebill()}
         />
+        <BookContextRebillDialog open={rebillOpen} onOpenChange={setRebillOpen} estimate={estimate} onConfirm={onStartProcessing} />
       </CardContent>
     </Card>
   )

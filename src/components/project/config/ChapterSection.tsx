@@ -143,6 +143,22 @@ export function ChapterSection({ processing }: { processing: boolean }) {
         </div>
       </div>
 
+      {/* 书级上下文快照：默认关闭；开启会改变章节提示词与缓存键，已处理的书重跑会重新计费 */}
+      <div className="flex items-center justify-between gap-3 p-3 bg-muted rounded-lg border">
+        <div className="space-y-1 min-w-0">
+          <Label htmlFor="book-context-snapshot" className="text-sm font-medium">
+            {t('config.bookContextSnapshot')}
+          </Label>
+          <p className="text-xs text-muted-foreground">{t('config.bookContextSnapshotDescription')}</p>
+        </div>
+        <Switch
+          id="book-context-snapshot"
+          checked={opts.bookContextSnapshot === true}
+          onCheckedChange={(v) => s().updateProcessingOptions({ bookContextSnapshot: v })}
+          disabled={processing}
+        />
+      </div>
+
       <div className="space-y-4 p-4 bg-muted rounded-lg border">
         <div className="flex items-center gap-2 mb-3">
           <Settings className="h-4 w-4" />

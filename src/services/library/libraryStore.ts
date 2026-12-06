@@ -13,7 +13,7 @@ import { useConfigStore } from '@/stores/configStore'
 import { adoptCloudCovers, persistIndex, rebuildLibrary, recordMetadataBatch, recordOpened, recordProgressByFileName, recordStatusByFileName, recordStudyFp, recordStudyFpByKey, refreshLibrary } from './libraryService'
 import { emptyIndex, migrateIndex, patchEntry } from './libraryIndex'
 import { fillLibraryMetadata, inspectBook, type FillResult } from './libraryFill'
-import { bookIdOf } from './bookId'
+import { bookIdOf, bookIdOfEntry } from './bookId'
 import { buildCatalogMeta, buildShelf, findRealEntry, isCatalogFile } from './cloudCatalog'
 import { deleteCovers, fetchCoverIndex, isCloudCoverKey, uploadCover, type CoverIndex, type CoverItem } from './cloudCovers'
 import type { BookStatus, LibraryEntry, LibraryIndex } from './types'
@@ -271,7 +271,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
   contributeOpened: async (entry, file) => {
     const io = createLibraryIO()
     if (!io) return
-    const id = entry.catalogId ?? bookIdOf(entry.path)
+    const id = bookIdOfEntry(entry)
     const item = get().catalog[id]
     // 书变了（大小和云端记录不一致）→ 重新提取；信息不全（缺封面 / 分类 / 文件名）→ 补齐；否则什么都不用做
     // 与别的书共用同一个云端 id（X.epub / X.pdf）而云端记的是另一个文件：既不是「换书」也不该去改它，别互相覆盖

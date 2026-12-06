@@ -420,6 +420,15 @@ describe('PdfProcessor 章节识别', () => {
     expect(pages[0].textContent).toBe('页文本')
     await expect(processor.getChapterPages(pdfDoc as never, { id: '1', title: 't', content: '' })).resolves.toEqual([])
 
+    // 文本层用：保留页面对象 / 文本内容 / viewport，提取出的正文字符串不变（章节缓存键不受影响）
+    const p = page('页文本')
+    const one = await processor.getPageContent({ getPage: vi.fn().mockResolvedValue(p) } as never, 1)
+    expect(one.textContent).toBe('页文本')
+    expect(one.pdfPage).toBe(p)
+    expect(one.pdfText).toEqual({ items: [{ str: '页文本' }] })
+    expect(p.getViewport).toHaveBeenCalledWith({ scale: 1.5 })
+    expect(one.viewport).toBeTruthy()
+
     pdfDoc.getPage.mockRejectedValueOnce(new Error('bad'))
     await expect(processor.getPageContent(pdfDoc as never, 9)).resolves.toEqual({ textContent: '' })
   })

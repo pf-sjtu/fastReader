@@ -1,0 +1,16 @@
+{
+  "files": [
+    {
+      "path": "富内容测试/富内容测试.md",
+      "text": "---\ntitle: \"富内容测试\"\nchapters: 2\nexported_at: \"2026-12-05T10:00:00+08:00\"\ntags: [\"juhua/book\"]\n---\n\n# 富内容测试\n\n## 章节目录\n\n1. [[01 富内容|富内容]]\n2. [[02 截断章|截断章]]\n"
+    },
+    {
+      "path": "富内容测试/章节/01 富内容.md",
+      "text": "---\ntitle: \"富内容\"\nbook: \"[[富内容测试]]\"\nchapter_index: 1\ntags: [\"juhua/chapter\"]\n---\n\n# 富内容\n\n前文。\n\n```mermaid\ngraph LR\n  A --> B\n```\n\n1. **一** — 先做\n2. **二**\n\n交互内容，仅在线可用\n\n后文。\n"
+    },
+    {
+      "path": "富内容测试/章节/02 截断章.md",
+      "text": "---\ntitle: \"截断章\"\nbook: \"[[富内容测试]]\"\nchapter_index: 2\ntags: [\"juhua/chapter\"]\n---\n\n# 截断章\n\n开头。\n\n````\n```genui\n{\"type\":\"steps\",\"items\":[\n````\n"
+    }
+  ]
+}

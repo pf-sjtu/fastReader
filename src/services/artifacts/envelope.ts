@@ -20,8 +20,11 @@ export const ARTIFACT_SCHEMA = 2
 /** 信封都放同步目录下的隐藏目录，不与书籍文件、`{名}-完整摘要.md` 混在一起 */
 export const ARTIFACT_DIR = '.juhua/books'
 
-/** `revisions`：各章「当前采用版 + 上一版」（单章重生成，`inputsFp` 恒为空串，不判过时） */
-export type ArtifactKind = 'study' | 'quiz' | 'notes' | 'revisions'
+/**
+ * `revisions`：各章「当前采用版 + 上一版」（单章重生成，`inputsFp` 恒为空串，不判过时）
+ * `ocr`：扫描版 PDF 逐页识别文本，`inputsFp` = 不含修改时间的文件内容指纹（与总结无关，不判过时）
+ */
+export type ArtifactKind = 'study' | 'quiz' | 'notes' | 'revisions' | 'ocr'
 
 export interface ArtifactEnvelope<T = unknown> {
   /** 格式版本；读到更高的版本只读不写 */

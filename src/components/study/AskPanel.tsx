@@ -14,7 +14,9 @@ import { useConfigStore } from '@/stores/configStore'
 import type { BookSummary } from '@/types/book'
 import type { TraceSourceProps } from '@/components/workspace/useSummaryTraceback'
 import type { BookTextIndexState } from '@/hooks/useBookTextIndex'
+import { resolveSelectionMaterial, selectionQuestion } from '@/study/selectionAsk'
 import { AskAnswer } from './AskAnswer'
+import { AskAttachment, AskLiveAnswer, SelectionQuote } from './AskSelectionParts'
 import { AskBasisNote } from './AskBasisNote'
 import { ChapterPeek } from './ChapterPeek'
 import { RunEstimateLine } from './RunEstimateLine'
@@ -34,10 +36,26 @@ interface Props {
  */
 export function AskPanel({ bookSummary, onJumpChapter, trace, textIndex }: Props) {
   const { t } = useTranslation()
-  const { chat, running, ask, clearChat, cancelAsk } = useStudyStore()
+  const { chat, running, ask, clearChat, cancelAsk, askDraft, clearAskSelection } = useStudyStore()
   const model = useConfigStore((s) => s.aiConfig.model)
   const [text, setText] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const selection = askDraft?.selection ?? null
+
+  // 选区工具条「问 AI / 解释」：预填（问 AI 为空）并聚焦输入框，不发送
+  const draftSeq = askDraft?.seq
+  useEffect(() => {
+    if (draftSeq === undefined) return
+    setText(useStudyStore.getState().askDraft?.prefill ?? '')
+    inputRef.current?.focus()
+  }, [draftSeq])
+
+  // 选区的强制材料：发送与预估同一份
+  const selectionMaterial = useMemo(
+    () => (selection ? resolveSelectionMaterial(selection, { chapters: bookSummary.chapters, sources: trace?.sources, mappings: trace?.mappings }) : null),
+    [selection, bookSummary.chapters, trace?.sources, trace?.mappings]
+  )
   const titleOf = (id: string) => bookSummary.chapters.find((c) => c.id === id)?.title ?? id
 
   // 原文就绪才给原文检索能力；否则 ask 退回只用总结（答案旁标「仅依据总结」）
@@ -53,9 +71,9 @@ export function AskPanel({ bookSummary, onJumpChapter, trace, textIndex }: Props
   const draft = useDeferredValue(text.trim())
   const estimate = useMemo(() => {
     if (!draft) return null
-    const m = buildAskMaterials(askMaterialsInput(bookSummary, draft, chat, grounding))
-    return estimateRun([getAskBookPrompt(), m.overall, m.excerpts, m.context, m.history, draft], model)
-  }, [draft, bookSummary, chat, grounding, model])
+    const m = buildAskMaterials(askMaterialsInput(bookSummary, draft, chat, grounding, selectionMaterial))
+    return estimateRun([getAskBookPrompt(), m.overall, m.excerpts, m.context, m.history, selectionQuestion(draft, selection)], model)
+  }, [draft, bookSummary, chat, grounding, model, selection, selectionMaterial])
 
   // 新回答出现时滚到底（尊重 reduced-motion：不用平滑滚动）
   useEffect(() => {
@@ -66,7 +84,8 @@ export function AskPanel({ bookSummary, onJumpChapter, trace, textIndex }: Props
     const q = text.trim()
     if (!q || running.ask) return
     setText('')
-    void ask(bookSummary, q, grounding)
+    void ask(bookSummary, q, grounding, selection && selectionMaterial ? { selection, material: selectionMaterial } : null)
+    clearAskSelection()
   }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Enter 发送；Shift+Enter 换行；输入法组字中不发送
@@ -96,13 +115,15 @@ export function AskPanel({ bookSummary, onJumpChapter, trace, textIndex }: Props
           const cited = extractSourceCitations(turn.answer ?? '', snippets.length).map((n) => snippets[n - 1])
           return (
             <li key={turn.id} className="space-y-1.5">
-              <p className="ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-sm bg-primary px-3 py-1.5 text-sm text-primary-foreground">{turn.question}</p>
-              <div className={cn('max-w-[95%] rounded-2xl rounded-bl-sm border bg-card px-3 py-2 text-sm leading-relaxed', turn.error && 'border-destructive-border')}>
+              <div className="ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-sm bg-primary px-3 py-1.5 text-sm text-primary-foreground">
+                {turn.selection && <SelectionQuote selection={turn.selection} />}
+                <p>{turn.question}</p>
+              </div>
+              <div className={cn('max-w-[95%] rounded-2xl rounded-bl-sm border bg-card px-3 py-2 text-sm leading-relaxed', turn.error && turn.error !== 'aborted' && 'border-destructive-border')}>
                 {turn.pending ? (
-                  <span className="flex items-center gap-2 text-muted-foreground">
-                    <Loader2 className="size-3.5 animate-spin" />
-                    {t('study.ask.thinking')}
-                  </span>
+                  <AskLiveAnswer partial={turn.partial} retrying={turn.retrying} chapters={bookSummary.chapters} onJumpChapter={onJumpChapter} />
+                ) : turn.error === 'aborted' && turn.partial ? (
+                  <AskLiveAnswer partial={turn.partial} aborted chapters={bookSummary.chapters} onJumpChapter={onJumpChapter} />
                 ) : turn.error ? (
                   <span className="text-destructive">{turn.error === 'aborted' ? t('study.ask.aborted') : t('study.failed', { error: turn.error })}</span>
                 ) : (
@@ -142,9 +163,11 @@ export function AskPanel({ bookSummary, onJumpChapter, trace, textIndex }: Props
       </ol>
 
       <div className="sticky bottom-0 space-y-1 bg-background/90 pt-1 backdrop-blur">
+        {selection && <AskAttachment selection={selection} onRemove={clearAskSelection} />}
         {estimate && <RunEstimateLine tokens={estimate.inputTokens + estimate.outputTokens} costRMB={estimate.costRMB} />}
         <div className="flex items-end gap-2">
           <Textarea
+            ref={inputRef}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}

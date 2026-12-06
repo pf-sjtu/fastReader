@@ -14,7 +14,8 @@ export class OllamaProvider extends BaseAIProvider {
   readonly type = 'ollama' as const
   readonly name = 'Ollama'
   readonly supportsSystemPrompt = true
-  readonly supportsStreaming = false
+  /** 能经 onDelta 向上暴露增量（请求本身一直是流式的） */
+  readonly supportsStreaming = true
 
   protected getDefaultModel(): string {
     return 'llama2'
@@ -36,9 +37,9 @@ export class OllamaProvider extends BaseAIProvider {
     request: GenerateContentRequest,
     opts?: AICallOptions
   ): Promise<AIGenerateResult> {
-    const { prompt, systemPrompt, temperature, format } = request
+    const { prompt, systemPrompt, temperature, format, images } = request
 
-    const messages: Array<{ role: 'system' | 'user'; content: string }> = []
+    const messages: Array<{ role: 'system' | 'user'; content: string; images?: string[] }> = []
 
     if (systemPrompt && this.supportsSystemPrompt) {
       messages.push({
@@ -49,7 +50,9 @@ export class OllamaProvider extends BaseAIProvider {
 
     messages.push({
       role: 'user',
-      content: prompt
+      content: prompt,
+      // Ollama /api/chat：图片是 message 上的 base64 数组
+      ...(images?.length ? { images: images.map((img) => img.base64) } : {}),
     })
 
     const requestHeaders: Record<string, string> = {
@@ -125,7 +128,7 @@ export class OllamaProvider extends BaseAIProvider {
         finishReason: data.done_reason ?? (data.done ? 'stop' : undefined),
       }
     }
-    const stream = await parseOllamaStream(response)
+    const stream = await parseOllamaStream(response, opts?.onDelta)
     const tokens = stream.usage?.total
     this.recordUsage(stream.usage)
     return {

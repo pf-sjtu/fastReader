@@ -1,0 +1,17 @@
+{
+  "_说明": "文件名净化夹具：非法字符 → '-'，折叠连续空白与 '-'，去首尾空白 / '.' / '-'，空则 untitled。超长截断（80 码点）在测试里单独覆盖",
+  "cases": [
+    { "name": "含 / 与 :", "input": "第1章: 起源/发展", "expected": "第1章- 起源-发展" },
+    { "name": "方括号", "input": "[注] 说明", "expected": "注- 说明" },
+    { "name": "井号 脱字符 竖线", "input": "A#B^C|D", "expected": "A-B-C-D" },
+    { "name": "全是非法字符", "input": "???", "expected": "untitled" },
+    { "name": "前导点", "input": ".hidden", "expected": "hidden" },
+    { "name": "只有点", "input": "...", "expected": "untitled" },
+    { "name": "空串", "input": "", "expected": "untitled" },
+    { "name": "多余空白", "input": "  a   b  ", "expected": "a b" },
+    { "name": "控制字符", "input": "a\u0001b\u007fc", "expected": "a-b-c" },
+    { "name": "连续连字符", "input": "a---b", "expected": "a-b" },
+    { "name": "中文标点保留", "input": "为什么？——答案", "expected": "为什么？——答案" },
+    { "name": "尾部点与空格", "input": "书名. ", "expected": "书名" }
+  ]
+}

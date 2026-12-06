@@ -123,14 +123,32 @@ function armTimer(get: () => UsageState) {
   }, FLUSH_INTERVAL_MS)
 }
 
+const HIDDEN_FLUSH_MIN_MS = 30_000
+/** 待提交调用数达到这个量时，切走标签页也立即提交（丢了不值） */
+const HIDDEN_FLUSH_CALLS = 50
+let lastFlushAt = 0
+
+function pendingCalls(): number {
+  let n = 0
+  for (const models of Object.values(pending.byDay ?? {})) for (const c of Object.values(models)) n += c.calls
+  return n
+}
+
 /** 页面隐藏 / 关闭时尽力提交（keepalive 让请求在卸载后仍能发出） */
 function installUnloadFlush(get: () => UsageState) {
   if (unloadInstalled || typeof window === 'undefined') return
   unloadInstalled = true
-  const flush = () => void get().flushUsage({ keepalive: true })
+  const flush = () => {
+    lastFlushAt = Date.now()
+    void get().flushUsage({ keepalive: true })
+  }
+  // pagehide 照常立即提交；切标签页（hidden）只在距上次提交满 30 秒或待提交量较大时才提交，
+  // 否则批量处理时来回切标签会白白消耗 KV 写入额度
   window.addEventListener('pagehide', flush)
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flush()
+    if (document.visibilityState !== 'hidden') return
+    const sinceLast = Date.now() - lastFlushAt
+    if (sinceLast >= HIDDEN_FLUSH_MIN_MS || pendingCalls() >= HIDDEN_FLUSH_CALLS) flush()
   })
 }
 
@@ -154,7 +172,7 @@ export const useUsageStore = create<UsageState>()((set, get) => ({
   recordCall: (call) => {
     if (call.total <= 0) return
     addCallToPatch(pending, call)
-    const acc = call.bookKey ? runs.get(call.bookKey) : undefined
+    const acc = call.bookKey && !call.detached ? runs.get(call.bookKey) : undefined
     if (acc) acc.actual = addCells(acc.actual, cellOfCall(call))
     set(bumpLocal(get(), call.total, call.onlyTotal || call.costUSD === null ? 0 : call.costUSD, call.model))
     armTimer(get)
@@ -194,6 +212,7 @@ export const useUsageStore = create<UsageState>()((set, get) => ({
 
   flushUsage: async (opts) => {
     if (flushing) return
+    lastFlushAt = Date.now()
     if (flushTimer) {
       clearTimeout(flushTimer)
       flushTimer = null
@@ -249,6 +268,7 @@ export function __resetUsageState(): void {
   pending = emptyPatch()
   retry = null
   flushing = false
+  lastFlushAt = 0
   runs.clear()
   if (flushTimer) clearTimeout(flushTimer)
   flushTimer = null

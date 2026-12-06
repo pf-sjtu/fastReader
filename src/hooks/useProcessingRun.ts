@@ -23,11 +23,12 @@ import {
   syncSummaryResult,
 } from '@/services/pipeline/persistence'
 import { loadCloudResume, withCloudResume } from '@/services/pipeline/cloudResume'
+import { bookContextFrom } from '@/services/pipeline/bookContext'
 import { bookKeyOf } from '@/services/artifacts/envelope'
 import { pipelineModelId, summaryPromptFp } from '@/services/regeneration/regenerate'
 import { loadRunPins, stampRunResult } from '@/services/regeneration/runStamp'
 import { beginBookRun, createUsageHandler, endBookRun } from '@/services/usage/recorder'
-import { getActiveExtractionVersion } from '@/services/extraction/version'
+import { getPersistableExtractionVersion } from '@/services/extraction/version'
 import { writeLocalMark } from '@/services/extraction/localMark'
 
 /** 重开时等待旧一轮退出的上限；超时后靠代际守卫丢弃旧结果 */
@@ -130,10 +131,13 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
       usageRunKey = beginBookRun(usageBook, chapters.map((c) => c.content), aiConfig.model)
       const bookId = (await getBookId()) ?? ''
       // 先记下本次提取版本（早于任何章节缓存写入），下次打开这本书沿用同一版本、命中同一批缓存
-      const extractionVersion = getActiveExtractionVersion()
+      // 云端状态不明下的临时判断不写（返回 null），免得把临时状态固化成本机证据
+      const extractionVersion = getPersistableExtractionVersion()
       if (extractionVersion) await writeLocalMark(bookId || null, extractionVersion)
       // 单章重生成 / 回退后用户采用的版本：整书重跑时优先于默认键（不回退、不付费）
       const runPins = mode === 'summary' ? await loadRunPins(bookKeyOf({ title, author })) : null
+      // 书级上下文快照（默认关闭）：目录取整本书，不只是选中的章
+      const useBookContext = mode === 'summary' && processingOptions.bookContextSnapshot === true
       const localCache = await createLocalPipelineCache({
         bookId,
         // 思考强度会改变输出：auto 之外的取值进入缓存键，切换后不会命中旧结果
@@ -144,6 +148,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         customPrompt,
         readingPurpose,
         pins: runPins?.pins,
+        bookContext: useBookContext,
       }).catch((e) => {
         logger.warn('[processBook] 本地缓存不可用:', e)
         return null
@@ -179,6 +184,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         outputLanguage: processingOptions.outputLanguage,
         customPrompt,
         readingPurpose,
+        bookContext: useBookContext ? bookContextFrom(title, author, extractedChapters, processingOptions.outputLanguage) : null,
         concurrency: clampConcurrency(processingOptions.chapterConcurrency ?? 3),
         signal,
         cache,
@@ -216,13 +222,13 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
       // 先读本轮累计再结束：结束会触发提交，提交返回后本地视图会换成全局累计值
       const used = useConfigStore.getState().tokenUsage
       endBookRun(usageRunKey, { cached: result.stats.cached, total: result.stats.total })
-      // 跑完再刷新一次提取版本标记：开跑时写的标记比本书章节条目都旧，LRU 会先淘汰它
-      if (extractionVersion) void writeLocalMark(bookId || null, extractionVersion)
       setCurrentProcessingChapter('')
       result.warnings.forEach((w) => {
         const key = WARNING_KEY[w]
         if (key) toast.warning(t(key))
       })
+      // 采用过的版本是按别的配置（模型 / 语言 / 提示词 / 阅读目的）生成的：本轮没用它，告诉用户（记录仍保留）
+      if (runPins?.mismatched.size) toast.info(t('regen.pinsSkipped', { count: runPins.mismatched.size }))
 
       const davOn = useConfigStore.getState().webdavConfig.enabled
       if (mode === 'summary') {

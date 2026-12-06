@@ -310,7 +310,7 @@ describe('共享状态读写', () => {
     const res = await call(stateHandler, '/api/state', env, { cookie })
     const body = await res.json()
     expect(body.initialized).toBe(false)
-    expect(body.missing.sort()).toEqual(['ai', 'batch', 'history', 'modelQuirks', 'processing', 'prompts', 'usage', 'webdav'])
+    expect(body.missing.sort()).toEqual(['ai', 'batch', 'collections', 'history', 'modelQuirks', 'processing', 'prompts', 'usage', 'webdav'])
   })
 
   it('只有自动学到的 modelQuirks 时仍视为未初始化（不能让初始化向导被跳过）', async () => {

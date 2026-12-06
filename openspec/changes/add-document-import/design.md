@@ -39,6 +39,18 @@
 
 三者只在导入对话框里按需 `import()`，各自独立 chunk。任务 2.4 记录 gzip 体积；mammoth 若超过 200KB（gzip），改为基于 jszip 读 `word/document.xml` 的最小转换（只取段落、标题样式、列表）。
 
+### 实施记录（2026-12-06）
+
+- 网页用 `@mozilla/readability` 0.6 + `turndown` 7.2（顺序：解码 → `sanitizeBookHtml` → Readability → 再净化 → turndown）。
+  净化会丢掉 `<head>`，所以标题 / 署名 / og:title 先从原文档读出再拼回给 Readability。
+- **不引 mammoth / jszip**：DOCX 复用书库的极简 ZIP 读取读 `word/document.xml`（按样式**名**认标题，中文 Word 的样式 id 是 "1"/"2"），
+  生成语义 HTML 后走同一个 turndown 后半段（`domToMarkdown.ts`：标题级别规整、丢图片、非 http 链接只留文字、代码围栏里行首 `#` 补空格）。
+- 全部在导入对话框里按需加载（`FileUploadCard` 对 `ImportDialog` 用 `lazy`，对话框再 `import()` 转换模块），首屏不含。
+- Readability 的已知行为：正文少于默认阈值（500 字符）时会退回不剔除噪音区块的宽松模式；短小装饰块（如「分享到」）可能保留。
+- 2.4 的 gzip 体积未记录（构建由主代理统一跑）。
+- 端点的 SSRF 防护在设计之外加了 DoH 解析校验（A/AAAA 任一落在禁用网段即拒，解析失败按拒绝处理）与常见重绑定域名后缀；
+  仍有「解析与连接之间换值」的窗口，Workers 出站不进内网是另一道屏障。
+
 ## Risks / Trade-offs
 
 - Readability 对导航密集、评论多的页面可能抽错：转换后先预览前 2000 字，用户确认再保存。

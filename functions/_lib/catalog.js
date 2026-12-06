@@ -36,6 +36,9 @@ const perMillion = (perToken) => {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.round(n * 1e6 * 1e4) / 1e4 : undefined
 }
 
+/** 输入模态数组 → 是否接受图片；不是数组（字段缺失）返回 undefined（未知） */
+const imageInput = (modalities) => (Array.isArray(modalities) ? modalities.includes('image') : undefined)
+
 /** 把一条来源记录并进索引：只填空位，不覆盖更高优先级来源已有的值 */
 function mergeInto(index, key, entry) {
   if (!key) return
@@ -71,6 +74,7 @@ function fromModelsDev(raw, index, providers) {
         x: num(m.cost?.output),
         r: typeof m.reasoning === 'boolean' ? m.reasoning : undefined,
         t: typeof m.temperature === 'boolean' ? m.temperature : undefined,
+        v: imageInput(m.modalities?.input),
         src: 'models.dev',
       }
       // 精确 id（带服务商前缀）与归一化 id 都建索引：前者让 catalogId 命中更准
@@ -93,6 +97,7 @@ function fromOpenRouter(raw, index) {
       r: params.includes('reasoning') || params.includes('reasoning_effort') ? true : undefined,
       e: params.includes('reasoning_effort') ? true : undefined,
       t: params.includes('temperature') ? true : undefined,
+      v: imageInput(m.architecture?.input_modalities),
       src: 'openrouter',
     })
   }
@@ -108,6 +113,7 @@ function fromLiteLlm(raw, index) {
       i: perMillion(m.input_cost_per_token),
       x: perMillion(m.output_cost_per_token),
       r: typeof m.supports_reasoning === 'boolean' ? m.supports_reasoning : undefined,
+      v: typeof m.supports_vision === 'boolean' ? m.supports_vision : undefined,
       src: 'litellm',
     })
   }

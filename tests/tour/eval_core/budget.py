@@ -100,6 +100,17 @@ def check_estimate(est: Estimate, budget: Budget) -> str | None:
     return None
 
 
+def check_limits(budget: Budget, mock: bool) -> str | None:
+    """上限本身是否有效；无效时返回拒绝原因。防止「设了上限却不生效」的真实付费"""
+    if budget.limit_tokens is None and budget.limit_usd is None:
+        return "必须设置费用上限：--budget-tokens 或 --budget-usd"
+    if (budget.limit_tokens is not None and budget.limit_tokens <= 0) or (budget.limit_usd is not None and budget.limit_usd <= 0):
+        return "费用上限必须大于 0"
+    if budget.limit_usd is not None and not budget.price_known and not mock:
+        return "设置了 --budget-usd 但单价未知，金额上限无法生效：请设置 EVAL_PRICE_IN_PER_M / EVAL_PRICE_OUT_PER_M，或改用 --budget-tokens"
+    return None
+
+
 class Metered:
     """给任一模型加上预算闸门：发请求前检查，返回后按真实 usage 累计"""
 

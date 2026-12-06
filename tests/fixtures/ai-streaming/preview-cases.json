@@ -1,0 +1,22 @@
+{
+  "description": "流式预览清洗契约：input 是 provider 回调的累积原始文本，expect 是 cleanStreamPreview(input) 的结果（占位用默认 PREVIEW_PLACEHOLDER）",
+  "cases": [
+    { "name": "普通正文原样", "input": "第一段。\n\n第二段", "expect": { "text": "第一段。\n\n第二段", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "空串", "input": "", "expect": { "text": "", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "开头未闭合的 think", "input": "<think>先想一想这个问题", "expect": { "text": "", "thinking": true, "pendingBlocks": 0 } },
+    { "name": "开头 think 标签本身还没写完", "input": "<thi", "expect": { "text": "", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "开头完整思考块去掉", "input": "<think>草稿</think>\n\n**结论**在这里", "expect": { "text": "**结论**在这里", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "连续两段思考块", "input": "<reasoning>a</reasoning><thinking>b</thinking>正文", "expect": { "text": "正文", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "正文中间的 think 字样不剥", "input": "本章讨论 HTML 的 <think> 标签用法。", "expect": { "text": "本章讨论 HTML 的 <think> 标签用法。", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "以残缺旁路标记结尾", "input": "正文最后一句。\n\n<!--juhua:me", "expect": { "text": "正文最后一句。", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "以 <!-- 结尾", "input": "正文。\n<!--", "expect": { "text": "正文。", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "完整旁路隐藏", "input": "正文。\n\n<!--juhua:meta-->\n{\"oneLine\":\"一句话\",\"takeaways\":[]}", "expect": { "text": "正文。", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "旁路标记带空白与大写", "input": "正文。\n<!-- JUHUA:meta -->\n{\"oneLine\":\"x\"", "expect": { "text": "正文。", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "末尾的小于号不是标记前缀时保留", "input": "a < b", "expect": { "text": "a < b", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "未闭合的 mermaid 围栏换成占位", "input": "正文。\n\n```mermaid\ngraph LR\n  A --> B", "expect": { "text": "正文。\n\n〔图表将在生成完成后显示〕", "thinking": false, "pendingBlocks": 1 } },
+    { "name": "已闭合的 genui 块换成占位", "input": "前文。\n\n```genui\n{\"type\":\"steps\"}\n```\n\n后文。", "expect": { "text": "前文。\n\n〔图表将在生成完成后显示〕\n\n后文。", "thinking": false, "pendingBlocks": 1 } },
+    { "name": "末尾半截开栏行隐藏", "input": "正文。\n\n```mer", "expect": { "text": "正文。", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "普通代码块不当富块", "input": "示例：\n\n```js\nconst a = 1\n```", "expect": { "text": "示例：\n\n```js\nconst a = 1\n```", "thinking": false, "pendingBlocks": 0 } },
+    { "name": "思考块 + 富块 + 残缺旁路", "input": "<think>x</think>正文。\n\n```html\n<div>", "expect": { "text": "正文。\n\n〔图表将在生成完成后显示〕", "thinking": false, "pendingBlocks": 1 } }
+  ]
+}

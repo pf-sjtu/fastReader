@@ -7,6 +7,7 @@ import '@/stores/processingHistory'
 import '@/stores/batchQueueStore'
 import '@/stores/usage'
 import '@/stores/modelQuirks'
+import '@/stores/collections'
 import { installPricingProviders } from '@/services/pricingBridge'
 
 installPricingProviders()

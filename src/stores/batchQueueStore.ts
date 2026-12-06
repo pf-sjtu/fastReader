@@ -66,6 +66,8 @@ export interface BatchProcessingConfig {
   chapterConcurrency?: number
   /** 本轮费用上限，不设则不限（services/batch/costGuard.ts） */
   costLimit?: CostLimit
+  /** 书级上下文快照（仅 summary，默认关闭；见 services/pipeline/bookContext） */
+  bookContextSnapshot?: boolean
 }
 
 /**

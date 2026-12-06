@@ -23,12 +23,22 @@ type GenerationRef = { current: ReturnType<typeof createGenerationCounter> }
 interface Options {
   generationRef: GenerationRef
   setFile: (file: File) => void
-  extractChapters: (file: File) => Promise<void>
+  /** 返回 `{ scanned: true }` 表示这是整本无文字层的扫描版 PDF */
+  extractChapters: (file: File) => Promise<{ scanned?: boolean } | void>
+  /** 带识别补丁重新提取（扫描件）；不传则扫描件只报原因 */
+  extractWithOcr?: (pages: ReadonlyMap<number, string>, file: File) => Promise<unknown>
+  /** 当前模型已识别全书时给出补丁（零调用），否则 null；可注入，缺省读本机缓存与云端 ocr 信封 */
+  loadOcrPatch?: (file: File) => Promise<ReadonlyMap<number, string> | null>
   hasChapters: boolean
   extracting: boolean
 }
 
-export function useSourceFetch({ generationRef, setFile, extractChapters, hasChapters, extracting }: Options) {
+const defaultLoadOcrPatch = async (file: File) => {
+  const { cachedOcrPatch } = await import('@/services/ocr/openForFile')
+  return cachedOcrPatch(file, useConfigStore.getState().aiConfig.model)
+}
+
+export function useSourceFetch({ generationRef, setFile, extractChapters, extractWithOcr, loadOcrPatch = defaultLoadOcrPatch, hasChapters, extracting }: Options) {
   const [phase, setPhase] = useState<SourceFetchPhase>({ phase: 'idle' })
   const lastPath = useRef<string | null>(null)
 
@@ -55,7 +65,15 @@ export function useSourceFetch({ generationRef, setFile, extractChapters, hasCha
         if (stale()) return
         if (!r.success || !r.data) return fail('download-failed')
         setFile(r.data)
-        await extractChapters(r.data)
+        const outcome = await extractChapters(r.data)
+        if (stale()) return
+        // 扫描件：当前模型识别过全书就直接套用缓存（零调用）；没识别过不能在后台花钱，只报原因
+        if (outcome && outcome.scanned) {
+          const patch = extractWithOcr ? await loadOcrPatch(r.data) : null
+          if (stale()) return
+          if (!patch) return fail('scanned-needs-ocr')
+          await extractWithOcr!(patch, r.data)
+        }
         // 提取结果由 extractedChapters 体现；提取不出章节时 deriveSourceState 落到 extract-failed
         if (!stale()) setPhase({ phase: 'attached' })
       } catch (e) {
@@ -63,7 +81,7 @@ export function useSourceFetch({ generationRef, setFile, extractChapters, hasCha
         fail('webdav-unreachable')
       }
     },
-    [generationRef, setFile, extractChapters]
+    [generationRef, setFile, extractChapters, extractWithOcr, loadOcrPatch]
   )
 
   const retrySource = useCallback(() => {

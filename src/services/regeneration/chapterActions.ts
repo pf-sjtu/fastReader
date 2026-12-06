@@ -13,8 +13,9 @@ import type { SupportedLanguage } from '@/services/prompts/utils'
 import type { ReadingPurpose } from '@/services/prompts/readingPurpose'
 import type { SyncContext } from '@/services/artifacts'
 import { logger } from '@/lib/logger'
+import { isFailedText } from '@/utils/resultStatus'
 import { normalizeInstruction } from './instruction'
-import { findFailedTargets, mergeRetried, replaceChapter, runChapterRegeneration, sourceRefOf, summaryPromptFp, versionOfChapter, type RegenerateRun } from './regenerate'
+import { baseConfigFp, findFailedTargets, mergeRetried, replaceChapter, runChapterRegeneration, sourceRefOf, summaryPromptFp, versionOfChapter, type RegenerateRun } from './regenerate'
 import { recordVersion, revisionDeps, rollbackVersion, sourceHashOf, type ChapterVersion, type RevisionBook } from './revisionStore'
 import { pushRevisions } from './revisionSync'
 import { writeChaptersBack, type WritebackIO, type WritebackOutcome } from './cloudWriteback'
@@ -46,10 +47,17 @@ export interface ActionContext {
   writebackIO?: WritebackIO
   /** 章节结果缓存（单测注入内存实现；缺省 = 本机 IndexedDB 缓存） */
   store?: RegenerateRun['store']
+  /** 单章重生成的流式预览（补跑失败章不用） */
+  onChapterStream?: RegenerateRun['onChapterStream']
+  /** 书级上下文快照（开关开启时）：只复用整书处理时已冻结的那一份，没有就不带 */
+  bookContext?: RegenerateRun['bookContext']
 }
 
-/** 云端写回的汇总：local = 没启用 WebDAV（不算失败）；localOnly = 启用了但这次没写上去 */
-export type CloudState = 'synced' | 'local' | 'localOnly'
+/**
+ * 云端写回的汇总：local = 没启用 WebDAV（不算失败）；localOnly = 启用了但总结这次没写上去；
+ * partial = 总结已写回云端，但来源旁路或上一版信封这次没写上去（如实上报，不说成「只在本机」）
+ */
+export type CloudState = 'synced' | 'local' | 'localOnly' | 'partial'
 
 export interface ActionResult {
   book: BookSummary
@@ -74,17 +82,32 @@ const changeOf = (c: Chapter): ChapterChange => ({
   source: c.source,
 })
 
-/** 本机落盘 → 云端按章写回 → 上一版信封；返回最终的记录与云端状态 */
-async function persist(ctx: ActionContext, book: BookSummary, revisions: RevisionBook, changed: Chapter[]): Promise<{ revisions: RevisionBook; cloud: CloudState; outcome: WritebackOutcome | null }> {
+/**
+ * 本机落盘 → 云端按章写回 → 上一版信封；返回最终的记录与云端状态。
+ * clearPartial：只有补跑失败章确实补齐了全书才传 true，清掉云端头部的「不完整」；其余情况头部原样保留
+ * （云端加载的书里失败章根本不在结果中，拿本机结果判断「是否完整」会把部分失败的书错标成完整）
+ */
+async function persist(
+  ctx: ActionContext,
+  book: BookSummary,
+  revisions: RevisionBook,
+  changed: Chapter[],
+  clearPartial = false
+): Promise<{ revisions: RevisionBook; cloud: CloudState; outcome: WritebackOutcome | null }> {
   await revisionDeps.backend.save(ctx.bookKey, revisions).catch((e) => logger.warn('[regeneration] 本机保存上一版失败', e))
   if (!ctx.artifacts || !ctx.cloudKey) return { revisions, cloud: 'local', outcome: null }
   const outcome = await writeChaptersBack(
-    { fileName: ctx.cloudKey, changes: changed.map(changeOf), localOrder: localOrder(book.chapters), isPartial: book.chapters.some((c) => !c.processed) },
+    { fileName: ctx.cloudKey, changes: changed.map(changeOf), localOrder: localOrder(book.chapters), clearPartial },
     ctx.writebackIO
   )
   const pushed = await pushRevisions(ctx.artifacts, revisions, { title: book.title, author: book.author }, ctx.now)
   if (pushed.book !== revisions) await revisionDeps.backend.save(ctx.bookKey, pushed.book).catch(() => {})
-  const cloud: CloudState = outcome.status === 'saved' && pushed.result === 'saved' ? 'synced' : 'localOnly'
+  const cloud: CloudState =
+    outcome.status !== 'saved'
+      ? 'localOnly'
+      : outcome.sidecar === 'saved' && pushed.result === 'saved'
+        ? 'synced'
+        : 'partial'
   return { revisions: pushed.book, cloud, outcome }
 }
 
@@ -107,6 +130,8 @@ export async function regenerateChapterAction(ctx: ActionContext, resultId: stri
     cacheCtx: ctx.cacheCtx,
     store: ctx.store,
     signal: ctx.signal,
+    onChapterStream: ctx.onChapterStream,
+    bookContext: ctx.bookContext,
   })
   const ch = result.chapters[0]
   // 失败不替换：屏幕上那一版原样保留
@@ -120,7 +145,13 @@ export async function regenerateChapterAction(ctx: ActionContext, resultId: stri
   const ref = sourceRefOf(source)
   const chapters = replaceChapter(ctx.book.chapters, resultId, { summary: ch.summary ?? '', meta: ch.meta, provenance, quality: ch.quality, source: ref })
   const book: BookSummary = { ...ctx.book, chapters }
-  const next: ChapterVersion = { text: versionOfChapter(chapters.find((c) => c.id === resultId)!)!.text, provenance }
+  // 记下生成这一版的配置（不含指示）：整书重跑只在同一配置下采用它
+  const configFp = await baseConfigFp(ctx.cacheCtx).catch(() => '')
+  const next: ChapterVersion = {
+    text: versionOfChapter(chapters.find((c) => c.id === resultId)!)!.text,
+    provenance,
+    ...(configFp ? { configFp } : {}),
+  }
   let revisions = recordVersion(ctx.revisions, ref.hash, current.title, next, versionOfChapter(current))
   const saved = await persist(ctx, book, revisions, chapters.filter((c) => c.id === resultId))
   revisions = saved.revisions
@@ -174,6 +205,7 @@ export async function retryFailedAction(ctx: ActionContext, expectedTotal?: numb
     store: ctx.store,
     concurrency: ctx.settings.concurrency,
     signal: ctx.signal,
+    bookContext: ctx.bookContext,
   })
   const at = (ctx.now ?? Date.now)()
   const promptFp = await summaryPromptFp(ctx.settings).catch(() => '')
@@ -185,6 +217,9 @@ export async function retryFailedAction(ctx: ActionContext, expectedTotal?: numb
   const chapters = mergeRetried(ctx.book.chapters, retried, ctx.mappings, ctx.sources.map((s) => s.id))
   const book: BookSummary = { ...ctx.book, chapters }
   const changed = chapters.filter((c) => retried.some((r) => r.chapter.processed && (r.resultId ? c.id === r.resultId : c.id === r.chapter.id)))
-  const saved = changed.length ? await persist(ctx, book, ctx.revisions, changed) : { revisions: ctx.revisions, cloud: 'local' as CloudState }
+  // 确实补齐了全书（没有失败章、章数达到头部记录的总数）才清掉云端的「不完整」标记
+  const total = expectedTotal ?? ctx.book.chapters.length
+  const complete = chapters.length >= total && chapters.every((c) => c.processed && !isFailedText(c.summary))
+  const saved = changed.length ? await persist(ctx, book, ctx.revisions, changed, complete) : { revisions: ctx.revisions, cloud: 'local' as CloudState }
   return { book, revisions: saved.revisions, cloud: saved.cloud, called: targets.length - result.stats.cached }
 }

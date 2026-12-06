@@ -1,0 +1,6 @@
+data: {"candidates":[{"content":{"parts":[{"text":"**结论**："}],"role":"model"}}]}
+
+data: {"candidates":[{"content":{"parts":[{"text":"作者认为习惯"},{"text":"来自重复。"}],"role":"model"}}]}
+
+data: {"candidates":[{"content":{"parts":[{"text":"【第一章 习惯】"}],"role":"model"},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":120,"candidatesTokenCount":30,"totalTokenCount":150}}
+

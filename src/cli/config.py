@@ -84,6 +84,8 @@ class ProcessingConfig:
     epubTocDepth: int = 1  # 仅 chapterDetectionMode=epub-toc 时生效
     epubTocRestructure: bool = True  # 扁平目录还原层级（仅 epub-toc；LLM 判层级不镜像）
     skipNonEssentialChapters: bool = True  # 按词表跳过致谢 / 版权页等；非布尔值由 validate_config 报错
+    # 书级上下文快照（网页端开关，默认关闭）：CLI 不实现，开启时启动告警并按关闭处理（见 config_warnings）
+    bookContextSnapshot: bool = False
 
 
 @dataclass
@@ -373,6 +375,7 @@ class ConfigLoader:
             epubTocDepth=int(data.get('epubTocDepth', 1)),
             epubTocRestructure=data.get('epubTocRestructure', True),
             skipNonEssentialChapters=data.get('skipNonEssentialChapters', True),
+            bookContextSnapshot=data.get('bookContextSnapshot') is True,
         )
 
     def _parse_batch(self, data: dict) -> BatchConfig:
@@ -543,3 +546,14 @@ def validate_config(config: Config) -> list:
         errors.append(f"未知的 Prompt 版本: {version}（仅支持 v2 / v3）")
 
     return errors
+
+
+BOOK_CONTEXT_UNSUPPORTED = "CLI 不支持书级上下文快照，将按关闭处理"
+
+
+def config_warnings(config: Config) -> list:
+    """启动告警（不阻断运行）：网页端才有、CLI 不镜像的选项"""
+    warnings = []
+    if config.processing.bookContextSnapshot:
+        warnings.append(BOOK_CONTEXT_UNSUPPORTED)
+    return warnings

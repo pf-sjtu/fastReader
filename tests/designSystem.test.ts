@@ -26,7 +26,6 @@ const EXEMPT: Record<string, Record<string, string>> = {
   'src/components/study/AskPanel.tsx': { radius: '聊天气泡的非对称圆角', 'button-height': '发送/取消按钮要与同高的输入框对齐（size-10）' },
   'src/components/app/AppHeader.tsx': { 'heading-role': 'h1 只是品牌字标 BrandMark 的语义容器，字样式在字标内部' },
   'src/components/BrandMark.tsx': { px: '品牌字标的装饰尺寸', 'raw-color': '印章 logo 的品牌色是固定值，不跟主题走' },
-  'src/components/library/BookCover.tsx': { px: '封面水印大字' },
   'src/components/library/BookCard.tsx': {
     'empty-state': '封面加载态的遮罩，不是页级空状态，需要绝对定位覆盖在封面上',
     'theme-locked-color': '封面上压的白色文字与黑色蒙层随封面图走，与明暗主题无关（蒙层也不该在深色下变白）',
@@ -45,6 +44,7 @@ const EXEMPT: Record<string, Record<string, string>> = {
   'src/utils/mindmapExport.ts': { 'raw-color': 'canvas 导出用的纯色底，同样读不到 CSS 变量' },
   'src/components/EpubReader.tsx': { 'raw-color': 'EPUB 正文样式注入 iframe 内部文档，读不到宿主 CSS 变量，只能写具体色值' },
   'src/components/PdfReader.tsx': { 'raw-color': 'PDF canvas 的背景/边框色，同样在宿主 CSS 之外' },
+  'src/services/ocr/renderPage.ts': { 'raw-color': 'OCR 渲染页面的画布底色，送模型识别用，不显示给用户；不能跟主题走（暗色会把底变黑影响识别）' },
 }
 
 /** unless：行里出现它就不算违规（用来表达「必须带某个类」，避免写难读的负向先行断言） */

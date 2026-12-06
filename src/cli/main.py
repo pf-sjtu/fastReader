@@ -29,7 +29,7 @@ def _load_env() -> None:
         load_dotenv(env_file)
         print(f"✅ 已加载环境变量: {env_file}")
 
-from .config import ConfigLoader, validate_config, active_provider
+from .config import ConfigLoader, config_warnings, validate_config, active_provider
 from .batch_processor import BatchProcessor
 from .logger import Logger
 
@@ -126,6 +126,8 @@ def cmd_batch(args: argparse.Namespace) -> int:
         print("✅ 配置加载成功")
         # 日志落到配置的 logDir，debug 开关生效
         logger = Logger(log_dir=config.output.logDir, debug=config.advanced.debug)
+        for warning in config_warnings(config):
+            logger.warning(warning)
 
         provider = active_provider(config.ai)
         print(f"   - AI 提供商: {provider.provider}")

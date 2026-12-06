@@ -108,9 +108,12 @@ export function useSourceReader({ results, extractedChapters, sourceState, openC
   )
 
   const jumpToSource = useCallback(
-    (locator: SourceLocator) => {
+    (locator: SourceLocator): boolean => {
       const job: Pending = { type: 'jump', locator }
-      if (gate(job)) run(job)
+      // 返回值：false = 被三态闸门拦下（加载中已排队 / 不可用），没有立即跳转；原文书内链接据此决定要不要记返回栈
+      if (!gate(job)) return false
+      run(job)
+      return true
     },
     [gate, run]
   )

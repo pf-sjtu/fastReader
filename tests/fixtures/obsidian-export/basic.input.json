@@ -1,0 +1,47 @@
+{
+  "_说明": "合成内容，不含真书文本。3 个已处理章 + 4 个旁路实体（智人跨两章）+ 2 条笔记（一条归位、一条对不上任何章）+ 1 个未处理章（不应出现）",
+  "book": {
+    "title": "人类简史",
+    "author": "合成作者",
+    "source": "sapiens-synth.epub",
+    "model": "deepseek-chat",
+    "processedAt": "2026-12-04T00:52:00+08:00",
+    "chapters": [
+      {
+        "title": "认知革命",
+        "processed": true,
+        "summary": "智人在认知革命中获得虚构故事的能力。\n\n- 要点甲\n- 要点乙",
+        "oneLine": "语言与虚构",
+        "entities": [
+          { "name": "智人", "type": "物种", "aliases": ["Homo sapiens"] },
+          { "name": "尼安德特人", "type": "物种" }
+        ]
+      },
+      {
+        "title": "农业革命",
+        "processed": true,
+        "summary": "农业带来定居与不平等。",
+        "oneLine": "定居",
+        "entities": [{ "name": "小麦", "type": "作物" }]
+      },
+      {
+        "title": "未处理的一章",
+        "processed": false,
+        "summary": "不应被导出"
+      },
+      {
+        "title": "科学革命",
+        "processed": true,
+        "summary": "科学让人类认识自身的无知。",
+        "oneLine": "无知的发现",
+        "entities": [{ "name": "智人" }, { "name": "帝国", "type": "概念" }]
+      }
+    ]
+  },
+  "charts": { "nodes": [{ "name": "智人", "type": "物种", "description": "现代人类的学名物种。" }] },
+  "notes": [
+    { "chapterTitle": "认知革命", "quote": "虚构故事", "comment": "关键概念", "color": 1 },
+    { "chapterTitle": "不存在的章", "quote": "孤立引文", "comment": "", "color": 3 }
+  ],
+  "exportedAt": "2026-12-05T10:00:00+08:00"
+}

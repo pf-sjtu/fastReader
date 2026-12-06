@@ -1,4 +1,4 @@
-import { useRef, useCallback } from 'react'
+import { useRef, useCallback, useState, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -14,6 +14,12 @@ import type { ProcessingMetadata } from '@/services/cloudCacheService'
 import { useConfigStore } from '@/stores/configStore'
 import type { PdfImportState } from '@/hooks/useBookFile'
 import { PdfImportStatus } from './PdfImportStatus'
+import { isScannedPdf } from '@/services/ocr/scanned'
+
+// 文档导入（网页 / HTML / DOCX）：对话框与转换模块都按需加载，不进首屏
+const ImportDialog = lazy(() => import('@/components/import/ImportDialog').then((m) => ({ default: m.ImportDialog })))
+// 扫描版 PDF 识别：只在整本无文本时才加载
+const OcrPanel = lazy(() => import('./OcrPanel').then((m) => ({ default: m.OcrPanel })))
 
 interface FileUploadCardProps {
   file: File | null
@@ -21,6 +27,8 @@ interface FileUploadCardProps {
   extractingChapters: boolean
   pdfImport?: PdfImportState | null
   onCancelPdfImport?: () => void
+  /** 扫描版 PDF：带上识别文本重新提取 */
+  onApplyOcr?: (pages: ReadonlyMap<number, string>) => void
   isCheckingCloudCache: boolean
   cloudCacheMetadata: ProcessingMetadata | null
   cloudCacheContent: string | null
@@ -44,6 +52,7 @@ export function FileUploadCard({
   extractingChapters,
   pdfImport,
   onCancelPdfImport,
+  onApplyOcr,
   isCheckingCloudCache,
   cloudCacheMetadata,
   cloudCacheContent,
@@ -61,6 +70,7 @@ export function FileUploadCard({
   const { t, i18n } = useTranslation()
   const chinese = i18n?.language?.startsWith('zh')
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [importOpen, setImportOpen] = useState(false)
   const processingMode = useConfigStore((s) => s.processingOptions.processingMode)
   const setProcessingMode = useConfigStore((s) => s.setProcessingMode)
 
@@ -144,6 +154,9 @@ export function FileUploadCard({
               </Button>
             )}
             <ConfigDialog processing={processing} file={file} />
+            <Button type="button" variant="outline" size="sm" className="min-h-9" disabled={processing} onClick={() => setImportOpen(true)} data-testid="open-import-dialog">
+              {t('docImport.entry')}
+            </Button>
           </div>
           <Button
             variant="ghost"
@@ -158,7 +171,18 @@ export function FileUploadCard({
           </Button>
         </div>
 
-        {pdfImport && <PdfImportStatus state={pdfImport} chinese={chinese} />}
+        {importOpen && (
+          <Suspense fallback={null}>
+            <ImportDialog open={importOpen} onOpenChange={setImportOpen} onOpen={onFileSelect} />
+          </Suspense>
+        )}
+
+        {pdfImport && <PdfImportStatus state={pdfImport} chinese={chinese} ocrEntry={!!onApplyOcr} />}
+        {onApplyOcr && isScannedPdf(pdfImport) && (
+          <Suspense fallback={null}>
+            <OcrPanel file={file} active onApply={onApplyOcr} />
+          </Suspense>
+        )}
 
         {/* 云端缓存提示 */}
         <CloudCacheSection

@@ -144,6 +144,30 @@ describe('单章重生成：只为这一章付费', () => {
     expect(rerun.chapters[1].summary).toBe(withHint.book.chapters[1].summary)
   })
 
+  it('换了配置（模型）再整书重跑：采用版不被沿用、计入 mismatch，按正常缓存走；换回原配置又用上采用版', async () => {
+    const r1 = await fullRun(countingAI().ai)
+    const book: BookSummary = { title: '合成书', author: '某人', chapters: r1.chapters, connections: '', overallSummary: '' }
+    const res = (await regenerateChapterAction(actionCtx(book, countingAI().ai), sources[1].id, '更详细'))!
+    const other = countingAI()
+    const pins = await loadRunPins(BOOK_KEY)
+    const cache = await createLocalPipelineCache({ ...cacheCtx, modelId: 'openai:other-model', pins: pins.pins }, store)
+    const r2 = await runBookPipeline({ chapters: sources, mode: 'summary', ai: other.ai, bookTitle: '合成书', bookType: 'non-fiction', outputLanguage: 'zh', cache, generateCharts: false })
+    expect(other.calls).toHaveLength(3)
+    expect([...pins.mismatched]).toEqual([sources[1].id])
+    expect(r2.chapters[1].summary).not.toBe(res.book.chapters[1].summary)
+    const back = countingAI()
+    expect((await fullRun(back.ai)).chapters[1].summary).toBe(res.book.chapters[1].summary)
+    expect(back.calls).toHaveLength(0)
+  })
+
+  it('不带指示的重生成不覆盖默认键：默认键里仍是原结果', async () => {
+    const r1 = await fullRun(countingAI().ai)
+    const book: BookSummary = { title: '合成书', author: '某人', chapters: r1.chapters, connections: '', overallSummary: '' }
+    const before = entriesOf(sources[1].id)
+    await regenerateChapterAction(actionCtx(book, countingAI().ai), sources[1].id)
+    expect(entriesOf(sources[1].id)).toEqual(before)
+  })
+
   it('重生成失败不替换屏幕上的版本', async () => {
     const r1 = await fullRun(countingAI().ai)
     const book: BookSummary = { title: '合成书', author: '某人', chapters: r1.chapters, connections: '', overallSummary: '' }

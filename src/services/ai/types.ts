@@ -38,8 +38,17 @@ export interface AICallOptions {
   rewriteHint?: string
   /** 全书实体表（各章旁路合并）：书级步骤要求模型沿用其中的规范名与别名 */
   entityTable?: string
+  /** 书级上下文快照块（快照 + 本章位置，见 pipeline/bookContext）：只用于章节总结，缺省 = 提示词与从前逐字相同 */
+  bookContext?: string
   /** 格式化请求（输出必须是 JSON）：provider 按上游最新的结构化输出标准发送 */
   format?: StructuredFormat
+  /**
+   * 流式增量（只用于呈现）：每解析出新的正文就以「到目前为止的累积原始文本」回调（未剥思考块 / 旁路）。
+   * 不改变请求参数、返回值、重试与用量；回调抛错会被吞掉。网关回一次性 JSON 时不调用。
+   */
+  onDelta?: (accumulated: string) => void
+  /** 整请求重试即将开始（第 attempt 次，从 2 起）：流式预览应清空 */
+  onRetry?: (attempt: number) => void
 }
 
 /** provider 返回：在通用响应上补充截断标记 */

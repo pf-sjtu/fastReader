@@ -1,17 +1,11 @@
 import { useTranslation } from 'react-i18next'
-import { cn } from '@/lib/utils'
 import type { LibraryFilter, LibrarySort } from '@/services/library/libraryIndex'
 import type { GroupBy } from '@/services/library/libraryOrganize'
 import { categoryLabel } from './labels'
+import { SELECT_CLASS as SELECT_CLS, chip } from './chipStyle'
 
 /** 分类条最多直接摆几个，其余收进「更多分类」下拉；书很多、分类也很多时不把工具栏撑成几行 */
 const CATEGORY_CHIPS = 8
-const SELECT_CLS = 'h-8 rounded-md border bg-background px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring'
-const chip = (active: boolean) =>
-  cn(
-    'min-h-8 rounded-full border px-3 text-xs transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring',
-    active && 'bg-primary text-primary-foreground hover:bg-primary/90'
-  )
 
 interface Props {
   filter: LibraryFilter
@@ -49,6 +43,7 @@ export function LibraryToolbar({ filter, onFilter, sort, onSort, group, onGroup,
     { id: 'author', label: t('library.group.author') },
     { id: 'year', label: t('library.group.year') },
     { id: 'publisher', label: t('library.group.publisher') },
+    { id: 'tag', label: t('library.group.tag') },
     { id: 'format', label: t('library.group.format') },
     { id: 'folder', label: t('library.group.folder') },
   ]

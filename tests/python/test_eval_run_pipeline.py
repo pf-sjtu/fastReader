@@ -113,6 +113,23 @@ def test_budget_required_unless_dry_run(tmp_path, corpus_dir, capsys):
     assert run_cli(tmp_path, corpus_dir, "--dry-run") == 0
 
 
+def test_budget_usd_without_price_refused_for_real_runs(tmp_path, corpus_dir, monkeypatch, capsys):
+    from eval_core.budget import Budget, check_limits
+
+    assert "单价未知" in check_limits(Budget(limit_usd=5.0), mock=False)
+    assert check_limits(Budget(limit_usd=5.0, price_in_per_m=1, price_out_per_m=2), mock=False) is None
+    assert check_limits(Budget(limit_usd=5.0), mock=True) is None  # mock 不花钱
+    assert "必须设置" in check_limits(Budget(), mock=False)
+    assert "大于 0" in check_limits(Budget(limit_tokens=0), mock=True)
+    assert "单价未知" in check_limits(Budget(limit_tokens=10, limit_usd=5.0), mock=False)  # 两种上限并存也要有价
+    # 真实路径：凭据齐全、只给 --budget-usd、无单价 -> 在建模型、发请求之前拒绝
+    for k, v in (("EVAL_GEN_BASE_URL", "http://x"), ("EVAL_GEN_API_KEY", "k"), ("EVAL_GEN_MODEL", "glm-5"), ("EVAL_JUDGE_MODEL", "claude-x")):
+        monkeypatch.setenv(k, v)
+    code = eval_run.main(["--tier", "quick", "--corpus-dir", str(corpus_dir), "--work-root", str(tmp_path), "--budget-usd", "5", "--verify", "off"])
+    assert code == 2 and "EVAL_PRICE_IN_PER_M" in capsys.readouterr().out
+    assert not (tmp_path / ".tmp" / "eval").exists() or not list((tmp_path / ".tmp" / "eval").rglob("gen"))
+
+
 def test_same_family_refused_with_no_request(tmp_path, corpus_dir, capsys):
     code = run_cli(tmp_path, corpus_dir, "--budget-tokens", "5000000", "--gen-model", "mock-a-gen", "--judge-model", "mock-a-judge")
     assert code == 2 and "同属" in capsys.readouterr().out

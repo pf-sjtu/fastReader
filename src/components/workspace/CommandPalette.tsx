@@ -9,15 +9,22 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   commands: readonly Command[]
+  /** 有查询词时在结果末尾追加「在书中搜索『…』」；不传则没有这一项 */
+  onSearchBook?: (query: string) => void
 }
 
 /** Ctrl/⌘+K 命令面板：跳章节、找实体、切页签、执行操作。↑↓ 选择，Enter 执行，Esc 关闭 */
-export function CommandPalette({ open, onOpenChange, commands }: Props) {
+export function CommandPalette({ open, onOpenChange, commands, onSearchBook }: Props) {
   const { t } = useTranslation()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const listRef = useRef<HTMLUListElement>(null)
-  const results = useMemo(() => filterCommands(commands, query), [commands, query])
+  const results = useMemo(() => {
+    const found = filterCommands(commands, query)
+    const q = query.trim()
+    if (!onSearchBook || !q) return found
+    return [...found, { id: 'search-book', group: 'action' as const, label: t('search.paletteEntry', { query: q }), hint: '/', run: () => onSearchBook(q) }]
+  }, [commands, query, onSearchBook, t])
 
   useEffect(() => {
     if (!open) return

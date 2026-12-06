@@ -19,7 +19,8 @@ export class GeminiProvider extends BaseAIProvider {
   readonly type = 'gemini' as const
   readonly name = 'Gemini'
   readonly supportsSystemPrompt = false
-  readonly supportsStreaming = false
+  /** 能经 onDelta 向上暴露增量（请求本身一直是流式的） */
+  readonly supportsStreaming = true
 
   protected getDefaultModel(): string {
     return DEFAULT_MODEL
@@ -33,7 +34,7 @@ export class GeminiProvider extends BaseAIProvider {
     request: GenerateContentRequest,
     opts?: AICallOptions
   ): Promise<AIGenerateResult> {
-    const { prompt, systemPrompt, temperature, format } = request
+    const { prompt, systemPrompt, temperature, format, images } = request
 
     // Gemini 没有 system 角色（0.24 SDK 时代的兼容行为：合并到用户提示尾部）
     const finalPrompt = systemPrompt ? `${prompt}\n\n**${systemPrompt}**` : prompt
@@ -54,7 +55,12 @@ export class GeminiProvider extends BaseAIProvider {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: finalPrompt }] }],
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: finalPrompt }, ...(images ?? []).map((img) => ({ inlineData: { mimeType: img.mime, data: img.base64 } }))],
+            },
+          ],
           generationConfig: {
             ...(this.wantsTemperature ? { temperature: temperature ?? this.temperature } : {}),
             ...(maxTokens ? { maxOutputTokens: maxTokens } : {}),
@@ -105,7 +111,7 @@ export class GeminiProvider extends BaseAIProvider {
     }
 
     if (streaming && isEventStream(response)) {
-      const stream = await parseGeminiStream(response)
+      const stream = await parseGeminiStream(response, opts?.onDelta)
       const tokens = stream.usage?.total
       this.recordUsage(geminiRawUsage(stream.usage))
       return {

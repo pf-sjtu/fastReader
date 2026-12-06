@@ -16,6 +16,8 @@ export type CacheKind =
   | 'overall_summary'
   | 'key_charts'
   | 'combined_mindmap'
+  /** 冻结的书级上下文快照（实体部分；见 pipeline/bookContext） */
+  | 'book_context'
 
 function getSubtle(): SubtleCrypto | null {
   return globalThis.crypto?.subtle ?? null

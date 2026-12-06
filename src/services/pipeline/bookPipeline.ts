@@ -18,6 +18,7 @@ import { composeChapterExtra, type ReadingPurpose } from '../prompts/readingPurp
 import { withInstruction } from '../regeneration/instruction'
 import { richBlockCount } from '@/lib/richBlocks'
 import { repairRichBlocks, type RepairAnswer, type RepairItem } from './richRepair'
+import { planBookContext, type BookContextInput } from './bookContext'
 import { markChapterFailed, usableOrEmpty, promptChapters } from '@/utils/chapterResults'
 import { flattenMindMapToText } from '@/utils/mindMapText'
 import { RESULT_PREFIX, failedText, isFailedText, isPlaceholderText, isUsableText } from '@/utils/resultStatus'
@@ -37,6 +38,8 @@ export interface ChapterInput {
   id: string
   title: string
   content: string
+  /** 书级快照块（流水线内部挂上，进入章节缓存键）；调用方不需要传 */
+  bookContext?: string
 }
 
 /** 流水线用到的 AI 能力（AIService 的子集，便于测试替身） */
@@ -82,7 +85,7 @@ export interface PipelineAI {
   ): Promise<MindElixirData | null>
 }
 
-export type BookCacheKind = 'connections' | 'overall_summary' | 'key_charts' | 'combined_mindmap'
+export type BookCacheKind = 'connections' | 'overall_summary' | 'key_charts' | 'combined_mindmap' | 'book_context'
 
 /** 缓存适配器：键的版本化由实现负责（见 persistence.createLocalPipelineCache） */
 export interface PipelineCache {
@@ -113,6 +116,8 @@ export interface RunBookPipelineInput {
   instruction?: string
   /** 只跑章节阶段（单章重生成 / 补跑失败章）：不做任何书级步骤 */
   chaptersOnly?: boolean
+  /** 书级上下文快照（默认不传 = 关闭）：只用于 summary 模式；chaptersOnly 时只复用已冻结的快照，见 ./bookContext */
+  bookContext?: BookContextInput | null
   concurrency?: number
   signal?: AbortSignal
   cache?: PipelineCache | null
@@ -124,7 +129,16 @@ export interface RunBookPipelineInput {
   /** 章节结果按顺序提交；progress 为 0–100 */
   onChapter?: (chapter: Chapter, index: number, info: { fromCache: boolean; progress: number }) => void
   onPhase?: (phase: PipelinePhase, progress: number) => void
+  /**
+   * 章节流式预览（只给单章重生成用；整书 / 批量 / 补跑失败章不传）：生成中的累积原始文本、
+   * 定向重写开始、富内容块修复开始、整请求重试。只影响呈现，结果与缓存写入与不传时完全相同。
+   */
+  onChapterStream?: (event: ChapterStreamEvent) => void
 }
+
+export type ChapterStreamEvent =
+  | { phase: 'generating' | 'rewriting' | 'retrying'; text: string }
+  | { phase: 'repairing' }
 
 export interface BookPipelineResult {
   chapters: Chapter[]
@@ -181,10 +195,17 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
   const extra = withInstruction(composeChapterExtra(input.readingPurpose, input.customPrompt), input.instruction)
   const summarizeWithQualityGate = async (
     title: string,
-    content: string
+    content: string,
+    bookContext?: string
   ): Promise<{ summary: string; meta: ChapterMeta | null; warn: boolean }> => {
+    const baseOpts: AICallOptions = bookContext ? { ...opts, bookContext } : opts
+    // 流式预览（只用于单章重生成）：不传时选项与从前逐字相同
+    const live = input.onChapterStream
+    const callOpts: AICallOptions = live
+      ? { ...baseOpts, onDelta: (text) => live({ phase: 'generating', text }), onRetry: () => live({ phase: 'retrying', text: '' }) }
+      : baseOpts
     const run = async (hint?: string) => {
-      const raw = await ai.summarizeChapter(title, content, input.bookType, lang, extra, hint ? { ...opts, rewriteHint: hint } : opts)
+      const raw = await ai.summarizeChapter(title, content, input.bookType, lang, extra, hint ? { ...callOpts, rewriteHint: hint } : callOpts)
       const split = splitChapterMeta(raw)
       if (split.metaError) logger.warn(`[pipeline] 「${title}」${split.metaError}`)
       // 补充说明只是附加在默认模板之后：旁路、清理与质量闸照常生效
@@ -201,6 +222,7 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
       throwIfAborted()
       // 重写是又一次付费调用：同样要过限速，且它失败（429/网络）不能连累已经可用的首轮结果
       await input.afterChapterAI?.()
+      live?.({ phase: 'rewriting', text: '' })
       try {
         const retry = await run(hint)
         if (blocking(retry.issues).length <= blocking(cur.issues).length && retry.summary.length >= cur.summary.length * 0.8) cur = retry
@@ -212,17 +234,40 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
     return { summary: cur.summary, meta: cur.meta, warn: blocking(cur.issues).length > 0 }
   }
 
-  const processChapter = async (chapter: ChapterInput, index: number): Promise<Chapter> => {
+  // 书级快照只用于 summary 模式；关闭时调度、提示词与缓存键都与从前相同（见 ./bookContext）
+  const ctxPlan = mode === 'summary' && input.bookContext ? planBookContext(input.bookContext, input.chapters) : null
+  let ctxActive = false
+  /** 缓存读写用的章：开启快照时挂上本章的快照块（进入缓存键） */
+  const keyed: ChapterInput[] = [...input.chapters]
+  /** 首次冻结时跑过的种子章（index = -1）：被选中的种子章直接复用，不重复调用；seedHits 记其中命中缓存的 */
+  const seedDone = new Map<string, { content: string; chapter: Chapter }>()
+  const seedHits = new Set<string>()
+
+  const processChapter = async (raw: ChapterInput, index: number): Promise<Chapter> => {
     throwIfAborted()
-    input.onChapterStart?.(chapter, orderedDone, total)
+    const chapter = ctxActive ? { ...raw, bookContext: ctxPlan!.blockFor(raw, index) } : raw
+    if (index >= 0) {
+      keyed[index] = chapter
+      input.onChapterStart?.(raw, orderedDone, total)
+      const memo = seedDone.get(raw.id)
+      if (memo && memo.content === raw.content) {
+        if (seedHits.has(raw.id)) {
+          cached++
+          fromCacheFlags[index] = true
+        }
+        return memo.chapter
+      }
+    }
     const kind = mode === 'summary' ? 'summary' : 'mindmap'
     const hit = cache ? await safe(() => cache.getChapter(kind, chapter)) : null
     throwIfAborted()
     const base = { id: chapter.id, title: chapter.title, content: chapter.content }
     const hitSplit = kind === 'summary' && typeof hit === 'string' ? splitChapterMeta(hit) : null
     if (kind === 'summary' ? isUsableText(hitSplit?.text) : isMindMap(hit)) {
-      cached++
-      fromCacheFlags[index] = true
+      if (index >= 0) {
+        cached++
+        fromCacheFlags[index] = true
+      } else seedHits.add(raw.id)
       return kind === 'summary'
         ? { ...base, summary: hitSplit!.text, ...(hitSplit!.meta ? { meta: hitSplit!.meta } : {}), processed: true }
         : { ...base, mindMap: hit as MindElixirData, processed: true }
@@ -231,7 +276,7 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
       const content = prepareChapterInput(chapter.content)
       let result: Chapter
       if (kind === 'summary') {
-        const fin = await summarizeWithQualityGate(chapter.title, content)
+        const fin = await summarizeWithQualityGate(chapter.title, content, chapter.bookContext)
         throwIfAborted()
         result = { ...base, summary: fin.summary, ...(fin.meta ? { meta: fin.meta } : {}), ...(fin.warn ? { quality: 'warn' as const } : {}), processed: true }
         if (isUsableText(fin.summary) && cache) {
@@ -254,6 +299,22 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
     }
   }
 
+  if (ctxPlan) {
+    // 每本书只冻结一次（键不含选章范围）：已有冻结快照一律复用
+    const frozenStore = cache ? {
+      get: async (key: string) => safe(() => cache.getBook('book_context', key)),
+      set: async (key: string, value: string) => void (await safe(() => cache.setBook('book_context', key, value))),
+    } : null
+    ctxActive = await ctxPlan.load(frozenStore)
+    // 单章重生成 / 补跑（chaptersOnly）没有冻结快照就不带快照；整书处理则先跑整本书前 3 个正文章再冻结
+    if (!ctxActive && !input.chaptersOnly) {
+      ctxActive = true
+      const seeds = await mapPoolOrdered(ctxPlan.seeds, (c) => processChapter(c, -1), { concurrency: input.concurrency, signal })
+      seeds.forEach((ch, i) => seedDone.set(ch.id, { content: ctxPlan.seeds[i].content, chapter: ch }))
+      throwIfAborted()
+      await ctxPlan.freeze(seeds.map((c) => c.meta), frozenStore)
+    }
+  }
   const chapters = await mapPoolOrdered(input.chapters, processChapter, {
     concurrency: input.concurrency,
     signal,
@@ -268,10 +329,11 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
   // 富内容块（mermaid / genui / html）统一修复：只依据生成内容本身，修好写回缓存；仍坏的块删掉，正文不动
   if (mode === 'summary' && ai.repairRichBlocks && chapters.some((c) => richBlockCount(c.summary ?? '') > 0)) {
     try {
+      input.onChapterStream?.({ phase: 'repairing' })
       const r = await repairRichBlocks(chapters.map((c) => c.summary ?? ''), (items) => ai.repairRichBlocks!(items, lang, opts), { signal })
       for (const i of r.changed) {
         chapters[i] = { ...chapters[i], summary: r.summaries[i] }
-        if (cache) await safe(() => cache.setChapter('summary', input.chapters[i], joinChapterMeta(r.summaries[i], chapters[i].meta ?? null)))
+        if (cache) await safe(() => cache.setChapter('summary', keyed[i], joinChapterMeta(r.summaries[i], chapters[i].meta ?? null)))
       }
       if (r.stats.bad) logger.info(`[pipeline] 富内容块修复：坏 ${r.stats.bad}，修好 ${r.stats.fixed}，删除 ${r.stats.dropped}`)
     } catch (err) {

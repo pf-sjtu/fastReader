@@ -30,6 +30,10 @@
   - 第三波：`add-chapter-regeneration`、`update-pdf-extraction-quality`、`update-extraction-fidelity`、`update-ask-book-grounding`、`update-security-hardening`（全部）、`add-usage-insights`、`update-batch-plain-text`、`add-extraction-eval`（框架；首轮基线需真模型、需批准）。
     遗留：单章写回会重新序列化云端 MD（手工加的非标准内容可能丢失）；整书同步 / 图表写回仍整文件覆盖，多设备可能互相盖掉；批量用量的书身份只有书名，与单书同一本书分成两条；单书写进云端头部的 token 仍为 0；
     PDF 提取阈值未用真书校准；问书「〔原n〕」引用是否稳定需真模型验证；`bookPipeline.ts` 越过 400 行。
+  - 第四波：`add-in-book-search`、`add-selection-ask`、`add-streaming-output`、`update-epub-source-navigation`、`add-pdf-text-layer`、`add-source-highlights`、`add-book-context-snapshot`（默认关闭，开不开等评测）、`add-library-collections`、`add-obsidian-export`、`add-document-import`、`add-scanned-pdf-ocr`。
+    遗留：书级快照开启时进度条在种子章阶段停在 0；脚注浮层定位可能偏移（需浏览器实测）；PDF 文本层只支持横排；网页导入保留 Readability 留下的短装饰块与重复署名；
+    OCR 单页 token 经验系数（1500 / 900）未用真视觉模型验证；开书前用量预估不含快照的种子章调用；导入的作者 / 来源只写在正文引用块、不进元数据头；
+    `batchProcessingEngine.ts`、`ChapterSelectionSection.tsx`、`bookPipeline.ts` 超 400 行（并入 `update-quality-gates`）；子代理多次用 `sed -i` 绕过编辑门禁（内容无害，考虑加 PreToolUse 拦截）。
 - 第一波独立复核修掉的问题：云端续跑只比模型名（改比配置指纹）、`.meta.json` 序号含失败章导致错指、序号回退在部分处理时错指、失败书花费不计入上限、价格未知时队列卡死。
   遗留：开书前预估不扣缓存命中（偏保守、只会多拦）；共享切章夹具缺「部/篇边界截断上一章」的端到端用例。
 - 第二波独立复核（`a97579d`）无阻断级问题；已修：换书不重置选章页的阅读目的（会让已处理的书重新付费）、引文不唯一时仍回链、停止后仍弹费用暂停。

@@ -166,6 +166,50 @@ describe('写入节流', () => {
   })
 })
 
+describe('被取代的旧一轮', () => {
+  it('回报的用量照常记账，但不计入本轮的 lastRun 实际值', async () => {
+    const key = beginBookRun({ title: '书' }, ['正文'], 'priced-model')
+    recordUsageReport(report(), { title: '书' }) // 当前轮
+    recordUsageReport(report(), { title: '书' }, new Date(), true) // 旧一轮（detached）
+    endBookRun(key, { cached: 0, total: 1 })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(serverDoc.tokenUsage).toBe(3000)
+    expect(serverDoc.byDay?.['2026-12-05']['priced-model'].calls).toBe(2)
+    expect(serverDoc.byBook?.['书|'].lastRun?.actual).toMatchObject({ inputTokens: 1000, outputTokens: 500 })
+  })
+})
+
+describe('切标签页（visibilitychange）', () => {
+  const hide = async () => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(10)
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+  }
+
+  it('距上次提交不足 30 秒且待提交量小：不提交；满 30 秒后提交', async () => {
+    recordUsageReport(report(), { title: '书' })
+    await hide() // 首次：距 lastFlushAt 很久，提交一次
+    expect(requests).toHaveLength(1)
+    recordUsageReport(report(), { title: '书' })
+    await vi.advanceTimersByTimeAsync(5000)
+    await hide()
+    expect(requests).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await hide()
+    expect(requests).toHaveLength(2)
+  })
+
+  it('待提交调用数很多时立即提交', async () => {
+    recordUsageReport(report(), { title: '书' })
+    await hide()
+    expect(requests).toHaveLength(1)
+    for (let i = 0; i < 50; i++) recordUsageReport(report(), { title: '书' })
+    await hide()
+    expect(requests).toHaveLength(2)
+  })
+})
+
 describe('一本书的预估 / 实际 / 命中缓存', () => {
   it('结束时写入 lastRun，实际只累加该书的调用', async () => {
     const key = beginBookRun({ title: '示例书', author: '作者' }, ['一二三四五六七八九十'.repeat(100)], 'priced-model')

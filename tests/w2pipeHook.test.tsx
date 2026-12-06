@@ -11,7 +11,7 @@ import { mount } from './uiTestUtils'
 const h = vi.hoisted(() => ({
   toast: Object.assign(vi.fn(), {
     success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(),
-    loading: vi.fn(() => 'tid'), dismiss: vi.fn(), info: vi.fn(),
+    loading: vi.fn(() => 'tid'), dismiss: vi.fn(),
   }),
   ai: {
     summarize: vi.fn(async (title: string) => `摘要:${title}`),
@@ -118,12 +118,16 @@ const S1_KEYS = [
   'regen',
   'captureGeneration', 'isGenerationCurrent',
   'pdfImport', 'cancelPdfImport',
+  // add-scanned-pdf-ocr：带识别补丁重新提取
+  'extractWithOcr',
+  // add-book-context-snapshot：ProcessConfig 的 checkLocalResult 用书身份判断本机已有结果
+  'getBookId',
   // add-extraction-preflight：提取预检结论
   'preflight',
   'setCustomPrompt', 'setSelectedChapters', 'setIsWebDAVBrowserOpen', 'setBookSummary',
   'setBookMindMap', 'setCurrentViewingChapterSummary', 'fullBookData',
   // update-pdf-extraction-quality / update-extraction-fidelity：提取版本与「按新规则重新提取」
-  'extractionVersion', 'reextractWithCurrentRules',
+  'extractionVersion', 'extractionReason', 'reextractWithCurrentRules',
 ]
 
 const flush = () => act(async () => {

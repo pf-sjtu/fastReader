@@ -71,4 +71,25 @@ describe('sanitizeBookHtml', () => {
     expect(el.querySelector('img')?.getAttribute('alt')).toBe('图')
     expect(el.querySelector('a')?.getAttribute('href')).toBe('https://example.com/')
   })
+
+  // 原文链接处理（update-epub-source-navigation）不放松净化：语义在净化前读，交互只绑净化后的节点
+  it('epub:type 与 target 仍被删除，链接元素与 href / id / role 保留', () => {
+    const el = parse(
+      '<a epub:type="noteref" role="doc-noteref" id="r1" target="_blank" href="ch2.xhtml#n1">1</a>' +
+      '<aside epub:type="footnote" id="n1"><p>注</p></aside>'
+    )
+    const a = el.querySelector('a')!
+    expect(a.hasAttribute('epub:type')).toBe(false)
+    expect(a.hasAttribute('target')).toBe(false)
+    expect(a.getAttribute('href')).toBe('ch2.xhtml#n1')
+    expect(a.getAttribute('id')).toBe('r1')
+    expect(a.getAttribute('role')).toBe('doc-noteref')
+    expect(el.querySelector('aside')?.hasAttribute('epub:type')).toBe(false)
+  })
+
+  it('脚注内容里的脚本与事件属性被净化', () => {
+    const el = parse('<p id="n1">注<img src="x" onerror="alert(1)"><script>alert(2)</script></p>')
+    expect(el.querySelector('script')).toBeNull()
+    expect(el.querySelector('img')?.hasAttribute('onerror')).toBe(false)
+  })
 })

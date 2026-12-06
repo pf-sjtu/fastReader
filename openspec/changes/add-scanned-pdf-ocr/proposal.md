@@ -29,7 +29,7 @@
 | 产物信封种类只有 `study / quiz / notes`，路径 `{syncPath}/.juhua/books/<书>/<kind>.json.gz` | `src/services/artifacts/envelope.ts:23`、`:95-96` |
 | AI 请求经 `/api/ai` 代理透传 | `src/services/ai/utils.ts:53` |
 
-推断 / 未验证：models.dev 的 `modalities.input`、OpenRouter 的 `architecture.input_modalities`、LiteLLM 的 `supports_vision` 三个上游字段名来自公开数据格式，未在本仓库的目录快照里核对（任务 1.1 先核对）；每页图片的 token 消耗随服务商算法不同（按图块或按固定额度），预估系数是经验值，任务 3.2 用前 3 页的真实用量校准；`/api/ai` 代理对单个请求体的大小限制未核实，单张图片上限按 1.5MB 设定以留余量。
+已核对（2026-12-06 抽样三个源的线上数据）：models.dev `modalities.input`（如 `["text","image"]`）、OpenRouter `architecture.input_modalities`、LiteLLM `supports_vision`（缺字段 = 未知，不是 false）三个字段名属实。推断 / 未验证：每页图片的 token 消耗随服务商算法不同（按图块或按固定额度），预估系数是经验值，任务 3.2 用前 3 页的真实用量校准；`/api/ai` 代理对单个请求体的大小限制未核实，单张图片上限按 1.5MB 设定以留余量。
 
 ## Impact
 

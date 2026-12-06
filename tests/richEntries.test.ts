@@ -11,6 +11,8 @@ const SRC = join(__dirname, '..', 'src')
 // 例外必须写理由
 const EXEMPT: Record<string, string> = {
   'src/components/study/AskAnswer.tsx': '问书的回答是即时对话内容，不是总结；模型被要求不输出富内容块',
+  'src/components/regeneration/RegenPreviewPanel.tsx':
+    '单章重生成的流式预览：cleanStreamPreview 已把富内容块换成占位（半截块渲染不出来），结束后由正式结果经 richMarkdownComponents 渲染',
 }
 
 function files(dir: string, out: string[] = []): string[] {

@@ -20,6 +20,8 @@ export interface ExtractionVersionDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   format: 'pdf' | 'epub' | null
+  /** 不是「有处理记录」，而是云端状态暂时查不到（WebDAV 未连上 / 读取失败） */
+  cloudUnknown?: boolean
   /** 当前选中章节的正文（按旧规则提取的；新规则下的篇幅相近，只作量级参考） */
   contents: readonly string[]
   model: string | undefined
@@ -27,7 +29,7 @@ export interface ExtractionVersionDialogProps {
   onUpgrade: () => void
 }
 
-export function ExtractionVersionDialog({ open, onOpenChange, format, contents, model, onKeep, onUpgrade }: ExtractionVersionDialogProps) {
+export function ExtractionVersionDialog({ open, onOpenChange, format, cloudUnknown, contents, model, onKeep, onUpgrade }: ExtractionVersionDialogProps) {
   const { t } = useTranslation()
   const est = useMemo(() => estimateRun(contents, model), [contents, model])
   const cost = est.costRMB === null ? t('extractionVersion.costUnknown') : `¥${est.costRMB.toFixed(2)}`
@@ -36,7 +38,7 @@ export function ExtractionVersionDialog({ open, onOpenChange, format, contents, 
       <AlertDialogContent data-testid="extraction-version-dialog">
         <AlertDialogHeader>
           <AlertDialogTitle>{t('extractionVersion.title')}</AlertDialogTitle>
-          <AlertDialogDescription className="break-words">{t('extractionVersion.body')}</AlertDialogDescription>
+          <AlertDialogDescription className="break-words">{t(cloudUnknown ? 'extractionVersion.bodyCloudUnknown' : 'extractionVersion.body')}</AlertDialogDescription>
         </AlertDialogHeader>
         <div className="min-w-0 space-y-2 rounded-md border p-3">
           <p className="font-medium break-words">{t('extractionVersion.upgradeTitle')}</p>

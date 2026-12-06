@@ -81,6 +81,18 @@ function safeJson<T = Record<string, unknown>>(text: string): T | null {
   }
 }
 
+/** 增量回调：只用于呈现，回调抛错一律吞掉，不能中断请求 */
+export type StreamDelta = (accumulated: string) => void
+
+function emit(onDelta: StreamDelta | undefined, content: string): void {
+  if (!onDelta) return
+  try {
+    onDelta(content)
+  } catch {
+    /* 呈现层的错误不影响请求 */
+  }
+}
+
 function finish(total: StreamUsage | undefined): StreamUsage | undefined {
   if (!total) return undefined
   if (total.total === undefined && (total.prompt !== undefined || total.completion !== undefined)) {
@@ -90,7 +102,7 @@ function finish(total: StreamUsage | undefined): StreamUsage | undefined {
 }
 
 /** OpenAI 兼容 /chat/completions 的流（含 MiniMax、SenseNova、navira、opendesign 等） */
-export async function parseOpenAIStream(response: Response): Promise<StreamResult> {
+export async function parseOpenAIStream(response: Response, onDelta?: StreamDelta): Promise<StreamResult> {
   let content = ''
   let finishReason: string | undefined
   let usage: StreamUsage | undefined
@@ -107,7 +119,10 @@ export async function parseOpenAIStream(response: Response): Promise<StreamResul
     if (!chunk) return
     sawAnyData = true
     const choice = chunk.choices?.[0]
-    if (choice?.delta?.content) content += choice.delta.content
+    if (choice?.delta?.content) {
+      content += choice.delta.content
+      emit(onDelta, content)
+    }
     if (choice?.finish_reason) finishReason = choice.finish_reason
     if (chunk.usage) {
       usage = {
@@ -138,7 +153,7 @@ export function anthropicInputTokens(u: AnthropicUsage | undefined): number | un
   return u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
 }
 
-export async function parseAnthropicStream(response: Response): Promise<StreamResult> {
+export async function parseAnthropicStream(response: Response, onDelta?: StreamDelta): Promise<StreamResult> {
   let content = ''
   let finishReason: string | undefined
   let usage: StreamUsage | undefined
@@ -157,7 +172,11 @@ export async function parseAnthropicStream(response: Response): Promise<StreamRe
     sawAnyData = true
     switch (event.type) {
       case 'content_block_delta':
-        if (event.delta?.text) content += event.delta.text
+        // thinking_delta 的内容在 delta.thinking，不进正文也不进回调
+        if (event.delta?.text) {
+          content += event.delta.text
+          emit(onDelta, content)
+        }
         break
       case 'message_start':
         if (event.message?.usage) {
@@ -191,7 +210,7 @@ export async function parseAnthropicStream(response: Response): Promise<StreamRe
 }
 
 /** Gemini :streamGenerateContent?alt=sse */
-export async function parseGeminiStream(response: Response): Promise<StreamResult> {
+export async function parseGeminiStream(response: Response, onDelta?: StreamDelta): Promise<StreamResult> {
   let content = ''
   let finishReason: string | undefined
   let usage: StreamUsage | undefined
@@ -208,7 +227,10 @@ export async function parseGeminiStream(response: Response): Promise<StreamResul
     sawAnyData = true
     const candidate = chunk.candidates?.[0]
     const text = candidate?.content?.parts?.map((part) => part?.text ?? '').join('') ?? ''
-    content += text
+    if (text) {
+      content += text
+      emit(onDelta, content)
+    }
     if (candidate?.finishReason) finishReason = candidate.finishReason
     if (chunk.usageMetadata) {
       usage = {
@@ -223,7 +245,7 @@ export async function parseGeminiStream(response: Response): Promise<StreamResul
 }
 
 /** Ollama /api/chat 的 NDJSON 流 */
-export async function parseOllamaStream(response: Response): Promise<StreamResult> {
+export async function parseOllamaStream(response: Response, onDelta?: StreamDelta): Promise<StreamResult> {
   let content = ''
   let finishReason: string | undefined
   let usage: StreamUsage | undefined
@@ -240,7 +262,10 @@ export async function parseOllamaStream(response: Response): Promise<StreamResul
     }>(line)
     if (!chunk) return
     sawAnyData = true
-    if (chunk.message?.content) content += chunk.message.content
+    if (chunk.message?.content) {
+      content += chunk.message.content
+      emit(onDelta, content)
+    }
     if (chunk.done_reason) finishReason = chunk.done_reason
     else if (chunk.done) finishReason = 'stop'
     if (chunk.prompt_eval_count !== undefined || chunk.eval_count !== undefined) {

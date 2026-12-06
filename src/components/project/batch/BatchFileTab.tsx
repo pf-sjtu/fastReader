@@ -24,6 +24,8 @@ export interface BatchOptions {
   order: 'sequential' | 'random'
   /** 本轮费用上限输入值（0 = 不设；单位随模型价格是否已知：元 / 万 tokens） */
   costLimit: number
+  /** 书级上下文快照（仅 summary）：默认关闭 */
+  bookContext: boolean
 }
 
 interface BatchFileTabProps {
@@ -199,6 +201,18 @@ export function BatchFileTab({ selection: sel, options, onOptionsChange }: Batch
               id="batch-skip-processed"
               checked={options.skipProcessed}
               onCheckedChange={(v) => onOptionsChange({ skipProcessed: v })}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="space-y-0.5 min-w-0">
+              <Label htmlFor="batch-book-context">{t('config.bookContextSnapshot')}</Label>
+              <p className="text-xs text-muted-foreground">{t('config.bookContextSnapshotDescription')}</p>
+            </div>
+            <Switch
+              id="batch-book-context"
+              checked={options.bookContext}
+              onCheckedChange={(v) => onOptionsChange({ bookContext: v })}
             />
           </div>
 

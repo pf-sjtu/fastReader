@@ -7,6 +7,7 @@ import { StatusBadge } from '@/components/ui/status-badge'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { LibraryEntry } from '@/services/library/types'
 import { toneFromCategory } from '@/utils/statusTone'
+import { BookCollections } from './BookCollections'
 import { BookCover } from './BookCover'
 import { categoryLabel, categoryTone, formatBookSize } from './labels'
 import { useCoverUrl } from './useCoverUrl'
@@ -182,6 +183,7 @@ export function BookDetailDialog({ entry, onClose, onOpen, onPickCategory, disab
             }}
           />
         )}
+        <BookCollections entry={entry} />
         <p className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{entry.desc ? descText(entry.desc) : t('library.info.noDesc')}</p>
         <Button
           className="gap-1.5 self-end"

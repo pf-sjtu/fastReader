@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { FontSizeControl } from '@/components/FontSizeControl'
 import { ExportPackButton } from '@/components/study/ExportPackButton'
+import { ExportObsidianButton } from '@/components/study/ExportObsidianButton'
 import { UploadToWebDAVButton } from '@/components/UploadToWebDAVButton'
 import type { BookSummary, ProcessingMode } from '@/types/book'
 
@@ -37,6 +38,7 @@ export function ResultActions({
           {processingMode === 'summary' && bookSummary && <div className="flex flex-wrap items-center gap-1">
             <Button variant="ghost" size="xs" onClick={onDownloadAllMarkdown}><Download className="size-4" /> MD</Button>
             <ExportPackButton bookSummary={bookSummary} />
+            <ExportObsidianButton bookSummary={bookSummary} fileName={file?.name} />
             <UploadToWebDAVButton bookSummary={bookSummary} file={file} chapterNamingMode="numbered" />
           </div>}
           {workspaceStatus}
@@ -60,6 +62,7 @@ export function ResultActions({
             MD
           </Button>
           <ExportPackButton bookSummary={bookSummary} />
+          <ExportObsidianButton bookSummary={bookSummary} fileName={file?.name} />
           <UploadToWebDAVButton bookSummary={bookSummary} file={file} chapterNamingMode="numbered" />
         </>
       )}

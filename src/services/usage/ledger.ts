@@ -55,6 +55,10 @@ export interface UsageDoc {
 
 export const MAX_DAYS = 400
 export const MAX_BOOKS = 500
+/** 以下三项与服务端 usageMerge.js 同值同语义（夹具覆盖） */
+const MAX_MODELS_PER_KEY = 60
+const MAX_KEY_LEN = 300
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 
 /** 一次调用（价格已在记录时算好） */
 export interface UsageCall {
@@ -71,6 +75,8 @@ export interface UsageCall {
   bookKey: string | null
   title?: string
   at: string
+  /** 被取代的旧一轮回报的用量：照常记账，但不计入当前一轮的「实际」 */
+  detached?: boolean
 }
 
 /** 未归属到书的调用在按书视图里的键 */
@@ -161,7 +167,12 @@ export function hasDimensions(patch: Partial<UsageDoc>): boolean {
 
 function mergeModels(a: Record<string, UsageCell> | undefined, b: Record<string, UsageCell> | undefined) {
   const out = { ...(a ?? {}) }
-  for (const [model, cell] of Object.entries(b ?? {})) out[model] = addCells(out[model], cell)
+  for (const [model, cell] of Object.entries(b ?? {})) {
+    if (model.length > MAX_KEY_LEN) continue
+    // 与服务端同上限：每个键最多 60 个模型，超出的新模型忽略
+    if (!(model in out) && Object.keys(out).length >= MAX_MODELS_PER_KEY) continue
+    out[model] = addCells(out[model], cell)
+  }
   return out
 }
 
@@ -186,7 +197,10 @@ export function applyPatch(doc: UsageDoc, patch: Partial<UsageDoc>, now: string)
 
   out.trackedTokens = (out.trackedTokens ?? 0) + (patch.trackedTokens ?? 0)
   const byDay = { ...(out.byDay ?? {}) }
-  for (const [day, models] of Object.entries(patch.byDay ?? {})) byDay[day] = mergeModels(byDay[day], models)
+  for (const [day, models] of Object.entries(patch.byDay ?? {})) {
+    if (!DAY_RE.test(day)) continue
+    byDay[day] = mergeModels(byDay[day], models)
+  }
   out.byDay = Object.fromEntries(
     Object.keys(byDay)
       .sort()
@@ -196,9 +210,10 @@ export function applyPatch(doc: UsageDoc, patch: Partial<UsageDoc>, now: string)
 
   const byBook = { ...(out.byBook ?? {}) }
   for (const [key, entry] of Object.entries(patch.byBook ?? {})) {
+    if (key.length > MAX_KEY_LEN) continue
     const prev = byBook[key]
     const next: BookUsage = {
-      title: entry.title || prev?.title || '',
+      title: (entry.title || '').slice(0, MAX_KEY_LEN) || prev?.title || '',
       lastAt: prev?.lastAt && prev.lastAt > entry.lastAt ? prev.lastAt : entry.lastAt,
       models: mergeModels(prev?.models, entry.models),
     }

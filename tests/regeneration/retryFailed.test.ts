@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('../../src/services/webdavService', () => ({ webdavService: { isInitialized: () => false } }))
 vi.mock('../../src/stores/configStore', () => ({
-  useConfigStore: { getState: () => ({ webdavConfig: { enabled: false, syncPath: '/fr' } }) },
+  useConfigStore: { getState: () => ({ webdavConfig: { enabled: true, syncPath: '/fr' } }) },
 }))
 
 import { resolveSourceChapters } from '../../src/services/source/mapping'
@@ -14,6 +14,8 @@ import { retryFailedAction, type ActionContext } from '../../src/services/regene
 import { findFailedTargets } from '../../src/services/regeneration/regenerate'
 import { failedText, RESULT_PREFIX } from '../../src/utils/resultStatus'
 import type { BookSummary, Chapter } from '../../src/types/book'
+import { formatUnifiedMarkdown, generateMetadata, parseUnifiedMarkdown } from '../../src/services/metadataFormatter'
+import type { WritebackIO } from '../../src/services/regeneration/cloudWriteback'
 import { countingAI, memRevisionBackend, memStore } from './helpers'
 
 const sources = Array.from({ length: 8 }, (_, i) => ({ id: `chapter-${i + 1}`, title: `第${i + 1}章 标题${i + 1}`, content: `第${i + 1}章的正文。`.repeat(60) }))
@@ -48,12 +50,44 @@ describe('只补跑失败章', () => {
     const ctx = ctxFor(book, ai)
     expect(findFailedTargets(book.chapters, sources, ctx.mappings, 8)).toHaveLength(3)
     const res = (await retryFailedAction(ctx, 8))!
-    expect(calls.map((c) => c.title)).toEqual(['第2章 标题2', '第5章 标题5', '第7章 标题7'])
+    // 章节并发调用，完成顺序不定：只比集合
+    expect(calls.map((c) => c.title).sort()).toEqual(['第2章 标题2', '第5章 标题5', '第7章 标题7'])
     expect(bookCalls).toEqual([])
     expect(res.book.chapters.map((c) => c.title)).toEqual(sources.map((s) => s.title))
     for (const old of chapters) expect(res.book.chapters.find((c) => c.id === old.id)).toEqual(old)
     expect(res.book.connections).toBe('关联')
     expect(res.book.chapters.find((c) => c.title === '第5章 标题5')?.provenance?.model).toBe('m')
+  })
+
+  it('云端头部的 isPartial：没补齐时原样保留（不会把部分失败的书标成完整），补齐了才清掉', async () => {
+    const md = formatUnifiedMarkdown(
+      { title: '书', chapters: sources.filter((_, i) => i !== 1 && i !== 4).map((s) => ({ id: s.id, title: s.title, summary: `${s.title}的云端总结` })) },
+      { ...generateMetadata({ fileName: '书.epub', model: 'A', chapterDetectionMode: 'normal', selectedChapters: [], chapterCount: 8, originalCharCount: 1, processedCharCount: 1 }), isPartial: true }
+    )
+    const run = async (failOn: string | null) => {
+      const files = new Map([['/fr/书-完整摘要.md', md]])
+      const io: WritebackIO = {
+        read: async (p) => (files.has(p) ? { status: 'ok', text: files.get(p)!, etag: '"1"' } : { status: 'missing' }),
+        write: async (p, text) => (files.set(p, text), 'saved'),
+      }
+      const chapters: Chapter[] = parseUnifiedMarkdown(md).data.chapters.map((c, k) => ({ id: `history-${k}`, title: c.title, content: '', summary: c.summary, processed: true }))
+      const book: BookSummary = { title: '书', author: '', chapters, connections: '', overallSummary: '' }
+      const { ai } = countingAI()
+      const summarize = ai.summarizeChapter
+      ai.summarizeChapter = async (title, ...rest) => {
+        if (title === failOn) throw new Error('429')
+        return summarize(title, ...rest)
+      }
+      const artifacts = { io: { read: async () => null, write: async () => false, list: async () => [], removeDir: async () => true }, syncPath: '/fr', bookKey: '书|' }
+      await retryFailedAction({ ...ctxFor(book, ai), cloudKey: '书.epub', artifacts, writebackIO: io }, 8)
+      return files.get('/fr/书-完整摘要.md')!
+    }
+    const stillPartial = await run(sources[4].title)
+    expect(parseUnifiedMarkdown(stillPartial).metadata?.isPartial).toBe(true)
+    expect(parseUnifiedMarkdown(stillPartial).data.chapters).toHaveLength(7)
+    const complete = await run(null)
+    expect(parseUnifiedMarkdown(complete).metadata?.isPartial).toBe(false)
+    expect(parseUnifiedMarkdown(complete).data.chapters.map((c) => c.title)).toEqual(sources.map((s) => s.title))
   })
 
   it('数不上（头部章数与缺失数不符）就不猜：只补跑结果里标着失败的章', () => {

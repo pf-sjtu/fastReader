@@ -1,10 +1,14 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { FileText, Loader2, ChevronLeft, ChevronRight } from 'lucide-react'
-import type { ChapterData, BookData, PdfProcessor } from '@/services/pdfProcessor'
+import type { ChapterData, BookData, PdfProcessor, RenderedPage } from '@/services/pdfProcessor'
+import { PdfPageOverlay } from './pdf/PdfPageOverlay'
+import { PdfNoteLayer } from './pdf/PdfNoteLayer'
+import { pageHasText } from './pdf/pageText'
+import type { PageHighlight } from './pdf/PdfTextLayer'
 import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next'
 import { useIsDarkMode } from './useTheme'
@@ -28,9 +32,7 @@ interface PdfReaderProps {
   jumpTarget?: SourceJumpTarget
 }
 
-interface PageContent {
-  canvas?: HTMLCanvasElement
-}
+type PageContent = RenderedPage
 
 interface PdfPagerProps {
   /** 0 起始的当前页索引 */
@@ -128,7 +130,10 @@ export function PdfReader({ chapter, bookData, onClose, className, showHeader = 
   const [isLoadingPages, setIsLoadingPages] = useState(false)
   // chapterPages 属于哪一章：换章期间旧页面还在，跳转必须等新章的页面到位
   const [pagesOf, setPagesOf] = useState('')
+  // 待处理的页内高亮（跳到原文位置 / 搜索命中）；文本层处理完或翻页后清掉
+  const [highlight, setHighlight] = useState<PageHighlight | undefined>()
   const canvasContainerRef = useRef<HTMLDivElement>(null)
+  const pageWrapRef = useRef<HTMLDivElement>(null)
   const lastCanvasRef = useRef<HTMLCanvasElement | null>(null)
   // 订阅主题：切换明暗后重新应用 canvas 边框 / 背景
   const isDarkMode = useIsDarkMode()
@@ -200,20 +205,29 @@ export function PdfReader({ chapter, bookData, onClose, className, showHeader = 
     if (!jumpTarget || jumpTarget.chapterId !== chapter.id || pagesOf !== chapter.id || !totalPages) return
     if (handledJump.current === jumpTarget.nonce) return
     handledJump.current = jumpTarget.nonce
-    setCurrentPageIndex(resolvePageLocator(jumpTarget.locator, totalPages).block)
+    const resolved = resolvePageLocator(jumpTarget.locator, totalPages)
+    setCurrentPageIndex(resolved.block)
+    // 页内高亮：引文在文本层里定位（页数不够退回章首时不高亮；找不到由文本层提示「只定位到页」）
+    const { quote, prefix, suffix } = jumpTarget.locator
+    setHighlight(resolved.precision !== 'chapter' && quote ? { nonce: jumpTarget.nonce, quote, prefix, suffix } : undefined)
   }, [jumpTarget, chapter.id, pagesOf, totalPages])
 
+  // 用户自己翻页后，没处理完的高亮请求作废（否则会落到别的页上）
   const goToPreviousPage = () => {
     if (currentPageIndex > 0) {
+      setHighlight(undefined)
       setCurrentPageIndex(currentPageIndex - 1)
     }
   }
 
   const goToNextPage = () => {
     if (currentPageIndex < totalPages - 1) {
+      setHighlight(undefined)
       setCurrentPageIndex(currentPageIndex + 1)
     }
   }
+  const clearHighlight = useCallback(() => setHighlight(undefined), [])
+  const currentPage = chapterPages[currentPageIndex]
 
   return (
     <div className={cn("w-full", className)}>
@@ -266,11 +280,34 @@ export function PdfReader({ chapter, bookData, onClose, className, showHeader = 
                 <span>{t('reader.pdf.loadingPages')}</span>
               </div>
             ) : (
-              <div className="flex justify-center">
-                <div
-                  ref={canvasContainerRef}
-                  className="max-w-full"
-                />
+              <div className="flex flex-col items-center gap-2">
+                {/* relative：文本层以画布所在容器为基准绝对定位（按章 + 页 key，翻页即卸载上一页的文本层） */}
+                <div ref={pageWrapRef} className="relative max-w-full">
+                  <div
+                    ref={canvasContainerRef}
+                    className="max-w-full"
+                  />
+                  {currentPage && (
+                    <PdfPageOverlay
+                      key={`${pagesOf}:${currentPageIndex}`}
+                      page={currentPage}
+                      highlight={highlight}
+                      onHighlightDone={clearHighlight}
+                    />
+                  )}
+                  {currentPage && (
+                    <PdfNoteLayer
+                      key={`notes:${pagesOf}:${currentPageIndex}`}
+                      wrapRef={pageWrapRef}
+                      chapter={chapter}
+                      pageIndex={currentPageIndex}
+                      page={currentPage}
+                    />
+                  )}
+                </div>
+                {currentPage?.canvas && !pageHasText(currentPage) && (
+                  <p className="t-note text-muted-foreground">{t('pdfTextLayer.noText')}</p>
+                )}
               </div>
             )}
           </ScrollArea>

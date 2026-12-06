@@ -102,8 +102,8 @@ export async function onRequest(context) {
         masked[name] = { rev: value.rev, updatedAt: value.updatedAt, data: maskSecrets(value.data) }
       }
       return jsonResponse(
-        // modelQuirks 是运行中自动学到的数据，不代表「已完成初始化」：只看用户配置类分区
-        { initialized: Object.keys(sections).some((name) => name !== 'modelQuirks'), sections: masked, missing },
+        // modelQuirks 是运行中自动学到的数据、collections 是书库里的标签与书单，都不代表「已完成初始化」：只看用户配置类分区
+        { initialized: Object.keys(sections).some((name) => name !== 'modelQuirks' && name !== 'collections'), sections: masked, missing },
         200,
         { 'Cache-Control': 'no-store' }
       )

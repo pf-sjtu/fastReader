@@ -8,6 +8,7 @@ import { canQuoteSource, type TextIndexStatus } from '@/services/textIndex/statu
 import { allocateAskBudget, cutAtSentence } from './askBudget'
 import { pickSnippets, type AskSnippet, type AskSourceChapter } from './askSnippets'
 import { retrieveChapters, type RetrievableChapter } from './retrieve'
+import type { SelectionMaterial } from './selectionAsk'
 
 /** 原文检索所需的一切；不传或状态不允许取片段时退回只用总结 */
 export interface AskGrounding {
@@ -33,6 +34,8 @@ export interface AskMaterialsInput {
   /** 材料总上限（`askMaterialBudget`） */
   budget: number
   k?: number
+  /** 选区提问的强制材料（`selectionAsk.resolveSelectionMaterial`）：先从预算里扣掉，再按常规分配 */
+  selection?: SelectionMaterial | null
 }
 
 export interface AskMaterials {
@@ -86,8 +89,15 @@ function packHistory(turns: readonly string[], allowance: number): string {
 }
 
 export function buildAskMaterials(input: AskMaterialsInput): AskMaterials {
-  const { question, chapters, overallSummary, history, grounding, budget, k = 4 } = input
-  const hits = retrieveChapters(question, chapters, k)
+  const { question, chapters, overallSummary, history, grounding, budget, k = 4, selection } = input
+  // 选区的强制材料：原文段与总结章各至多占总预算的 1/4，连同选区原话一起先扣，剩下的再按常规分配
+  const forcedSnippet = selection?.snippet ? { ...selection.snippet, text: cutAtSentence(selection.snippet.text, Math.floor(budget / 4)) } : null
+  const forcedSummary = selection?.summary ? `【${selection.summary.title}】\n${cutAtSentence(selection.summary.summary, Math.floor(budget / 4))}` : ''
+  const forcedExcerpt = forcedSnippet ? `〔原1〕《${forcedSnippet.title}》\n${forcedSnippet.text}` : ''
+  const offset = forcedSnippet ? 1 : 0
+  const rest = Math.max(0, budget - forcedExcerpt.length - forcedSummary.length - (selection?.quote.length ?? 0))
+
+  const hits = retrieveChapters(question, chapters, k).filter((h) => h.id !== selection?.summary?.id)
   const summaryHits = hits.map((h) => h.id)
 
   const g = grounding && canQuoteSource(grounding.status) && grounding.index && grounding.sources.length ? grounding : null
@@ -97,9 +107,9 @@ export function buildAskMaterials(input: AskMaterialsInput): AskMaterials {
   let context = ''
   let overall = ''
   let historyText = ''
-  allocateAskBudget(budget, (part, allowance) => {
+  allocateAskBudget(rest, (part, allowance) => {
     if (part === 'excerpts') {
-      const blocks = (picked?.snippets ?? []).map((s, i) => `〔原${i + 1}〕《${s.title}》\n${s.text}`)
+      const blocks = (picked?.snippets ?? []).map((s, i) => `〔原${i + 1 + offset}〕《${s.title}》\n${s.text}`)
       excerptParts = packInOrder(blocks, allowance)
       return excerptParts.join(SEP).length
     }
@@ -116,10 +126,13 @@ export function buildAskMaterials(input: AskMaterialsInput): AskMaterials {
   })
 
   // 只有真正放进材料的片段才有编号；被预算挤掉的不能被引用
-  const snippets = (picked?.snippets ?? []).slice(0, excerptParts.length).map((s, i) => ({ ...s, n: i + 1 }))
+  const snippets = [
+    ...(forcedSnippet ? [{ ...forcedSnippet, n: 1 }] : []),
+    ...(picked?.snippets ?? []).slice(0, excerptParts.length).map((s, i) => ({ ...s, n: i + 1 + offset })),
+  ]
   return {
-    context,
-    excerpts: excerptParts.join(SEP),
+    context: [forcedSummary, context].filter(Boolean).join(SEP),
+    excerpts: [forcedExcerpt, ...excerptParts].filter(Boolean).join(SEP),
     overall,
     history: historyText,
     snippets,

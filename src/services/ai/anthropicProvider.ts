@@ -20,7 +20,8 @@ export class AnthropicProvider extends BaseAIProvider {
   readonly type = 'anthropic' as const
   readonly name = 'Anthropic'
   readonly supportsSystemPrompt = true
-  readonly supportsStreaming = false
+  /** 能经 onDelta 向上暴露增量（请求本身一直是流式的） */
+  readonly supportsStreaming = true
 
   constructor(config: AIProviderConfig, options?: AIServiceOptions) {
     super(config, options)
@@ -35,8 +36,12 @@ export class AnthropicProvider extends BaseAIProvider {
   }
 
   protected async doGenerateContent(request: GenerateContentRequest, opts?: AICallOptions): Promise<AIGenerateResult> {
-    const { prompt, systemPrompt, temperature, format } = request
+    const { prompt, systemPrompt, temperature, format, images } = request
     const url = `${this.apiUrl}/messages`
+    // 有图片时 user 内容改成分段数组：图片在前、文字在后（Anthropic 文档推荐的顺序）
+    const userContent = images?.length
+      ? [...images.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.mime, data: img.base64 } })), { type: 'text', text: prompt }]
+      : prompt
     // 结构化输出（GA）：output_config.format；Anthropic 没有「纯 JSON 模式」，只有带 schema 的才发
     let structured = !!format?.schema && !this.learned.noStructured
 
@@ -59,7 +64,7 @@ export class AnthropicProvider extends BaseAIProvider {
           max_tokens: withThinking ? thinkingMax : maxTokens,
           stream: true,
           ...(systemPrompt ? { system: systemPrompt } : {}),
-          messages: [{ role: 'user', content: prompt }],
+          messages: [{ role: 'user', content: userContent }],
           // 开启 thinking 时 Anthropic 只接受 temperature=1；目录标注不支持温度则不发
           ...(withThinking
             ? { temperature: 1 }
@@ -136,7 +141,7 @@ export class AnthropicProvider extends BaseAIProvider {
     }
 
     // 流式：逐块累加 text delta；thinking 块不进正文（解析器只取 content_block_delta 的 text）
-    const stream = await parseAnthropicStream(response)
+    const stream = await parseAnthropicStream(response, opts?.onDelta)
     const total = stream.usage?.total
     this.recordUsage(stream.usage)
     return {

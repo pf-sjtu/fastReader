@@ -1,0 +1,63 @@
+{
+  "read": [
+    {
+      "name": "同文件 noteref：aside 脚注",
+      "file": "ch1.xhtml",
+      "anchor": "n1",
+      "body": "<p>正文<a epub:type=\"noteref\" href=\"#n1\">1</a></p><aside epub:type=\"footnote\" id=\"n1\"><p>这是第一条脚注。</p></aside><p>后文不应混入</p>",
+      "includes": ["这是第一条脚注"],
+      "excludes": ["后文不应混入", "正文"]
+    },
+    {
+      "name": "书末注释文件：li 里的带文字锚点",
+      "file": "notes.xhtml",
+      "anchor": "n7",
+      "body": "<ol><li id=\"n6\">第六条</li><li id=\"n7\">第七条注释</li><li id=\"n8\">第八条</li></ol>",
+      "includes": ["第七条注释"],
+      "excludes": ["第六条", "第八条"]
+    },
+    {
+      "name": "Mobi 风格：空 span 锚点，文字在后继兄弟，截到下一个空锚点",
+      "file": "text00003.html",
+      "anchor": "filepos12345",
+      "body": "<p><span id=\"filepos12000\"></span>第二条的文字。</p><p><span id=\"filepos12345\"></span>第三条的文字，在锚点之后。</p><p>同一条的第二段。</p><p><span id=\"filepos12999\"></span>第四条的文字。</p>",
+      "includes": ["第三条的文字，在锚点之后", "同一条的第二段"],
+      "excludes": ["第二条的文字", "第四条的文字"]
+    },
+    {
+      "name": "Mobi 风格：空锚点与文字同在一个 p 里",
+      "file": "text00003.html",
+      "anchor": "a2",
+      "body": "<p><span id=\"a1\"></span>甲条<span id=\"a2\"></span>乙条文字</p>",
+      "includes": ["乙条文字"],
+      "excludes": []
+    },
+    {
+      "name": "锚点不存在",
+      "file": "notes.xhtml",
+      "anchor": "missing",
+      "body": "<p id=\"n1\">别处的文字</p>",
+      "expectNull": true
+    },
+    {
+      "name": "超长脚注截到 2000 字",
+      "file": "notes.xhtml",
+      "anchor": "long",
+      "body": "<p id=\"long\">__LONG__</p><p>尾</p>",
+      "longChars": 3000,
+      "truncated": true
+    }
+  ],
+  "classify": [
+    { "name": "noteref 直接判脚注", "link": { "kind": "internal", "noteref": true }, "target": "<p id=\"x\">t</p>", "expect": "footnote" },
+    { "name": "noteref 即使目标缺失也判脚注（读不到时浮层说明）", "link": { "kind": "internal", "noteref": true }, "target": null, "expect": "footnote" },
+    { "name": "目标是 footnote（规则 2）", "link": { "kind": "internal" }, "target": "<aside epub:type=\"footnote\" id=\"x\">t</aside>", "expect": "footnote" },
+    { "name": "目标是 endnote", "link": { "kind": "internal" }, "target": "<li epub:type=\"endnote\" id=\"x\">t</li>", "expect": "footnote" },
+    { "name": "目标是 doc-footnote", "link": { "kind": "internal" }, "target": "<li role=\"doc-footnote\" id=\"x\">t</li>", "expect": "footnote" },
+    { "name": "目标在 footnote 容器内", "link": { "kind": "internal" }, "target": "<aside epub:type=\"footnote\"><p id=\"x\">t</p></aside>", "expect": "footnote" },
+    { "name": "短编号 + 目标存在（规则 3）", "link": { "kind": "internal", "shortMark": true }, "target": "<p id=\"x\">t</p>", "expect": "footnote" },
+    { "name": "短编号但目标不存在：不当脚注", "link": { "kind": "internal", "shortMark": true }, "target": null, "expect": "internal" },
+    { "name": "普通链接", "link": { "kind": "internal" }, "target": "<h2 id=\"x\">第七章</h2>", "expect": "internal" },
+    { "name": "目标是 endnotes 复数容器不算", "link": { "kind": "internal" }, "target": "<section epub:type=\"endnotes\"><h2 id=\"x\">注释</h2></section>", "expect": "internal" }
+  ]
+}

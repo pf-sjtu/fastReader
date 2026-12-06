@@ -1,0 +1,18 @@
+: 手写夹具，不含真实密钥；OpenAI 兼容 /chat/completions 的 SSE（stream_options.include_usage）
+
+data: {"choices":[{"delta":{"role":"assistant","content":""}}]}
+
+data: {"choices":[{"delta":{"content":"<think>先想想</think>"}}]}
+
+data: {"choices":[{"delta":{"content":"**结论**："}}]}
+
+data: {"choices":[{"delta":{"content":"作者认为习惯来自重复。"}}]}
+
+data: {"choices":[{"delta":{"content":"【第一章 习惯】"}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":30,"total_tokens":150}}
+
+data: [DONE]
+

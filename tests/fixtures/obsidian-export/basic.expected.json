@@ -1,0 +1,36 @@
+{
+  "files": [
+    {
+      "path": "人类简史/人类简史.md",
+      "text": "---\ntitle: \"人类简史\"\nauthor: \"合成作者\"\nsource: \"sapiens-synth.epub\"\nmodel: \"deepseek-chat\"\nprocessed_at: \"2026-12-04T00:52:00+08:00\"\nchapters: 3\nexported_at: \"2026-12-05T10:00:00+08:00\"\ntags: [\"juhua/book\"]\n---\n\n# 人类简史\n\n作者：合成作者\n\n## 章节目录\n\n1. [[01 认知革命|认知革命]]\n2. [[02 农业革命|农业革命]]\n3. [[03 科学革命|科学革命]]\n\n## 未归位的笔记\n\n> [!quote] 蓝\n> 孤立引文\n"
+    },
+    {
+      "path": "人类简史/章节/01 认知革命.md",
+      "text": "---\ntitle: \"认知革命\"\nbook: \"[[人类简史]]\"\nchapter_index: 1\none_line: \"语言与虚构\"\ntags: [\"juhua/chapter\"]\n---\n\n# 认知革命\n\n智人在认知革命中获得虚构故事的能力。\n\n- 要点甲\n- 要点乙\n\n## 出场实体\n\n- [[智人]]\n- [[尼安德特人]]\n\n## 笔记\n\n> [!quote] 黄\n> 虚构故事\n>\n> 关键概念\n"
+    },
+    {
+      "path": "人类简史/章节/02 农业革命.md",
+      "text": "---\ntitle: \"农业革命\"\nbook: \"[[人类简史]]\"\nchapter_index: 2\none_line: \"定居\"\ntags: [\"juhua/chapter\"]\n---\n\n# 农业革命\n\n农业带来定居与不平等。\n\n## 出场实体\n\n- [[小麦]]\n"
+    },
+    {
+      "path": "人类简史/章节/03 科学革命.md",
+      "text": "---\ntitle: \"科学革命\"\nbook: \"[[人类简史]]\"\nchapter_index: 3\none_line: \"无知的发现\"\ntags: [\"juhua/chapter\"]\n---\n\n# 科学革命\n\n科学让人类认识自身的无知。\n\n## 出场实体\n\n- [[智人]]\n- [[帝国]]\n"
+    },
+    {
+      "path": "人类简史/实体/智人.md",
+      "text": "---\ntitle: \"智人\"\naliases: [\"Homo sapiens\"]\ntype: \"物种\"\nbook: \"[[人类简史]]\"\ntags: [\"juhua/entity\"]\n---\n\n# 智人\n\n现代人类的学名物种。\n\n## 出现章节\n\n- [[01 认知革命|认知革命]]\n- [[03 科学革命|科学革命]]\n"
+    },
+    {
+      "path": "人类简史/实体/尼安德特人.md",
+      "text": "---\ntitle: \"尼安德特人\"\ntype: \"物种\"\nbook: \"[[人类简史]]\"\ntags: [\"juhua/entity\"]\n---\n\n# 尼安德特人\n\n## 出现章节\n\n- [[01 认知革命|认知革命]]\n"
+    },
+    {
+      "path": "人类简史/实体/小麦.md",
+      "text": "---\ntitle: \"小麦\"\ntype: \"作物\"\nbook: \"[[人类简史]]\"\ntags: [\"juhua/entity\"]\n---\n\n# 小麦\n\n## 出现章节\n\n- [[02 农业革命|农业革命]]\n"
+    },
+    {
+      "path": "人类简史/实体/帝国.md",
+      "text": "---\ntitle: \"帝国\"\ntype: \"概念\"\nbook: \"[[人类简史]]\"\ntags: [\"juhua/entity\"]\n---\n\n# 帝国\n\n## 出现章节\n\n- [[03 科学革命|科学革命]]\n"
+    }
+  ]
+}

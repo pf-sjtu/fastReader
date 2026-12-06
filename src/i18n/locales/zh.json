@@ -1,7 +1,112 @@
 {
+  "ocr": {
+    "checking": "正在查找这本扫描件已有的识别结果…",
+    "intro": "这是扫描版 PDF（共 {{pages}} 页，没有文字层）。可以用当前模型逐页识别文字，识别结果会存到本机与 WebDAV，之后打开不再付费。",
+    "partial": "已识别 {{done}} 页，只会为剩下的页付费。",
+    "alternative": "已有模型 {{model}} 的识别结果，可直接使用",
+    "useAlternative": "使用这份结果",
+    "notVision": "当前模型不接受图片，请在模型选择器中换一个视觉模型。",
+    "visionUnknown": "目录里查不到当前模型能否看图：先试 1 页（会花 1 页的费用），被拒就说明不支持。",
+    "rangeFrom": "起始页",
+    "rangeTo": "结束页",
+    "start": "用当前模型识别文字",
+    "trial": "先试 1 页",
+    "trialNote": "试探只识别 1 页；成功后再按全书确认一次。",
+    "confirmTitle": "确认识别费用",
+    "estimate": "待识别 {{pages}} 页，预估输入 {{input}} tokens、输出 {{output}} tokens，{{cost}}。",
+    "costUnknown": "价格未知（只显示 token）",
+    "confirmNote": "模型：{{model}}。每页约 1500 输入 + 900 输出 tokens 的经验值；前 3 页完成后按真实用量校准，超出预估 1.5 倍会暂停再问你。",
+    "confirmGo": "确认并开始识别",
+    "progress": "已完成 {{done}}/{{total}} 页 · 失败 {{failed}} 页 · 已用 {{tokens}} tokens",
+    "unsupported": "当前模型不接受图片输入，识别已停止。请在模型选择器中换一个视觉模型。",
+    "failedPages": "有 {{count}} 页识别失败：",
+    "failedLine": "第 {{page}} 页：{{reason}}",
+    "retryFailed": "只重试失败页",
+    "ignoreFailed": "忽略失败页继续",
+    "overrunTitle": "实际消耗超出预估",
+    "overrunBody": "确认时预估 {{before}}，按前 3 页的真实用量推算全部约 {{after}}。要继续吗？",
+    "overrunStop": "停止（已识别的页保留）",
+    "overrunGo": "继续识别",
+    "reason": {
+      "too-large": "页图过大",
+      "render-failed": "页面渲染失败",
+      "request-failed": "请求失败",
+      "empty-response": "模型没有返回文字"
+    }
+  },
+  "selectionAsk": {
+    "ask": "问 AI",
+    "explain": "解释",
+    "explainPrompt": "请解释这段话的含义，以及它在本章中的作用。",
+    "fromSummary": "{{title}}",
+    "fromSource": "原文 · {{title}}",
+    "truncated": "已截断，原选区 {{count}} 字",
+    "remove": "移除附带的选区",
+    "attached": "附带的选区"
+  },
+  "streaming": {
+    "generating": "生成中",
+    "retrying": "连接中断，重试中…",
+    "aborted": "已取消（回答不完整）",
+    "placeholder": "〔图表将在生成完成后显示〕",
+    "rewriting": "正在重写",
+    "repairing": "正在修复图表",
+    "regenPreview": "新版本预览（完成前仍保留旧总结）"
+  },
+  "docImport": {
+    "entry": "导入网页 / 文档",
+    "title": "导入网页或文档",
+    "description": "把网页文章、HTML 或 Word（.docx）转成 Markdown，存进书目录后像一本书一样处理。",
+    "sourceUrl": "网页网址",
+    "sourceFile": "本地 HTML / DOCX",
+    "urlLabel": "文章网址（仅 https）",
+    "fetch": "抓取",
+    "fileHint": "支持 .html、.htm、.docx；不支持 .doc、.mobi、.azw3。",
+    "pickFile": "选择文件",
+    "unsupported": "这个格式不支持导入：请选择 .html、.htm 或 .docx",
+    "titleLabel": "书名（即文件名，决定这本书的身份）",
+    "summary": "共 {{chars}} 字符，将切成 {{chapters}} 章；下面是前 2000 字预览",
+    "notConfigured": "WebDAV 未配置：可以在本机处理，但原文不会留存，下次打开只能看总结。",
+    "notKept": "原文没有留存：下次打开这本书只能看总结，原文不可用。",
+    "saveAndOpen": "保存到书目录并打开",
+    "openOnly": "仅在本机打开",
+    "saveFailed": "写入书目录失败：{{error}}",
+    "downloadFailed": "下载已有文件失败",
+    "conflict": "书目录里已有「{{name}}」。打开已有的，还是另存一份？已有文件不会被改动。",
+    "conflictAgain": "目标文件刚被占用，请重试",
+    "openExisting": "打开已有的",
+    "saveAs": "另存为 {{name}}",
+    "fetchError": {
+      "unknown": "抓取失败（{{code}}）",
+      "invalid_url": "网址格式不对",
+      "https_only": "只支持 https 网址",
+      "port_not_allowed": "只支持默认端口（443）",
+      "credentials_not_allowed": "网址里不能带用户名或密码",
+      "host_not_allowed": "这个地址不允许抓取（内网或保留地址）",
+      "dns_failed": "域名解析失败",
+      "not_html": "这个网址不是网页，请下载后按文件导入",
+      "too_large": "网页超过 5MB，无法导入",
+      "timeout": "抓取超时（15 秒）",
+      "too_many_redirects": "重定向次数过多",
+      "upstream_status": "目标网站返回错误",
+      "upstream_unreachable": "连不上目标网站",
+      "unauthorized": "登录已失效，请重新登录"
+    }
+  },
+  "bookContext": {
+    "estimateLine": "其中书级上下文约 {{tokens}} tokens（每章附带的书名、目录与实体名；不计服务商缓存折扣）",
+    "seedExtraLine": "首次开启会额外处理第 {{chapters}} 章以建立书级上下文（约 {{tokens}} tokens，已计入上面的预估）",
+    "rebillTitle": "重新处理会重新计费",
+    "rebillBody": "这本书已有处理结果。已开启「章节附带书级上下文」，章节提示词与之前不同，已有的章节缓存不会命中，所有选中的章都会重新送去模型。只想查看结果的话请取消，直接打开已有结果。",
+    "rebillEstimateWithCost": "预计 {{chapters}} 章、约 {{tokens}} tokens，费用约 ¥{{cost}}（粗略估计）",
+    "rebillEstimateNoPrice": "预计 {{chapters}} 章、约 {{tokens}} tokens（该模型无价格信息，不估算费用）",
+    "rebillCancel": "取消",
+    "rebillConfirm": "仍然重新处理"
+  },
   "extractionVersion": {
     "title": "正文提取规则已更新",
-    "body": "这本书有处理记录（或暂时无法确认云端记录），当前沿用原来的规则提取正文，已处理的章节会直接命中缓存、不再计费。",
+    "body": "这本书有处理记录，当前沿用原来的规则提取正文，已处理的章节会直接命中缓存、不再计费。",
+    "bodyCloudUnknown": "暂时无法确认云端是否有这本书的处理记录（WebDAV 未连上或读取失败），为免重复计费先按原来的规则提取正文；这只是临时判断，不会记下来，云端状态明确后会重新判定。",
     "keep": "沿用原提取（已处理章节不再计费）",
     "upgrade": "按新规则重新提取（重新处理会重新计费）",
     "upgradeTitle": "如果按新规则重新提取",
@@ -436,6 +541,8 @@
     "epubTocDepthDescription": "仅提取所选层级的章节，不包含父级或子级章节。例如选择第2级时，只返回第2级子章节，不返回第1级主章节",
     "epubTocRestructure": "还原扁平目录的层级",
     "epubTocRestructureDescription": "有些电子书的目录没有嵌套（部、章、节混成一长串）。开启后按标题编号还原为「部 / 章 / 节」，第1级即章，第2级即节；编号不规整的书会请当前模型判一次层级（结果会缓存，失败则保持原样）",
+    "bookContextSnapshot": "章节附带书级上下文（实验）",
+    "bookContextSnapshotDescription": "仅章节总结：每章额外附上书名、作者、全书目录与前 3 章确定的人物 / 术语写法，帮助各章写法一致。会增加每章的输入 token；前 3 章先完成，其余章才开始。开启后章节缓存与关闭时不通用：已处理的书再处理会重新计费（直接打开已有结果不受影响）。",
     "chapterAndNotificationSettings": "章节和通知设置",
     "chapterNamingMode": "章节命名模式",
     "selectChapterNamingMode": "选择章节命名模式",
@@ -531,6 +638,22 @@
       "webp": "下载为 WEBP"
     },
     "fileDownloaded": "已下载 {{filename}}"
+  },
+  "bookLinks": {
+    "footnote": "脚注",
+    "footnoteMissing": "找不到这条脚注的内容",
+    "truncated": "仅显示前 2000 字",
+    "goTo": "跳到该处",
+    "back": "返回（{{count}}）",
+    "copy": "复制",
+    "notInBook": "链接目标不在本书中",
+    "unextracted": "目标位置不在已提取的章节里",
+    "unavailable": "本章的链接暂不可用",
+    "noJump": "此处无法跳转到其它章节"
+  },
+  "pdfTextLayer": {
+    "noText": "本页没有文字层，无法选字",
+    "pageOnly": "只定位到页"
   },
   "viewContent": {
     "originalText": "原文内容",
@@ -681,6 +804,54 @@
     "folded": "简介已折叠（读到更靠后的章节才显示）",
     "untyped": "未分类"
   },
+  "collections": {
+    "tagsLabel": "标签",
+    "tagAll": "全部标签",
+    "tagCount": "{{name}} {{count}}",
+    "manage": "管理标签",
+    "manageDesc": "重命名或删除标签；删除会从所有书上移除它。",
+    "manageEmpty": "还没有标签。在书的详情里给它打上第一个标签。",
+    "rename": "重命名",
+    "save": "保存",
+    "cancel": "取消",
+    "delete": "删除",
+    "deleteTagConfirm": "删除标签「{{name}}」？将从 {{count}} 本书上移除它。",
+    "listsLabel": "书单",
+    "newList": "新建书单",
+    "newListPlaceholder": "书单名称",
+    "create": "创建",
+    "tagPlaceholder": "添加标签…",
+    "addTag": "添加",
+    "removeTag": "移除标签 {{name}}",
+    "tagsOfBook": "标签",
+    "addToList": "加入书单",
+    "pickList": "选择书单…",
+    "inLists": "所在书单",
+    "alreadyInList": "已在书单中",
+    "addedToList": "已加入「{{name}}」",
+    "noLists": "还没有书单，先在书库里新建一个",
+    "listBack": "返回书架",
+    "listEmpty": "书单还是空的。在书的详情里选择「加入书单」。",
+    "listCount": "{{count}} 本",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "moveTop": "置顶",
+    "remove": "移除",
+    "missing": "已不在书库",
+    "cleanMissing": "清理失效引用（{{count}}）",
+    "cleanMissingConfirm": "从所有书单与标签里移除 {{count}} 本已不在书库的书？",
+    "deleteList": "删除书单",
+    "deleteListConfirm": "删除书单「{{name}}」？书本身不受影响。",
+    "renameList": "重命名书单",
+    "readonly": "标签与书单数据来自更新的版本，当前只读",
+    "errors": {
+      "invalid-name": "名称需要 1–40 个字",
+      "limit": "已达数量上限",
+      "duplicate": "已存在同名项",
+      "missing": "对象已不存在",
+      "readonly": "数据来自更新的版本，当前只读"
+    }
+  },
   "library": {
     "title": "我的书库",
     "backToLibrary": "返回书库",
@@ -743,6 +914,7 @@
       "category": "按分类",
       "year": "按年份",
       "publisher": "按出版社",
+      "tag": "按标签",
       "all": "全部"
     },
     "groupLabel": {
@@ -751,6 +923,7 @@
       "unprocessed": "未精读",
       "done": "已精读",
       "unknownAuthor": "未知作者",
+      "untagged": "未打标签",
       "unknown": "未标注",
       "root": "根目录"
     },
@@ -1499,6 +1672,29 @@
       "high": "高"
     }
   },
+  "search": {
+    "title": "在书中搜索",
+    "description": "搜索原文、总结与笔记。只在本机查找，不调用模型，也不联网。",
+    "placeholder": "输入要找的词，空格分隔多个词",
+    "tooShort": "至少输入 2 个字",
+    "idle": "输入关键词开始搜索",
+    "empty": "没有找到「{{query}}」",
+    "ignorePunct": "忽略标点",
+    "scope": { "source": "原文", "summary": "总结", "note": "笔记" },
+    "chapterCount": "{{count}} 处",
+    "more": "还有 {{count}} 条未列出，换个更具体的词试试",
+    "orphan": "未对应到章节",
+    "paletteEntry": "在书中搜索「{{query}}」",
+    "keyHelp": "在书中搜索",
+    "jumpMissed": "没能在页面上定位到命中处，已跳到该章",
+    "source": {
+      "loading": "原文加载中，暂时只搜总结与笔记",
+      "unavailable": "原文不可用：{{reason}}。只搜总结与笔记",
+      "building": "原文索引构建中（{{done}}/{{total}} 章），暂时只搜总结与笔记",
+      "ready": "原文已就绪",
+      "rerun": "重新搜索"
+    }
+  },
   "palette": {
     "title": "命令面板",
     "description": "输入关键字跳转章节、查找实体、切换页签或执行操作",
@@ -1535,7 +1731,16 @@
     "lostHint": "原文里已找不到这段文字，笔记仍保留，可以删除或自己改成新的摘录",
     "commentPlaceholder": "写点批注…",
     "addComment": "添加批注",
-    "delete": "删除笔记"
+    "delete": "删除笔记",
+    "source": {
+      "badge": "原文",
+      "loading": "原文加载中",
+      "unavailable": "原文未加载，暂无法定位",
+      "unavailableToast": "原文暂不可用，无法跳到原文位置",
+      "jump": "跳到原文位置",
+      "unsupported": "当前浏览器不支持在原文上划线",
+      "ambiguous": "这段文字在本章出现多次，无法精确定位，请多选几个字再划线"
+    }
   },
   "study": {
     "auto": {
@@ -1554,6 +1759,34 @@
       "stale": "这份速读 / 自测是按早先的总结生成的，点「重新生成」可让它匹配当前总结",
       "newer": "云端那份来自更新的版本，已按只读处理（不会覆盖它）",
       "offline": "云端暂不可用，这次只保存在本机"
+    },
+    "obsidian": {
+      "button": "Obsidian",
+      "title": "导出为 Obsidian 库（zip：书首页 + 章节 + 实体，带 frontmatter 与双向链接）",
+      "building": "正在生成 Obsidian 库…",
+      "done": "已导出 {{filename}}（{{count}} 个文件）",
+      "failed": "Obsidian 导出失败",
+      "labels": {
+        "overallSummary": "全书综述",
+        "connections": "章节关联",
+        "toc": "章节目录",
+        "notes": "笔记",
+        "unplacedNotes": "未归位的笔记",
+        "entitiesInChapter": "出场实体",
+        "appearsIn": "出现章节",
+        "author": "作者",
+        "untitled": "未命名",
+        "color1": "黄",
+        "color2": "绿",
+        "color3": "蓝",
+        "color4": "红",
+        "sourceNote": "原文",
+        "interactiveOnline": "交互内容，仅在线可用",
+        "correctAnswer": "正确答案",
+        "explanation": "解析",
+        "example": "例",
+        "contrast": "反例"
+      }
     },
     "pack": {
       "button": "HTML",
@@ -1579,6 +1812,7 @@
       "diagramBelow": "图示（mermaid 源码）",
       "example": "例",
       "contrast": "反例 / 易混",
+      "sourceNote": "原文",
       "author": "作者",
       "generatedAt": "生成时间",
       "correctAnswer": "正确答案",
@@ -1725,7 +1959,8 @@
       "noSourcePath": "这本书没有记录源文件路径，无法取回原文。",
       "webdavUnreachable": "WebDAV 连接不上，无法下载原文。",
       "downloadFailed": "原文下载失败。",
-      "extractFailed": "原文已下载，但没有提取出章节。"
+      "extractFailed": "原文已下载，但没有提取出章节。",
+      "scannedNeedsOcr": "这是扫描件（没有文字层），当前模型还没有识别过。请回到上传卡片用「识别文字」确认后识别。"
     },
     "retry": "重试",
     "queued": "原文还在加载，加载完成后自动打开。",
@@ -1776,6 +2011,8 @@
     },
     "stepBody": "只调用这一步，章节总结不动。",
     "staleStep": "基于旧版章节：章节总结已变化",
-    "staleRetry": "按新章节重新生成"
+    "staleRetry": "按新章节重新生成",
+    "partialSync": "总结已写回云端，但来源记录或上一版这次只保存在本机",
+    "pinsSkipped": "{{count}} 章的采用版因配置不同（模型 / 语言 / 提示词 / 阅读目的）未使用，记录仍保留"
   }
 }

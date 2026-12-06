@@ -15,7 +15,7 @@ import { chapterHash } from '@/services/source/chapterHash'
 import type { SourceMapping } from '@/services/source/mapping'
 import { isFailedText, isUsableText } from '@/utils/resultStatus'
 import type { CacheService } from '@/services/cacheService'
-import { runBookPipeline, type BookPipelineResult, type ChapterInput, type PipelineAI, type PipelineCache } from '@/services/pipeline/bookPipeline'
+import { runBookPipeline, type BookPipelineResult, type ChapterInput, type PipelineAI, type PipelineCache, type RunBookPipelineInput } from '@/services/pipeline/bookPipeline'
 import { createLocalPipelineCache, resolvePromptTemplates, type LocalCacheContext } from '@/services/pipeline/persistence'
 import { sha256Hex } from '@/services/pipeline/cacheKeys'
 import { normalizeInstruction, withInstruction } from './instruction'
@@ -30,6 +30,16 @@ export function pipelineModelId(ai: Pick<AIProviderConfig, 'provider' | 'model' 
 export async function summaryPromptFp(ctx: Pick<LocalCacheContext, 'promptConfig' | 'bookType' | 'readingPurpose' | 'customPrompt' | 'instruction'>): Promise<string> {
   const extra = withInstruction(composeChapterExtra(ctx.readingPurpose, ctx.customPrompt), ctx.instruction)
   return (await sha256Hex(resolvePromptTemplates(ctx.promptConfig, ctx.bookType, extra).summary)).slice(0, 16)
+}
+
+/**
+ * 不含指示的章节配置指纹：与整书处理时 `PipelineCache.configFp` 同值（同一函数算出），
+ * 记在采用版上，整书重跑据此判断「是不是同一配置」。不可哈希的环境返回空串（钉选不生效）。
+ */
+export async function baseConfigFp(ctx: LocalCacheContext | null): Promise<string> {
+  if (!ctx) return ''
+  const cache = await createLocalPipelineCache({ ...ctx, bookId: ctx.bookId || 'config-fp', instruction: undefined, pins: undefined })
+  return cache?.configFp ?? ''
 }
 
 export interface RegenerateRun {
@@ -49,6 +59,10 @@ export interface RegenerateRun {
   concurrency?: number
   signal?: AbortSignal
   afterChapterAI?: () => Promise<void>
+  /** 流式预览（仅单章重生成）：缓存命中时不会被调用 */
+  onChapterStream?: RunBookPipelineInput['onChapterStream']
+  /** 书级上下文快照（开关开启时）：流水线只复用已冻结的快照，没有冻结快照就不带 */
+  bookContext?: RunBookPipelineInput['bookContext']
 }
 
 export async function runChapterRegeneration(run: RegenerateRun): Promise<BookPipelineResult> {
@@ -57,8 +71,9 @@ export async function runChapterRegeneration(run: RegenerateRun): Promise<BookPi
     ? await createLocalPipelineCache({ ...run.cacheCtx, instruction, pins: undefined }, run.store)
     : null
   if (cache && run.force) {
-    const base = cache
-    cache = { ...base, getChapter: async () => null }
+    // 不读：默认键命中的正是屏幕上这一版；也不写：默认键保留原结果，新版只进钉选表
+    // （采用版因配置不同没被使用时，整书重跑拿回的是原来那版，而不是这次未被采用的结果）
+    cache = { ...cache, getChapter: async () => null, setChapter: async () => {} }
   }
   return runBookPipeline({
     chapters: run.chapters,
@@ -75,6 +90,8 @@ export async function runChapterRegeneration(run: RegenerateRun): Promise<BookPi
     concurrency: run.concurrency,
     signal: run.signal,
     afterChapterAI: run.afterChapterAI,
+    onChapterStream: run.onChapterStream,
+    bookContext: run.bookContext,
   })
 }
 

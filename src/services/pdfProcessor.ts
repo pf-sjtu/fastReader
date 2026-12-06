@@ -2,7 +2,7 @@ import * as pdfjsLib from 'pdfjs-dist'
 // pdfjs-dist 5.x 只提供 .mjs worker；?url 让 Vite 把 worker 作为资源产出到 dist/assets
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { matchesSkipChapterTitle } from './constants'
-import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, PageViewport } from 'pdfjs-dist'
 import { ConcurrencyLimiter } from '../utils/async'
 import { logger } from '../lib/logger'
 import { buildPageLayout, type PageLayout } from './pdf/textLayout'
@@ -12,6 +12,18 @@ import { LEGACY_EXTRACTION_VERSION, type ExtractionVersion } from './extraction/
 
 if (typeof window !== 'undefined') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
+}
+
+/** 阅读面板里页面画布的渲染倍率（文本层按同一个 viewport 对齐） */
+export const PAGE_RENDER_SCALE = 1.5
+
+/** 阅读面板里的一页：画布 + 供文本层使用的 pdf.js 页面对象与文本内容 */
+export interface RenderedPage {
+  textContent: string
+  canvas?: HTMLCanvasElement
+  pdfPage?: PDFPageProxy
+  pdfText?: Awaited<ReturnType<PDFPageProxy['getTextContent']>>
+  viewport?: PageViewport
 }
 
 /** 无目录且未检测到章节时，按固定页数分组：每组最多 N 页 */
@@ -43,6 +55,12 @@ export interface PdfReadOptions {
    * 2 = 行 / 段重建、去页眉页脚、双栏、断词、脚注外移、目录页内切分（src/services/pdf/）
    */
   extractionVersion?: ExtractionVersion
+  /**
+   * 扫描页识别补丁（add-scanned-pdf-ocr）：页码 → 识别文本，只填进**原本没有文本**的页。
+   * 不传时行为与以前完全一致（普通 PDF 正文不受影响）。传了时走版本 1 的拼接路径：
+   * 识别文本已由模型去掉页眉页脚、合并断行，版本 2 的版面重建（依赖坐标）对它无从下手。
+   */
+  ocrPages?: ReadonlyMap<number, string>
 }
 
 function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -270,8 +288,10 @@ export class PdfProcessor {
       const readPage = async (pageNum: number): Promise<string> => {
         signal?.throwIfAborted()
         if (pageResults.has(pageNum)) return pageResults.get(pageNum) ?? ''
-        const result = await abortable(this.readPageText(pdf, pageNum, signal), signal)
+        const raw = await abortable(this.readPageText(pdf, pageNum, signal), signal)
         signal?.throwIfAborted()
+        const ocr = options?.ocrPages?.get(pageNum)
+        const result = raw === '' && ocr ? ocr : raw
         record(pageNum, result)
         return result ?? ''
       }
@@ -280,7 +300,7 @@ export class PdfProcessor {
       logger.debug(`📚 [DEBUG] 开始提取PDF内容，总页数: ${totalPages}`)
 
       // 提取版本 2：先读全书版面（页眉页脚要全书统计），再按目录 / 页首标题 / 固定页数切章
-      const version = options?.extractionVersion ?? LEGACY_EXTRACTION_VERSION
+      const version = options?.ocrPages?.size ? LEGACY_EXTRACTION_VERSION : (options?.extractionVersion ?? LEGACY_EXTRACTION_VERSION)
       if (version === 2) {
         const layouts: Array<PageLayout | null> = new Array(totalPages).fill(null)
         const limiter = new ConcurrencyLimiter(3)
@@ -657,7 +677,7 @@ export class PdfProcessor {
   }
 
   // 新增方法：获取PDF页面的渲染内容（用于阅读器显示）
-  async getPageContent(pdfDocument: PDFDocumentProxy, pageNumber: number): Promise<{ textContent: string; canvas?: HTMLCanvasElement }> {
+  async getPageContent(pdfDocument: PDFDocumentProxy, pageNumber: number): Promise<RenderedPage> {
     try {
       const page = await pdfDocument.getPage(pageNumber)
 
@@ -666,7 +686,7 @@ export class PdfProcessor {
       const pageText = this.extractTextFromItems(textContent.items as unknown[])
 
       // 创建canvas用于渲染PDF页面
-      const viewport = page.getViewport({ scale: 1.5 })
+      const viewport = page.getViewport({ scale: PAGE_RENDER_SCALE })
       const canvas = document.createElement('canvas')
       const context = canvas.getContext('2d')
 
@@ -684,7 +704,11 @@ export class PdfProcessor {
 
       return {
         textContent: pageText,
-        canvas: canvas
+        canvas: canvas,
+        // 文本层用：页面对象与 pdf.js 的文本内容（含位置）；提取出的 textContent 字符串不变
+        pdfPage: page,
+        pdfText: textContent,
+        viewport
       }
     } catch (error) {
       logger.warn(`❌ [DEBUG] 获取页面内容失败 (页面 ${pageNumber}):`, error)
@@ -693,8 +717,8 @@ export class PdfProcessor {
   }
 
   // 新增方法：获取章节的所有页面内容（用于阅读器显示）
-  async getChapterPages(pdfDocument: PDFDocumentProxy, chapter: ChapterData): Promise<{ textContent: string; canvas?: HTMLCanvasElement }[]> {
-    const pages: { textContent: string; canvas?: HTMLCanvasElement }[] = []
+  async getChapterPages(pdfDocument: PDFDocumentProxy, chapter: ChapterData): Promise<RenderedPage[]> {
+    const pages: RenderedPage[] = []
 
     if (!chapter.startPage || !chapter.endPage) {
       return pages

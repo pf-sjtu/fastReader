@@ -20,7 +20,12 @@ export function bookKeyOfUsage(book: UsageBook | null | undefined): string | nul
   return bookKeyOf(book)
 }
 
-export function recordUsageReport(report: UsageReport, book?: UsageBook | null, now: Date = new Date()): void {
+export function recordUsageReport(
+  report: UsageReport,
+  book?: UsageBook | null,
+  now: Date = new Date(),
+  detached = false
+): void {
   let costUSD: number | null = null
   if (!report.onlyTotal) {
     try {
@@ -41,6 +46,7 @@ export function recordUsageReport(report: UsageReport, book?: UsageBook | null, 
     bookKey: bookKeyOfUsage(book),
     title: book?.title?.trim() || undefined,
     at: now.toISOString(),
+    ...(detached ? { detached: true } : {}),
   })
 }
 
@@ -77,13 +83,14 @@ export function endBookRun(key: string | null, stats?: { cached: number; total: 
 /**
  * 生成 AIServiceOptions.onUsage 回调。
  * @param getBook 每次调用时取当前书（换书后不会记到旧书上）
- * @param isCurrent 被取代的旧一轮仍可能回报：返回 false 时丢弃
+ * @param isCurrent 被取代的旧一轮仍会回报：这些 token 已经付过费，照常记账，
+ *                  只是不计入本轮的「实际」（detached）
  */
 export function createUsageHandler(
   getBook: () => UsageBook | null | undefined,
   isCurrent: () => boolean = () => true
 ): (report: UsageReport) => void {
   return (report) => {
-    if (isCurrent()) recordUsageReport(report, getBook())
+    recordUsageReport(report, getBook(), new Date(), !isCurrent())
   }
 }
