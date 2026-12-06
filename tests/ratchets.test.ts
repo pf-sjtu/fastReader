@@ -79,6 +79,10 @@ export default { test: { coverage: { include: ['src/**/*.{ts,tsx}'], thresholds:
     })).toThrow('coverage.include')
     expect(() => compareRatchets(base, {
       ...base,
+      'vitest.config.ts': `export default { test: { coverage: { include: ['src/**/*.{ts,tsx}', '!src/services/**'], thresholds: { lines: 70, branches: 55, functions: 62, statements: 71 } } } }`,
+    })).toThrow('否定排除模式')
+    expect(() => compareRatchets(base, {
+      ...base,
       'vitest.config.ts': `export default { test: { coverage: { include: ['src/**/*.{ts,tsx}'], exclude: ['src/services/**'], thresholds: { lines: 70, branches: 55, functions: 62, statements: 71 } } } }`,
     })).toThrow('coverage.exclude')
     expect(() => compareRatchets(base, {
@@ -124,6 +128,9 @@ export default mergeConfig(viteConfig, defineConfig({
 
     const escapedOmitToml = `[tool.coverage.run]\nsource = ["src/cli"]\n[tool.coverage.report]\nfail_under = 93\n"\\u006fmit" = ["src/cli/*"]\n`
     expect(() => compareRatchets(base, { ...base, 'pyproject.toml': escapedOmitToml })).toThrow('禁止配置 omit')
+
+    const noCovAddoptsToml = `[tool.pytest.ini_options]\naddopts = "-p no:cacheprovider --no-cov"\n[tool.coverage.run]\nsource = ["src/cli"]\n[tool.coverage.report]\nfail_under = 93\n`
+    expect(() => compareRatchets(base, { ...base, 'pyproject.toml': noCovAddoptsToml })).toThrow('addopts')
   })
 
   it('拦截放宽 LIMIT、未冻结 EXEMPT、解构遮蔽 Object 及运行期篡改', () => {

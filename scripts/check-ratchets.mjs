@@ -459,6 +459,10 @@ function readWebCoverage(source, baseline) {
     if (!include.includes(REQUIRED_WEB_INCLUDE)) {
       throw new Error(`${WEB}: coverage.include 必须包含 ${REQUIRED_WEB_INCLUDE}`)
     }
+    const negInclude = include.filter((pat) => pat.startsWith('!'))
+    if (negInclude.length) {
+      throw new Error(`${WEB}: coverage.include 禁止否定排除模式 (${negInclude.join(', ')})`)
+    }
     if (coverageProps.has('exclude')) {
       const exclude = stringArray(coverageProps.get('exclude'), `${WEB} coverage.exclude`)
       const extra = exclude.filter((pat) => !ALLOWED_WEB_EXCLUDES.has(pat))
@@ -487,6 +491,11 @@ function readCliCoverage(source, baseline) {
           throw new Error(`${CLI}: [${sectionName}] 禁止配置 ${forbidden} 缩小覆盖率统计范围`)
         }
       }
+    }
+    const pytestOpts = tables.get(tableKey(['tool', 'pytest', 'ini_options']))?.get('addopts')
+    const addoptsText = Array.isArray(pytestOpts) ? pytestOpts.join(' ') : (typeof pytestOpts === 'string' ? pytestOpts : '')
+    if (/(?:^|\s)--(?:no-cov|cov-fail-under)(?:=|\s|$)/.test(addoptsText)) {
+      throw new Error(`${CLI}: [tool.pytest.ini_options] addopts 禁止包含 --no-cov 或 --cov-fail-under`)
     }
   }
   return num === undefined ? {} : { fail_under: num }
@@ -591,6 +600,10 @@ export async function verifyResolvedWebCoverage(cwd, expectedWeb, configPath = r
   const include = Array.isArray(cov.include) ? cov.include : []
   if (!include.includes(REQUIRED_WEB_INCLUDE)) {
     throw new Error(`${WEB}: Vitest 最终生效 coverage.include 缺少 ${REQUIRED_WEB_INCLUDE}`)
+  }
+  const negInclude = include.filter((pat) => typeof pat === 'string' && pat.startsWith('!'))
+  if (negInclude.length) {
+    throw new Error(`${WEB}: Vitest 最终生效 coverage.include 包含否定模式 (${negInclude.join(', ')})`)
   }
   const exclude = Array.isArray(cov.exclude) ? cov.exclude : []
   const extraExcludes = exclude.filter((pat) => !ALLOWED_WEB_EXCLUDES.has(pat) && !isVitestConfigExclude(pat))
