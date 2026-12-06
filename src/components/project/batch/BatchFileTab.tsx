@@ -14,12 +14,15 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { formatFileSize } from '../../../utils/file'
 import { extOf } from '../webdav/fileListUtils'
+import { BatchCostEstimate } from './BatchCostEstimate'
 import { isBatchBook, type useBatchFileSelection } from './useBatchFileSelection'
 
 export interface BatchOptions {
   maxFiles: number
   skipProcessed: boolean
   order: 'sequential' | 'random'
+  /** 本轮费用上限输入值（0 = 不设；单位随模型价格是否已知：元 / 万 tokens） */
+  costLimit: number
 }
 
 interface BatchFileTabProps {
@@ -204,6 +207,15 @@ export function BatchFileTab({ selection: sel, options, onOptionsChange }: Batch
             </Badge>
           </div>
         </div>
+
+        <BatchCostEstimate
+          files={(options.maxFiles > 0 ? sel.selectedFiles.slice(0, options.maxFiles) : sel.selectedFiles).map((f) => ({
+            name: f.basename,
+            size: f.size,
+          }))}
+          value={options.costLimit}
+          onChange={(costLimit) => onOptionsChange({ costLimit })}
+        />
       </div>
     </ScrollArea>
   )

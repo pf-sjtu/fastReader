@@ -10,8 +10,17 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Progress } from '@/components/ui/progress'
 import { canRetryBatchItem, isPartialBatchItem, useBatchQueueStore, useBatchProcessingStatus, useBatchStats } from '../../../stores/batchQueueStore'
 import { BatchStatusBadge } from './BatchStatusBadge'
+import { BatchCostPauseBanner } from './BatchCostPauseBanner'
 
-export function BatchQueueTab({ onClearQueue, onRetryItem }: { onClearQueue: () => void; onRetryItem: (id: string) => void }) {
+export function BatchQueueTab({
+  onClearQueue,
+  onRetryItem,
+  onRaiseCostLimit,
+}: {
+  onClearQueue: () => void
+  onRetryItem: (id: string) => void
+  onRaiseCostLimit: (amount: number) => void
+}) {
   const { t } = useTranslation()
   const { queue, removeFromQueue } = useBatchQueueStore(useShallow((s) => ({ queue: s.queue, removeFromQueue: s.removeFromQueue })))
   const { isProcessing, isPaused, currentItem } = useBatchProcessingStatus()
@@ -38,6 +47,8 @@ export function BatchQueueTab({ onClearQueue, onRetryItem }: { onClearQueue: () 
           </div>
         ))}
       </div>
+
+      <BatchCostPauseBanner onRaise={onRaiseCostLimit} />
 
       {isProcessing && (
         <div className="space-y-2 flex-shrink-0">

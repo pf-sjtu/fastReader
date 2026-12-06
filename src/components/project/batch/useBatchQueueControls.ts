@@ -56,6 +56,21 @@ export function useBatchQueueControls() {
     }
   }
 
+  /** 费用上限暂停后：把待处理项（与默认配置）的上限提到 amount 并继续，从被拦下的那本接着跑 */
+  const raiseCostLimit = (amount: number) => {
+    const s = store()
+    const unit = s.costPause?.unit
+    if (!unit || !(amount > 0)) return
+    const costLimit = { unit, amount }
+    for (const item of s.queue) {
+      if (item.status === 'pending' && item.config) s.updateItem(item.id, { config: { ...item.config, costLimit } })
+    }
+    if (s.config) s.setConfig({ ...s.config, costLimit })
+    store().resumeProcessing()
+    batchProcessingEngine.resume()
+    toast(t('batch.toast.resumed'), { description: t('batch.toast.resumedDesc') })
+  }
+
   const stop = () => {
     batchProcessingEngine.stop()
     store().stopProcessing()
@@ -83,5 +98,5 @@ export function useBatchQueueControls() {
     if (!state.isProcessing && !state.isPaused) void start()
   }
 
-  return { checkMode, start, togglePause, stop, clear, retry }
+  return { checkMode, start, togglePause, raiseCostLimit, stop, clear, retry }
 }

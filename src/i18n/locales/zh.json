@@ -1188,6 +1188,26 @@
     }
   },
   "batch": {
+    "costGuard": {
+      "estimateTitle": "费用粗估",
+      "estimateEmpty": "选中文件后显示粗估（按文件大小推算）",
+      "estimateKnown": "粗估约 {{tokens}} tokens，约 ¥{{cost}}（按文件大小推算，误差可能很大）",
+      "estimateUnknown": "粗估约 {{tokens}} tokens（按文件大小推算）；当前模型查不到价格，无法按金额估算",
+      "limitLabelRmb": "本轮费用上限（元）",
+      "limitLabelTokens": "本轮 token 上限（万）",
+      "limitPlaceholder": "不设上限",
+      "limitHintRmb": "每本书开始前先预估，已花费加本书预估超过上限就暂停；实际累计超限时在当前书完成后暂停。",
+      "limitHintTokens": "当前模型查不到价格，无法按金额设限，只能按 token 设限（单位：万 tokens）。规则同金额上限。",
+      "pausedToast": "已因费用上限暂停队列",
+      "newLimitRmb": "新上限（元）",
+      "newLimitTokens": "新上限（万 tokens）",
+      "raiseAndResume": "提高上限并继续",
+      "reason": {
+        "preflight": "已花费 {{spent}}，下一本预估 {{estimate}}，超过上限 {{limit}}，这本书未开始",
+        "actual": "已花费 {{spent}}，超过上限 {{limit}}；刚完成的书已正常保存，不再开始下一本",
+        "priceUnknown": "上限按金额设置，但当前模型查不到价格，无法预估下一本；请改用 token 上限或更换模型（已花费 {{spent}}）"
+      }
+    },
     "cacheUnknown": "无法确认云端缓存状态",
     "cacheUnknownNotStarted": "无法确认云端缓存状态，未开始批量处理",
     "noPending": "没有待处理的文件",
@@ -1570,5 +1590,28 @@
       "placeholder": "向这本书提问（Enter 发送，Shift+Enter 换行）",
       "send": "发送"
     }
+  },
+  "sourceState": {
+    "title": {
+      "loading": "原文加载中",
+      "unavailable": "原文不可用",
+      "unmapped": "找不到对应的原文章"
+    },
+    "hint": {
+      "loading": "总结已可阅读，原书正在后台下载与提取，完成后自动打开。",
+      "unavailable": "总结、图表与笔记照常可用。",
+      "unmapped": "这一章的总结与本机提取的原文章对不上（章节切分方式不同或原文已变更），为避免显示错章，不做猜测。"
+    },
+    "reason": {
+      "noSourcePath": "这本书没有记录源文件路径，无法取回原文。",
+      "webdavUnreachable": "WebDAV 连接不上，无法下载原文。",
+      "downloadFailed": "原文下载失败。",
+      "extractFailed": "原文已下载，但没有提取出章节。"
+    },
+    "retry": "重试",
+    "queued": "原文还在加载，加载完成后自动打开。",
+    "unavailableToast": "原文不可用：{{reason}}",
+    "unmappedToast": "找不到这一章对应的原文章。",
+    "chapterOnly": "只定位到章：原文里找不到这段引文。"
   }
 }

@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { markDirty, registerSection } from '../services/shared/sharedState'
 import type { ExtractionOptions } from '../services/pipeline/extract'
 import type { ProcessingOptions } from './types'
+import type { CostLimit, CostPause } from '../services/batch/costGuard'
 
 /**
  * 队列项状态
@@ -33,6 +34,7 @@ export interface BatchQueueItem {
     endTime?: string
     costUSD?: number
     costRMB?: number
+    totalTokens?: number
   }
 
   selectedChapters?: number[]
@@ -56,6 +58,8 @@ export interface BatchProcessingConfig {
   fileConcurrency?: number
   /** 单文件内章节 AI 并行上限，默认跟随 processingOptions.chapterConcurrency */
   chapterConcurrency?: number
+  /** 本轮费用上限，不设则不限（services/batch/costGuard.ts） */
+  costLimit?: CostLimit
 }
 
 /**
@@ -71,6 +75,8 @@ export interface BatchProcessingState {
   // 全局状态
   isProcessing: boolean
   isPaused: boolean
+  /** 因费用上限暂停的原因（仅内存，不写回服务端） */
+  costPause: CostPause | null
   currentItemIndex: number
 
   // 统计
@@ -91,6 +97,7 @@ export interface BatchProcessingState {
   clearQueue: () => void
   startProcessing: () => void
   pauseProcessing: () => void
+  setCostPause: (pause: CostPause | null) => void
   resumeProcessing: () => void
   stopProcessing: () => void
   updateItem: (id: string, updates: Partial<BatchQueueItem>) => void
@@ -212,6 +219,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
       config: null,
       isProcessing: false,
       isPaused: false,
+      costPause: null,
       currentItemIndex: -1,
       runner: null,
       clientId: newClientId(),
@@ -298,13 +306,15 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
       pauseProcessing: () => set({ isPaused: true }),
 
       // 继续处理
-      resumeProcessing: () => set({ isPaused: false }),
+      setCostPause: (costPause) => set({ costPause }),
+      resumeProcessing: () => set({ isPaused: false, costPause: null }),
 
       // 停止处理
       stopProcessing: () =>
         set({
           isProcessing: false,
-          isPaused: false
+          isPaused: false,
+          costPause: null
         }),
 
       // 更新项

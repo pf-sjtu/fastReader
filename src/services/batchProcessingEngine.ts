@@ -13,6 +13,8 @@ import { clampConcurrency, mapPoolOrdered } from '../utils/async'
 import { isAbortError } from '../utils/runGuard'
 import { logger } from '../lib/logger'
 import { runBookPipeline } from './pipeline/bookPipeline'
+import { estimateRun } from './runEstimate'
+import { hasLimit, preflightCheck, type Spent } from './batch/costGuard'
 import type { ExtractionOptions } from './pipeline/extract'
 import {
   batchMsg as msg,
@@ -209,7 +211,9 @@ export class BatchProcessingEngine {
   async processItem(
     item: BatchQueueItem,
     config: BatchProcessingConfig,
-    cachedFileNames?: Set<string>
+    cachedFileNames?: Set<string>,
+    /** 本轮已花费；与 config.costLimit 一起用于开书前的逐书预估 */
+    spent?: Spent
   ): Promise<BatchProcessingResult> {
     const startTime = new Date().toISOString()
     const currentOptions = useConfigStore.getState().processingOptions
@@ -252,6 +256,18 @@ export class BatchProcessingEngine {
       logger.info(`[BatchEngine] 提取到 ${chapters.length} 个章节`)
 
       const selectedChapters = item.selectedChapters || defaultBatchChapterSelection(chapters)
+      // 费用上限：提取完成后、调用模型前，「已花费 + 本书预估」超限则不开始
+      if (hasLimit(config.costLimit) && spent) {
+        const est = estimateRun(
+          chapters.filter((_, i) => selectedChapters.includes(i + 1)).map((c) => c.content),
+          useConfigStore.getState().aiConfig.model
+        )
+        const costBlock = preflightCheck(config.costLimit, spent, {
+          rmb: est.costRMB,
+          tokens: est.inputTokens + est.outputTokens,
+        })
+        if (costBlock) return { success: false, fileName: item.fileName, costBlock: { ...costBlock, fileName: item.fileName } }
+      }
       let totalTokens = 0
       let aiService: AIService
       try {
@@ -346,6 +362,7 @@ export class BatchProcessingEngine {
           cachedChapters: stats.cached,
           costUSD: metadata.costUSD ?? 0,
           costRMB: metadata.costRMB ?? 0,
+          totalTokens,
           startTime,
           endTime: new Date().toISOString(),
           isPartial: result.isPartial,

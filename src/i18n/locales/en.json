@@ -1188,6 +1188,26 @@
     }
   },
   "batch": {
+    "costGuard": {
+      "estimateTitle": "Rough cost estimate",
+      "estimateEmpty": "Select files to see a rough estimate (based on file size)",
+      "estimateKnown": "Rough estimate: about {{tokens}} tokens, about ¥{{cost}} (inferred from file size; may be far off)",
+      "estimateUnknown": "Rough estimate: about {{tokens}} tokens (inferred from file size). The current model has no known price, so no cost estimate",
+      "limitLabelRmb": "Cost limit for this run (CNY)",
+      "limitLabelTokens": "Token limit for this run (x10k)",
+      "limitPlaceholder": "No limit",
+      "limitHintRmb": "Before each book starts, spent plus its estimate is checked against the limit and the queue pauses if it would be exceeded. If actual spend exceeds the limit, the queue pauses after the current book finishes.",
+      "limitHintTokens": "The current model has no known price, so the limit can only be set in tokens (unit: 10k tokens). Same rules as a cost limit.",
+      "pausedToast": "Queue paused by the cost limit",
+      "newLimitRmb": "New limit (CNY)",
+      "newLimitTokens": "New limit (x10k tokens)",
+      "raiseAndResume": "Raise limit and resume",
+      "reason": {
+        "preflight": "Spent {{spent}}, next book estimated at {{estimate}}, over the {{limit}} limit. This book was not started.",
+        "actual": "Spent {{spent}}, over the {{limit}} limit. The book that just finished was saved normally; no further book will start.",
+        "priceUnknown": "The limit is in currency but the current model has no known price, so the next book cannot be estimated. Use a token limit or change model (spent {{spent}})."
+      }
+    },
     "cacheUnknown": "Couldn't check the cloud cache",
     "cacheUnknownNotStarted": "Couldn't check the cloud cache, so batch processing was not started",
     "noPending": "No files waiting to be processed",
@@ -1570,5 +1590,28 @@
       "placeholder": "Ask this book (Enter to send, Shift+Enter for newline)",
       "send": "Send"
     }
+  },
+  "sourceState": {
+    "title": {
+      "loading": "Loading the original",
+      "unavailable": "Original unavailable",
+      "unmapped": "No matching original chapter"
+    },
+    "hint": {
+      "loading": "The summary is readable now; the book is being downloaded and parsed in the background and will open when ready.",
+      "unavailable": "Summaries, charts and notes still work.",
+      "unmapped": "This summary chapter does not match any chapter extracted on this device (different chapter splitting, or the source changed). Nothing is guessed, to avoid showing the wrong chapter."
+    },
+    "reason": {
+      "noSourcePath": "This book has no recorded source file path, so the original cannot be fetched.",
+      "webdavUnreachable": "WebDAV is unreachable, so the original cannot be downloaded.",
+      "downloadFailed": "Downloading the original failed.",
+      "extractFailed": "The original was downloaded but no chapters could be extracted."
+    },
+    "retry": "Retry",
+    "queued": "The original is still loading; it will open when ready.",
+    "unavailableToast": "Original unavailable: {{reason}}",
+    "unmappedToast": "No original chapter matches this one.",
+    "chapterOnly": "Located to the chapter only: the quote was not found in the original."
   }
 }

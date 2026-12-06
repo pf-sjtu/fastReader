@@ -3,6 +3,7 @@
  */
 
 import type { BatchQueueItem } from '../stores/batchQueueStore'
+import type { CostPause } from '../services/batch/costGuard'
 
 // ==================== 处理结果与回调（批量引擎使用） ====================
 
@@ -34,6 +35,8 @@ export interface BatchProcessingResult {
     cachedChapters?: number
     costUSD: number
     costRMB: number
+    /** 本书实际消耗的 token（费用上限按 token 设限时累计用） */
+    totalTokens?: number
     startTime: string
     endTime: string
     isPartial?: boolean
@@ -41,6 +44,8 @@ export interface BatchProcessingResult {
   error?: string
   /** 致命错误（如无法确认云端缓存状态）：调用方应停止整个队列而不是继续下一本 */
   fatal?: boolean
+  /** 逐书预估超过费用上限：这本书没有开始调用模型，调用方应放回待处理并暂停队列 */
+  costBlock?: CostPause
 }
 
 /** 批量处理汇总结果 */

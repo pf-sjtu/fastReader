@@ -5,6 +5,18 @@ import { useBatchQueueStore, type BatchProcessingConfig, type BatchQueueItem } f
 import { useConfigStore } from '../../stores/configStore'
 import { batchProcessingEngine, type BatchProcessingResult } from '../../services/batchProcessingEngine'
 import { cloudCacheService } from '../../services/cloudCacheService'
+import { actualCheck, hasLimit, spentFromQueue, type CostPause } from '../../services/batch/costGuard'
+import { formatCount } from '../../services/runEstimate'
+
+/** 暂停原因的一句话说明（toast 与队列页共用） */
+export function describeCostPause(p: CostPause): string {
+  const fmt = (n: number) => (p.unit === 'rmb' ? `¥${n.toFixed(2)}` : `${formatCount(Math.round(n))} tokens`)
+  return i18n.t(`batch.costGuard.reason.${p.kind}`, {
+    spent: fmt(p.spent),
+    estimate: p.estimate === undefined ? '' : fmt(p.estimate),
+    limit: fmt(p.limit),
+  })
+}
 
 /** 每本书最多自动重试的次数（无人值守批量：瞬时错误自动再排一次队） */
 export const MAX_ITEM_RETRIES = 2
@@ -110,8 +122,20 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
   store.updateItem(nextPending.id, { status: 'processing', progress: 0 })
 
   try {
-    const result = await batchProcessingEngine.processItem(nextPending, batchConfig, cachedNames.current ?? undefined)
+    // 只有设了上限才传「已花费」，未设上限时调用形态与之前完全一致
+    const spentArg = hasLimit(batchConfig.costLimit) ? [spentFromQueue(useBatchQueueStore.getState().queue)] : []
+    const result = await batchProcessingEngine.processItem(nextPending, batchConfig, cachedNames.current ?? undefined, ...spentArg)
     const { markItemCompleted, markItemFailed, markItemSkipped } = useBatchQueueStore.getState()
+
+    // 逐书预估超过费用上限：这本书没开始，放回待处理，暂停队列（调高上限后从这本继续）
+    if (result.costBlock) {
+      const s = useBatchQueueStore.getState()
+      s.updateItem(nextPending.id, { status: 'pending', progress: 0, error: undefined })
+      s.setCostPause(result.costBlock)
+      s.pauseProcessing()
+      toast.warning(i18n.t('batch.costGuard.pausedToast'), { description: describeCostPause(result.costBlock) })
+      return false
+    }
 
     const failReason = result.error || i18n.t('batch.itemFailed')
     if (result.fatal) {
@@ -132,8 +156,18 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
         endTime: result.metadata?.endTime || new Date().toISOString(),
         costUSD: result.metadata?.costUSD || 0,
         costRMB: result.metadata?.costRMB || 0,
+        totalTokens: result.metadata?.totalTokens || 0,
         isPartial: result.metadata?.isPartial || false
       })
+
+      // 实际累计超限：正在进行的书已正常保存，只是不再开始下一本
+      const overrun = actualCheck(batchConfig.costLimit, spentFromQueue(useBatchQueueStore.getState().queue))
+      if (overrun && hasPending()) {
+        const s = useBatchQueueStore.getState()
+        s.setCostPause(overrun)
+        s.pauseProcessing()
+        toast.warning(i18n.t('batch.costGuard.pausedToast'), { description: describeCostPause(overrun) })
+      }
 
       if (result.metadata?.isPartial) {
         const failed = result.metadata.failedChapters ?? 0

@@ -1,0 +1,216 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// 只 mock 引擎 / 网络边界；store 与 costGuard 用真实实现
+const { processItem, fetchStatus, toastFn } = vi.hoisted(() => {
+  const toastFn = Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() })
+  return { processItem: vi.fn(), fetchStatus: vi.fn(), toastFn }
+})
+
+vi.mock('sonner', () => ({ toast: toastFn }))
+vi.mock('../src/services/batchProcessingEngine', () => ({
+  batchProcessingEngine: { processItem, stop: vi.fn(), resume: vi.fn(), pause: vi.fn() },
+}))
+vi.mock('../src/services/cloudCacheService', () => ({
+  cloudCacheService: { fetchCacheFileNamesStatus: fetchStatus },
+}))
+
+import { useBatchQueueStore, type BatchProcessingConfig } from '../src/stores/batchQueueStore'
+import { runBatchQueue } from '../src/components/project/batchQueueRunner'
+import { actualCheck, preflightCheck, spentFromQueue, type CostLimit } from '../src/services/batch/costGuard'
+import { estimateFromFileSizes } from '../src/services/runEstimate'
+import { toCostLimit } from '../src/services/batch/costLimitInput'
+
+const baseConfig: BatchProcessingConfig = {
+  sourcePath: '/b',
+  maxFiles: 0,
+  skipProcessed: false,
+  order: 'sequential',
+  bookType: 'non-fiction',
+  processingMode: 'summary',
+  chapterDetectionMode: 'normal',
+  outputLanguage: 'zh',
+}
+
+function reset() {
+  useBatchQueueStore.setState({
+    queue: [],
+    config: null,
+    isProcessing: false,
+    isPaused: false,
+    costPause: null,
+    currentItemIndex: -1,
+    stats: { total: 0, completed: 0, partial: 0, failed: 0, skipped: 0, totalCostUSD: 0, totalCostRMB: 0 },
+  })
+}
+
+function enqueue(names: string[], costLimit?: CostLimit) {
+  useBatchQueueStore
+    .getState()
+    .addToQueue(names.map((n) => ({ fileName: n, filePath: `/b/${n}` })), { ...baseConfig, costLimit })
+}
+
+const done = (fileName: string, costRMB: number, totalTokens = 0) => ({
+  success: true,
+  fileName,
+  metadata: { chapterCount: 3, processedChapters: 3, skippedChapters: 0, costUSD: 0, costRMB, totalTokens, startTime: '', endTime: '' },
+})
+
+describe('costGuard 纯函数', () => {
+  const rmb20: CostLimit = { unit: 'rmb', amount: 20 }
+
+  it('未设上限（缺省 / 0）一律放行', () => {
+    expect(preflightCheck(undefined, { rmb: 999, tokens: 0 }, { rmb: 999, tokens: 0 })).toBeNull()
+    expect(preflightCheck({ unit: 'rmb', amount: 0 }, { rmb: 5, tokens: 0 }, { rmb: 5, tokens: 0 })).toBeNull()
+    expect(actualCheck(undefined, { rmb: 999, tokens: 0 })).toBeNull()
+  })
+
+  it('已花费 + 预估 超限才拦；刚好等于不拦', () => {
+    expect(preflightCheck(rmb20, { rmb: 18, tokens: 0 }, { rmb: 3, tokens: 0 })).toMatchObject({
+      kind: 'preflight', limit: 20, spent: 18, estimate: 3,
+    })
+    expect(preflightCheck(rmb20, { rmb: 18, tokens: 0 }, { rmb: 2, tokens: 0 })).toBeNull()
+  })
+
+  it('价格未知：按金额设限无法预估 -> priceUnknown；按 token 设限正常判定', () => {
+    expect(preflightCheck(rmb20, { rmb: 0, tokens: 0 }, { rmb: null, tokens: 100 })?.kind).toBe('priceUnknown')
+    const tok: CostLimit = { unit: 'tokens', amount: 1000 }
+    expect(preflightCheck(tok, { rmb: 0, tokens: 900 }, { rmb: null, tokens: 200 })).toMatchObject({ kind: 'preflight', estimate: 200 })
+    expect(preflightCheck(tok, { rmb: 0, tokens: 700 }, { rmb: null, tokens: 200 })).toBeNull()
+  })
+
+  it('实际累计：严格超过才拦', () => {
+    expect(actualCheck(rmb20, { rmb: 20, tokens: 0 })).toBeNull()
+    expect(actualCheck(rmb20, { rmb: 21, tokens: 0 })).toMatchObject({ kind: 'actual', spent: 21 })
+  })
+
+  it('toCostLimit：0 = 不设；token 按「万」换算', () => {
+    expect(toCostLimit(0, 'rmb')).toBeUndefined()
+    expect(toCostLimit(20, 'rmb')).toEqual({ unit: 'rmb', amount: 20 })
+    expect(toCostLimit(5, 'tokens')).toEqual({ unit: 'tokens', amount: 50_000 })
+  })
+})
+
+describe('estimateFromFileSizes（粗估）', () => {
+  it('按格式系数推算 token，无模型 / 价格未知时不给金额', () => {
+    const e = estimateFromFileSizes([{ name: 'a.epub', size: 1_000_000 }, { name: 'b.txt', size: 100_000 }], undefined)
+    expect(e.files).toBe(2)
+    expect(e.inputTokens).toBe(Math.round(1_000_000 * 0.6 + 100_000 * 0.34))
+    expect(e.costRMB).toBeNull()
+    expect(e.costUSD).toBeNull()
+  })
+})
+
+describe('批量队列费用上限（runner）', () => {
+  beforeEach(() => {
+    reset()
+    vi.clearAllMocks()
+    fetchStatus.mockResolvedValue({ status: 'ok', names: new Set<string>() })
+  })
+
+  it('逐书预估超限：这本不开始、放回 pending、队列暂停并给出原因；已完成的不动', async () => {
+    enqueue(['a.epub', 'b.epub'], { unit: 'rmb', amount: 20 })
+    processItem
+      .mockResolvedValueOnce(done('a.epub', 18))
+      .mockResolvedValueOnce({
+        success: false, fileName: 'b.epub',
+        costBlock: { kind: 'preflight', unit: 'rmb', limit: 20, spent: 18, estimate: 3, fileName: 'b.epub' },
+      })
+    useBatchQueueStore.getState().startProcessing()
+
+    await runBatchQueue({ current: null })
+
+    const s = useBatchQueueStore.getState()
+    expect(processItem).toHaveBeenCalledTimes(2)
+    // 第二次调用带上了本轮已花费
+    expect(processItem.mock.calls[1][3]).toEqual({ rmb: 18, tokens: 0 })
+    expect(s.queue.map((i) => i.status)).toEqual(['completed', 'pending'])
+    expect(s.queue[1].error).toBeUndefined()
+    expect(s.isPaused).toBe(true)
+    expect(s.costPause).toMatchObject({ kind: 'preflight', spent: 18, estimate: 3, limit: 20 })
+  })
+
+  it('实际累计超限：当前书正常完成并保存，之后暂停、不开始下一本', async () => {
+    enqueue(['a.epub', 'b.epub'], { unit: 'rmb', amount: 20 })
+    processItem.mockResolvedValueOnce(done('a.epub', 21))
+    useBatchQueueStore.getState().startProcessing()
+
+    await runBatchQueue({ current: null })
+
+    const s = useBatchQueueStore.getState()
+    expect(processItem).toHaveBeenCalledTimes(1)
+    expect(s.queue.map((i) => i.status)).toEqual(['completed', 'pending'])
+    expect(s.queue[0].metadata?.costRMB).toBe(21)
+    expect(s.isPaused).toBe(true)
+    expect(s.costPause).toMatchObject({ kind: 'actual', spent: 21, limit: 20 })
+  })
+
+  it('按 token 设限：用累计 totalTokens 判定', async () => {
+    enqueue(['a.epub', 'b.epub'], { unit: 'tokens', amount: 1000 })
+    processItem.mockResolvedValueOnce(done('a.epub', 0, 1500))
+    useBatchQueueStore.getState().startProcessing()
+
+    await runBatchQueue({ current: null })
+
+    expect(useBatchQueueStore.getState().costPause).toMatchObject({ kind: 'actual', unit: 'tokens', spent: 1500 })
+    expect(processItem).toHaveBeenCalledTimes(1)
+  })
+
+  it('最后一本超限不暂停（没有下一本可拦），队列正常结束', async () => {
+    enqueue(['a.epub'], { unit: 'rmb', amount: 5 })
+    processItem.mockResolvedValueOnce(done('a.epub', 9))
+    useBatchQueueStore.getState().startProcessing()
+
+    await runBatchQueue({ current: null })
+
+    const s = useBatchQueueStore.getState()
+    expect(s.costPause).toBeNull()
+    expect(s.isProcessing).toBe(false)
+    expect(s.queue[0].status).toBe('completed')
+  })
+
+  it('未设上限：行为不变，全部处理完', async () => {
+    enqueue(['a.epub', 'b.epub'])
+    processItem.mockResolvedValueOnce(done('a.epub', 999)).mockResolvedValueOnce(done('b.epub', 999))
+    useBatchQueueStore.getState().startProcessing()
+
+    await runBatchQueue({ current: null })
+
+    const s = useBatchQueueStore.getState()
+    expect(s.queue.map((i) => i.status)).toEqual(['completed', 'completed'])
+    expect(s.costPause).toBeNull()
+    expect(s.isPaused).toBe(false)
+  })
+
+  it('提高上限后继续：从被拦下的那本开始，已完成的不重跑', async () => {
+    enqueue(['a.epub', 'b.epub'], { unit: 'rmb', amount: 20 })
+    processItem
+      .mockResolvedValueOnce(done('a.epub', 18))
+      .mockResolvedValueOnce({
+        success: false, fileName: 'b.epub',
+        costBlock: { kind: 'preflight', unit: 'rmb', limit: 20, spent: 18, estimate: 3, fileName: 'b.epub' },
+      })
+    useBatchQueueStore.getState().startProcessing()
+    await runBatchQueue({ current: null })
+    expect(useBatchQueueStore.getState().isPaused).toBe(true)
+
+    // 与 useBatchQueueControls.raiseCostLimit 相同的状态变更：待处理项上限提到 30，清原因并继续
+    const s = useBatchQueueStore.getState()
+    for (const it of s.queue) if (it.status === 'pending' && it.config) s.updateItem(it.id, { config: { ...it.config, costLimit: { unit: 'rmb', amount: 30 } } })
+    s.resumeProcessing()
+    expect(useBatchQueueStore.getState().costPause).toBeNull()
+
+    processItem.mockResolvedValueOnce(done('b.epub', 3))
+    await runBatchQueue({ current: null })
+
+    expect(processItem).toHaveBeenCalledTimes(3)
+    expect(processItem.mock.calls[2][0].fileName).toBe('b.epub')
+    expect(useBatchQueueStore.getState().queue.map((i) => i.status)).toEqual(['completed', 'completed'])
+  })
+
+  it('spentFromQueue 只累计已完成项', () => {
+    enqueue(['a.epub', 'b.epub'])
+    const [a] = useBatchQueueStore.getState().queue
+    useBatchQueueStore.getState().markItemCompleted(a.id, { costRMB: 2.5, totalTokens: 100 })
+    expect(spentFromQueue(useBatchQueueStore.getState().queue)).toEqual({ rmb: 2.5, tokens: 100 })
+  })
+})

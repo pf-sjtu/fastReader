@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { FolderOpen, Play, Pause, Square, Trash2, Settings, Clock } from 'lucide-react'
 import { toast } from 'sonner'
-import { useProcessingOptions } from '../../stores/configStore'
+import { useConfigStore, useProcessingOptions } from '../../stores/configStore'
+import { limitUnitFor, toCostLimit } from '../../services/batch/costLimitInput'
 import { useBatchQueueStore, useBatchProcessingStatus } from '../../stores/batchQueueStore'
 import { useBatchFileSelection } from './batch/useBatchFileSelection'
 import { useBatchQueueControls } from './batch/useBatchQueueControls'
@@ -35,7 +36,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
 
   const [isOpen, setIsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'config' | 'queue'>('config')
-  const [options, setOptions] = useState<BatchOptions>({ maxFiles: 0, skipProcessed: true, order: 'sequential' })
+  const [options, setOptions] = useState<BatchOptions>({ maxFiles: 0, skipProcessed: true, order: 'sequential', costLimit: 0 })
   const selection = useBatchFileSelection(isOpen)
   const { selectedFiles, currentPath } = selection
   const selectedCount = options.maxFiles > 0 ? Math.min(options.maxFiles, selectedFiles.length) : selectedFiles.length
@@ -58,6 +59,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
       outputLanguage: processingOptions.outputLanguage || 'auto',
       // 与全局「章节并行」一致：文件级与章级默认 max=3，可配置
       chapterConcurrency: processingOptions.chapterConcurrency ?? 3,
+      costLimit: toCostLimit(options.costLimit, limitUnitFor(useConfigStore.getState().aiConfig.model)),
       extractionOptions: {
         useSmartDetection: processingOptions.useSmartDetection,
         skipNonEssentialChapters: processingOptions.skipNonEssentialChapters,
@@ -118,7 +120,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
           {activeTab === 'config' ? (
             <BatchFileTab selection={selection} options={options} onOptionsChange={(p) => setOptions((o) => ({ ...o, ...p }))} />
           ) : (
-            <BatchQueueTab onClearQueue={controls.clear} onRetryItem={controls.retry} />
+            <BatchQueueTab onClearQueue={controls.clear} onRetryItem={controls.retry} onRaiseCostLimit={controls.raiseCostLimit} />
           )}
         </div>
 

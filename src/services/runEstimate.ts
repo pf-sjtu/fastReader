@@ -48,6 +48,51 @@ export function estimateRun(contents: readonly string[], model: string | undefin
   }
 }
 
+/**
+ * 批量运行前按文件大小的粗估：每字节约多少输入 token。
+ * 来源：经验值（UTF-8 中文 3 字节≈1 token；EPUB 是 zip 压缩的 HTML 且含图片，PDF 含版式与图片），
+ * 刻意取偏高以免低估费用。**未用真实已处理书校准**，只作提示，真正拦截靠逐书预估与实际累计。
+ */
+export const TOKENS_PER_BYTE: Record<string, number> = {
+  epub: 0.6,
+  mobi: 0.6,
+  azw3: 0.6,
+  pdf: 0.35,
+  txt: 0.34,
+  md: 0.34,
+  markdown: 0.34,
+}
+const DEFAULT_TOKENS_PER_BYTE = 0.4
+
+export interface FileSizeEstimate {
+  files: number
+  inputTokens: number
+  outputTokens: number
+  costUSD: number | null
+  costRMB: number | null
+}
+
+export function estimateFromFileSizes(
+  files: ReadonlyArray<{ name: string; size: number }>,
+  model: string | undefined
+): FileSizeEstimate {
+  const inputTokens = Math.round(
+    files.reduce((n, f) => {
+      const ext = f.name.split('.').pop()?.toLowerCase() ?? ''
+      return n + Math.max(0, f.size) * (TOKENS_PER_BYTE[ext] ?? DEFAULT_TOKENS_PER_BYTE)
+    }, 0)
+  )
+  const outputTokens = Math.round(inputTokens * OUTPUT_RATIO)
+  const cost = model ? calculateCost(model, inputTokens, outputTokens) : null
+  return {
+    files: files.length,
+    inputTokens,
+    outputTokens,
+    costUSD: cost?.pricingKnown ? cost.costUSD : null,
+    costRMB: cost?.pricingKnown ? cost.costRMB : null,
+  }
+}
+
 /** 12_345 → "1.2 万"；<1 万保持原数 */
 export function formatCount(n: number): string {
   return n >= 10_000 ? `${(n / 10_000).toFixed(1)} 万` : String(n)
