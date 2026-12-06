@@ -13,7 +13,6 @@ const EXEMPT = {
   'src/services/ai/index.ts': '单书、批量和问书共用的 AIService 再导出',
   'src/services/ai/types.ts': '各服务商、流水线与流式问书的请求类型',
   'src/services/artifacts/index.ts': '笔记、学习、OCR 共用的产物信封与 I/O 再导出',
-  'src/services/epub/index.ts': 'EPUB 处理器引用的工具函数再导出',
   'src/services/epub/types.ts': 'EPUB 处理器引用的章节和目录类型',
   'src/services/pdf/types.ts': 'PDF 处理器与拆分子模块共用的章节和目录类型',
   'src/services/webdav/types.ts': 'WebDAV 操作、书库与跨书索引的共享类型',

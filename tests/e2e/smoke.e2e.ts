@@ -163,15 +163,21 @@ test('登录、处理 EPUB、查阅原文，划线与缓存跨刷新保留', asy
         return root.scrollWidth - root.clientWidth
       })).toBe(0)
       await page.getByRole('tab', { name: '设置', exact: true }).click()
-      await page.getByRole('button', { name: '配置', exact: true }).click()
+      const configButton = page.getByRole('button', { name: '配置', exact: true })
+      await configButton.focus()
+      await page.keyboard.press('Enter')
       const dialog = page.getByRole('dialog')
       await expect(dialog).toBeVisible()
+      await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true)
       await expect.poll(() => dialog.evaluate((element) => ({
         overflow: element.scrollWidth - element.clientWidth,
         outside: [...element.querySelectorAll('*')]
           .filter((child) => child.getBoundingClientRect().right > 390)
           .map((child) => child.tagName),
       }))).toEqual({ overflow: 0, outside: [] })
+      await page.keyboard.press('Escape')
+      await expect(dialog).toBeHidden()
+      await expect(configButton).toBeFocused()
     })
   }
 })

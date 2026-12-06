@@ -29,4 +29,4 @@
 - [x] 5.1 测试断言：确认前 `/api/ai` 请求数为 0；缓存命中不增加请求；全程无源文件下载
 - [x] 5.2 `pnpm test` 与 `pnpm build` 通过
 - [x] 5.3 面板与对照表在 390px 下检查：表格容器内横滚、页面无横向溢出，弹窗保留 `grid-cols-1`，样式只用语义 token
-- [ ] 5.4 更新项目 `AGENTS.md`（新增「跨书学习」段：取材边界、引用检查、`.juhua/cross/` 信封）与 `docs/artifact-store.md` 的产物表。由主线程合并后统一更新。
+- [x] 5.4 更新项目 `AGENTS.md`（新增「跨书学习」段：取材边界、引用检查、`.juhua/cross/` 信封）与 `docs/artifact-store.md` 的产物表。

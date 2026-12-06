@@ -105,7 +105,7 @@ export function WorkspaceLayout({
             {t('workspace.mobile.dock')}
           </Button>
         </div>
-        <main ref={setBodyEl} className="min-h-0 flex-1 overflow-y-auto overscroll-contain" {...link.bodyHandlers}>
+        <main ref={setBodyEl} data-click-delegate="workspace-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain" {...link.bodyHandlers}>
           {body}
         </main>
         {link.floating}
@@ -210,6 +210,7 @@ export function WorkspaceLayout({
 
       <main
         ref={setBodyEl}
+        data-click-delegate="workspace-body"
         className="relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
         {...link.bodyHandlers}
       >

@@ -30,4 +30,4 @@
 - [x] 5.1 进入书库、搜索和全部笔记期间 `/api/dav` 与 `/api/ai` 请求数为 0，章节缓存键和值保持一致
 - [x] 5.2 `pnpm test --maxWorkers=4`、`pnpm build`、`pnpm typecheck` 通过
 - [x] 5.3 Chromium 390px 实测搜索与全部笔记弹窗为单列，两页的 `scrollWidth === clientWidth` 均为 389px，最右子元素约 377.3px。设计系统守卫通过
-- [ ] 5.4 更新项目 `AGENTS.md`（由主线程合并后统一更新）
+- [x] 5.4 更新项目 `AGENTS.md`（已补充跨书检索与全部笔记段落）

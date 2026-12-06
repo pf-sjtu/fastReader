@@ -25,8 +25,8 @@
 
 - [x] 4.1 `pnpm lint:css` 本地通过并接入 CI。
 - [x] 4.2 前端主构建和 Worker 输出模块清单，9 个 Functions 入口输出 esbuild 输入清单。实测纯再导出入口及被摇树移除的模块在 `chunk.modules` 缺席。
-- [x] 4.3 `scripts/check-orphans.mjs` 接入 CI。首轮 19 个候选，登记 14 个有生产引用的类型模块或再导出入口，最终剩余 0 个未登记候选。
-- [x] 4.4 两个 EPUB 孤儿在基准提交中已删除。首轮实测另清理 5 个运行时无用模块，保留调用中的 `epub/index.ts`。
+- [x] 4.3 `scripts/check-orphans.mjs` 接入 CI。首轮 19 个候选，审计清理 `src/services/epub/index.ts` 后登记 15 个纯类型/构建再导出模块，最终剩余 0 个未登记候选。
+- [x] 4.4 两个 EPUB 孤儿在基准提交中已删除。首轮实测另清理 5 个运行时无用模块，审计复核后一并删除仅测试引用的 `src/services/epub/index.ts`。
 
 ## 5. 可访问性冒烟
 
@@ -37,4 +37,4 @@
 ## 6. 收尾
 
 - [ ] 6.1 `pnpm test`、`uv run pytest -q`、`pnpm build` 通过；CI 全绿
-- [ ] 6.2 更新项目 `AGENTS.md`：列出各守卫与例外登记方式，删除文档中与守卫重复的口头约定
+- [x] 6.2 更新项目 `AGENTS.md`：列出各守卫与例外登记方式，删除文档中与守卫重复的口头约定

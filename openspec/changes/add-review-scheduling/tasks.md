@@ -26,4 +26,4 @@
 - [x] 5.1 断言开启复习与复习会话无 `/api/ai` 请求
 - [x] 5.2 `pnpm test` 与 `pnpm build` 通过
 - [ ] 5.3 速读页签入口、复习会话、书库行在 390px 下检查（主线程统一验收）
-- [ ] 5.4 更新项目 `AGENTS.md` 的 Artifacts 段落（新增 `review` 种类）与 `docs/artifact-store.md` 的产物表（主线程统一更新）
+- [x] 5.4 更新项目 `AGENTS.md` 的 Artifacts 段落（新增 `review` 种类）与 `docs/artifact-store.md` 的产物表

@@ -17,7 +17,7 @@ import type { BookSummary } from '@/types/book'
 import { click, mount, pressKey, stubDomForRadix, waitFor, type Mounted } from './uiTestUtils'
 
 // 只登记 serious / critical，键由「视图/axe 规则 id」组成。
-const EXEMPT: Record<string, number> = {}
+const EXEMPT: Record<string, number> = Object.freeze({})
 
 const NAME_AND_LABEL_RULES = new Set([
   'area-alt', 'button-name', 'form-field-multiple-labels', 'frame-title', 'image-alt',
@@ -104,8 +104,8 @@ function checkKeyboard(container: HTMLElement) {
   expect(positive.map((el) => el.outerHTML.slice(0, 160)), '禁止正 tabindex').toEqual([])
 
   const native = 'button,a[href],area[href],input,select,textarea,summary,label'
-  // 容器仅委托正文链接、阻止工具栏冒泡，或由 Radix 关闭提示。其后代仍逐个检查。
-  const delegated = 'main,[role="toolbar"],span[role="status"][data-slot="tooltip-trigger"]'
+  // 仅豁免已知事件委托容器（工作台正文区、选区工具条与 Radix 提示触发器），不宽放任意 main / toolbar。
+  const delegated = 'main[data-click-delegate="workspace-body"],[role="toolbar"][aria-label],span[role="status"][data-slot="tooltip-trigger"]'
   const inaccessible = elements.filter((el) => {
     if (el.matches(`${native},${delegated}`)) return false
     // React 委托事件，DOM onclick 可能只是占位函数。读取当前节点的 props 区分真实回调。

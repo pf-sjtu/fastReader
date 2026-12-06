@@ -39,7 +39,11 @@
   标签书单「清理失效引用」不看书库扫描、并发删除复活、写入失败无声丢失；书内搜索原文笔记跳错面、换书残留；原文笔记导出分组口径不一、重名章回退画错；预览跨书认领；移动端抽屉缺原文入口；导入与已有书同主干名。
   记录不修：OCR 信封书目录在 `dad2632` 写死「未知作者」，之后改按书库规则取身份，那一小时内写的旧信封不再被读取；导入只查 WebDAV 书目录、不查云端书目的重名；标签书单的 id 漂移后旧标签不自动迁移（表现为「不见了」）；
   清理确认用 `window.confirm`（手机表现未验）；并发首跑快照时后写方最多 3 个种子章下次不命中。
-- **下一步（暂停中，2026-12-07 按用户要求停在第四波）**：第五波 `add-cross-book-search`、`add-cross-book-study`、`add-review-scheduling`、`add-e2e-smoke`、`update-quality-gates`（放最后，会拆大文件）；以及需要用户参与的浏览器 / 390px 实测与付费评测。
+- **第五波（2026-12-07 已全部实现并经三轮独立 Sol 严苛审计迭代闭环，未归档等待线上与付费评测）**：
+  - 第 1 批（`2b93e04` + 审计修复 `f4e0c13`、`731bc02`）：`add-cross-book-search`（646 本合成书库 P95 57.6ms，390px 零溢出）、`add-review-scheduling`（Leitner 六盒 + 条件写回 `reviewSummary` + 复习入口只读零计费 + 按 WebDAV 目标分区）、`add-e2e-smoke`（Playwright Chromium 桌面 + 390px 双视口、`--no-proxy-server` + `--host-resolver-rules` 防外发、真实 Enter→Escape 焦点归还）。
+  - 第 2 批（`2afe6fd` + 审计修复 `b2f3f1a`）：`add-cross-book-study`（书单/标签/手选范围、跨书问答、多书对比 `.juhua/cross/`、完整请求窗口复核、确认前重读云端防重、Anthropic 默认 8192 输出报价对齐、引用实质标题核对、6 书 390px 横滚 E2E 通过）。
+  - 第 3 批（`d438e75`、`7e965c5` + 审计加固）：`update-quality-gates`（全部 20 个超 400 行文件按行为不变拆分清零，0 例外；覆盖率门槛前端 84/74/80/82 + CLI 93%；`check-ratchets.mjs` 抗绕过解析 + `master` push 前置基线；`check-orphans.mjs` 删 6 个真实孤儿、余 15 个纯类型/再导出例外；`a11ySmoke.test.tsx` 4 视图 0 严重违规；`lint:css` 入 CI；`vite.config.ts` 取消 `@radix-ui/*` 强制合包将登录首屏从 208.5 KiB 压回 190.0 KiB gzip）。
+  - 至此全部 31 个在途 OpenSpec change 的离线可实现代码与自动化测试均已落地；仅余需用户参与的真实 WebDAV / 线上部署手验与付费模型评测（`add-extraction-eval` 4.1–4.2、`add-book-context-snapshot` 5.1、`add-cross-book-study` 3.4、`add-reading-purpose` 实测）。
 - 第一波独立复核修掉的问题：云端续跑只比模型名（改比配置指纹）、`.meta.json` 序号含失败章导致错指、序号回退在部分处理时错指、失败书花费不计入上限、价格未知时队列卡死。
   遗留：开书前预估不扣缓存命中（偏保守、只会多拦）；共享切章夹具缺「部/篇边界截断上一章」的端到端用例。
 - 第二波独立复核（`a97579d`）无阻断级问题；已修：换书不重置选章页的阅读目的（会让已处理的书重新付费）、引文不唯一时仍回链、停止后仍弹费用暂停。

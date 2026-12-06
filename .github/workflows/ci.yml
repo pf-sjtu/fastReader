@@ -23,6 +23,8 @@ jobs:
       - run: pnpm lint:css
       - run: pnpm test --coverage --maxWorkers=4
       - run: node scripts/check-ratchets.mjs
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
       - run: node scripts/check-orphans.mjs
       - run: node scripts/check-chunk-cycles.mjs
       - run: node scripts/check-css-order.mjs

@@ -213,7 +213,16 @@ git push -u origin HEAD
 ## Artifacts (速读 / 自测 / 笔记的跨设备持久化)
 - 花钱生成或用户亲手写的东西不能只在本机：速读 / 自测 / 答题 / 笔记都写 WebDAV 信封 `{syncPath}/.juhua/books/<bookFolder>/<kind>.json.gz`（`src/services/artifacts/`，`schema: 2`），本机 IndexedDB 仍是缓存；目录用稳定书身份 `书名|作者`，上游指纹记在 `inputsFp`（速读与自测各记各的 `kitFp`/`quizFp`），契约 `openspec/specs/artifact-store/spec.md`
 - **绝不覆盖云端**的三种情形：信封 `schema` 更高（界面说明只读）、结构读不懂、这一轮读取失败；只有确知「云端还没有存档」才把本机内容推上去。写入失败留在待写队列，下次改动或换书补推
-- 笔记按条目 `id + updatedAt` 合并、删除写墓碑（30 天），`{名}-笔记.json` 只是人可读副本；细节见 `docs/artifact-store.md`
+- 笔记按条目 `id + updatedAt` 合并、删除写墓碑（30 天），`{名}-笔记.json` 只是人可读副本；`review`（`.juhua/books/<bookFolder>/review.json.gz`，`inputsFp = ''`，不判过时，孤儿包清理带 `hasReview` 警示）与 `compare`（`.juhua/cross/compare-<id>.json.gz`，单书清理跳过，显式重生成允许带 `If-Match` 替换健康旧版）同遵守绝不覆盖云端规则；细节见 `docs/artifact-store.md`
+
+## 跨书检索 / 跨书学习 / 最小复习调度
+- **跨书检索**（`src/services/crossBook/`、`CrossBookPanel`）：本机独立库 `juhua-crossbook` 按 WebDAV 目标与目录分区（不进 50MB LRU，**绝不存原文**），仅用户显式点击构建/更新才访问 WebDAV（每次只放一个请求进 `runExclusive`，列目录失败绝不删记录）；单书/批量处理完成、云端打开、笔记变更与后台合并时仅用内存顺带更新。与单书搜索共用 `src/services/search/fold.ts`；点击结果走云端缓存打开并关自动学习与付费目录判级。
+- **跨书学习**（`src/study/crossBook/`、`CrossBookStudy`）：问答（≤50 本，全局前 8 章/单书 ≤3）与对比（2–6 本，每书前 3 章 + 综述首段）只取跨书索引，**不读原文**；报价前计入固定模板/schema 开销并校验上下文窗口（Anthropic 缺输出上限按 8192 计），确认前零模型调用、确认后发请求前重读云端复用同键结果；引用仅在本次材料内匹配（带实质标题冲突拒配）；对比以 `compare` 信封存 `.juhua/cross/`，书内容哈希变后只标过期不自动重做。
+- **最小复习调度**（`src/study/review/`、`ReviewEntry` / `ReviewSession` / `ReviewDueBar`）：零模型调用，卡片仅派生自速读术语、错题、非空批注划线（快照保存、Leitner 六盒 `[1,2,4,8,16,32]` 天、每日新卡上限 20 跨天保持）；本机 `juhua-review` 按 WebDAV 目标分区；书库「今日待复习」只读索引 `reviewSummary`（条件 `If-Match` 写回、只改摘要不碰远端其它字段），从复习入口打开书走只读模式零自动计费。
+
+## 质量门禁与端到端冒烟
+- **端到端冒烟**（`tests/e2e/`，`pnpm test:e2e`，见 `tests/e2e/README.md`）：Chromium 桌面（1440×900）与窄屏（390×844）双视口，自建本机服务器接真实 `_middleware` / `auth` / `state`（内存 KV + SQLite D1），浏览器层 `/api/ai` 替身 + `--no-proxy-server` / `--host-resolver-rules` 双保险零外发、零费用；CI 独立 `e2e` 任务。
+- **可执行门禁**（全部进 `.github/workflows/ci.yml`）：前端 v8 覆盖率门槛（`vitest.config.ts`：84/74/80/82）与 CLI `pytest-cov`（`pyproject.toml`：`fail_under = 93`）；`scripts/check-ratchets.mjs`（比对 PR `origin/master` 与 `master` push 的 `GITHUB_EVENT_BEFORE`，禁放宽阈值/分母/`LIMIT` 或扩张/篡改 `EXEMPT`）；`tests/fileSize.test.ts`（`src/**/*.{ts,tsx}` ≤400 行，含无末尾换行末行，当前 0 例外）；`pnpm lint:css`；`scripts/check-orphans.mjs`（Vite + Functions 模块图，纯类型/生产入口再导出才可登记例外，当前 15 项）；`tests/a11ySmoke.test.tsx`（`axe-core` 4 视图 0 严重违规 + 键盘守卫）；`scripts/check-chunk-cycles.mjs`（无静态环、登录首屏 ≤200 KiB gzip，当前 190.0 KiB）。
 
 ## 离线学习包（笔记与总结的导出）
 - 结果页标题栏「HTML」按钮（`src/components/study/ExportPackButton.tsx`，与「MD」并列）导出单文件、断网可读、可打印的学习包：总结 / 关联 / 综述 / 人物志 / 图谱与时间线 / 笔记 / 自测与作答

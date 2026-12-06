@@ -13,6 +13,8 @@
 | 笔记（划线 / 批注） | WebDAV 信封 `.juhua/books/<bookFolder>/notes.json.gz` + 人可读副本 `{名}-笔记.json`；本机 IndexedDB `juhua-notes` | ✅ 已实现（§2）：条目级合并 + 墓碑，本机为准 | 保持；含用户数据，清理默认不碰 |
 | 单章重生成的上一版 / 采用版 | WebDAV 信封 `.juhua/books/<bookFolder>/revisions.json.gz`（`inputsFp` 恒空）；本机 IndexedDB `juhua-revisions`（不进 LRU） | 已实现：钉选只在配置指纹一致时生效，取消钉选写墓碑 | 保持 |
 | 扫描版 PDF 识别文本 | WebDAV 信封 `.juhua/books/<bookFolder>/ocr.json.gz`（`inputsFp` = 文件内容指纹）；本机结果缓存 | 已实现：按页合并、同键不改写；`inputsFp` 不符（同名不同文件）不采用也不覆盖；过时清理不判它过时 | 保持；花钱生成，清理默认不碰 |
+| 复习卡片与调度进度 | WebDAV 信封 `.juhua/books/<bookFolder>/review.json.gz`（`inputsFp` 恒空）；本机 IndexedDB `juhua-review`（按 WebDAV 目标分区） | 已实现：Leitner 六盒条目级合并 + 30 天墓碑；过时清理不判它过时，孤儿整包清理带 `hasReview` 警示 | 保持；含用户复习进度，清理默认不碰 |
+| 多书对比结果 | WebDAV 信封 `.juhua/cross/compare-<id>.json.gz`（`inputsFp` = 参与书内容哈希指纹）；本机 IndexedDB `juhua-cross-study` | 已实现：单书清理跳过 `.juhua/cross/`；默认不覆盖已有云端文件，显式重生成允许对健康旧版带 `If-Match` 替换 | 保持；参与书变化只标过期，不自动重做 |
 | 问书对话 | 内存 | ✅ 有意不持久（一次性问答，答案依据可再现） | 保持 |
 | 书库索引 / 封面 | WebDAV `.juhua/library.json.gz`；KV 云端书目 | ✅ 已按「云端为主数据」重做并审查过 | 保持（见 covers- kv.md） |
 | 处理历史 / 用量 | D1 共享状态（追加型分区） | ✅ | 冲突后重读合并 |
