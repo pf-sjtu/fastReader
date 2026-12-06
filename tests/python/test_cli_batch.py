@@ -162,7 +162,8 @@ class TestPartialFailure:
         webdav.upload_file.assert_not_called()
         assert not (tmp_path / "out" / "旅程-完整摘要.md").exists()
         checkpoint = json.loads(next((tmp_path / "out" / ".checkpoints").glob("*.json")).read_text(encoding="utf-8"))
-        assert [v["title"] for v in checkpoint.values()] == ["第三章 抵达"]
+        assert checkpoint["splitVersion"] == 2  # 切章版本，非章节条目
+        assert [v["title"] for v in checkpoint.values() if isinstance(v, dict)] == ["第三章 抵达"]
         # 错误日志写入 logDir
         assert "超过 50%" in next((tmp_path / "log").glob("batch_*.log")).read_text(encoding="utf-8")
 

@@ -14,6 +14,9 @@ from pathlib import Path
 from typing import Optional
 
 CHECKPOINT_DIR_NAME = ".checkpoints"
+# 切章版本：2 = epub-toc 按目录锚点切章（与网页一致）。没有该字段的断点来自旧切章
+SPLIT_VERSION_KEY = "splitVersion"
+SPLIT_VERSION = 2
 
 
 class ChapterCheckpoint:
@@ -32,6 +35,11 @@ class ChapterCheckpoint:
             except (OSError, ValueError):
                 # 损坏的中间文件直接丢弃，按全新处理
                 self._data = {}
+        # 旧版断点没有 splitVersion：它的章节键按旧切章算出，本书须沿用旧切章才能命中（见模块说明）。
+        # 已有记录的旧文件保持原样（不补写版本号），直到整本成功清除；空文件当作全新
+        self.legacy_split = bool(self.entry_count()) and SPLIT_VERSION_KEY not in self._data
+        if not self.legacy_split:
+            self._data[SPLIT_VERSION_KEY] = SPLIT_VERSION
 
     @classmethod
     def for_book(cls, local_dir: str, sanitized_name: str, **kwargs) -> "ChapterCheckpoint":
@@ -62,12 +70,16 @@ class ChapterCheckpoint:
         tmp.write_text(json.dumps(self._data, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, self.path)
 
+    def entry_count(self) -> int:
+        return sum(1 for v in self._data.values() if isinstance(v, dict))
+
     def __len__(self) -> int:
-        return len(self._data)
+        return self.entry_count()
 
     def clear(self) -> None:
         with self._lock:
-            self._data = {}
+            self._data = {SPLIT_VERSION_KEY: SPLIT_VERSION}
+            self.legacy_split = False
             try:
                 self.path.unlink()
             except FileNotFoundError:

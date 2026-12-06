@@ -286,17 +286,21 @@ class BatchProcessor:
 
     # ---- 单本书 ----
 
-    def _summarize_chapters(
-        self, book: BookFile, chapters: list[Chapter]
-    ) -> tuple[list[ChapterOutcome], ChapterCheckpoint]:
-        """章节级并发总结（断点按书 + 模型 + prompt 版本 + 类型 + 语言隔离）"""
-        assert self.ai_client is not None
-        checkpoint = ChapterCheckpoint.for_book(
+    def _checkpoint_for(self, book: BookFile) -> ChapterCheckpoint:
+        """断点按书 + 模型 + prompt 版本 + 类型 + 语言隔离"""
+        return ChapterCheckpoint.for_book(
             self.config.output.localDir, book.sanitized_name,
             model=self.model_name, prompt_version=self.prompt_templates.version,
             book_type=self.config.processing.bookType,
             language=self.config.processing.outputLanguage,
         )
+
+    def _summarize_chapters(
+        self, book: BookFile, chapters: list[Chapter], checkpoint: Optional[ChapterCheckpoint] = None
+    ) -> tuple[list[ChapterOutcome], ChapterCheckpoint]:
+        """章节级并发总结"""
+        assert self.ai_client is not None
+        checkpoint = checkpoint or self._checkpoint_for(book)
         outcomes = summarize_chapters(
             self.ai_client, checkpoint, chapters,
             self.config.processing.bookType, self.config.processing.outputLanguage,
@@ -326,8 +330,17 @@ class BatchProcessor:
             # 2. 提取章节
             print("📖 正在提取章节...")
             mode = self.config.processing.chapterDetectionMode
+            checkpoint = self._checkpoint_for(book)
+            proc = self.config.processing
+            legacy_split = mode == "epub-toc" and checkpoint.legacy_split
+            if legacy_split:
+                msg = f"沿用旧切章以复用 {checkpoint.entry_count()} 章断点: {book.name}"
+                print(f"   ♻️  {msg}")
+                self.logger.warning(msg)
             try:
-                extractor = ChapterExtractorFactory.create(local_path, mode, self.config.processing.epubTocDepth)
+                extractor = ChapterExtractorFactory.create(
+                    local_path, mode, proc.epubTocDepth, toc_restructure=proc.epubTocRestructure,
+                    skip_non_essential=proc.skipNonEssentialChapters, legacy_split=legacy_split)
                 book_content = extractor.extract(local_path)
             except Exception as e:
                 return fail(f"章节提取失败: {e}")
@@ -348,7 +361,7 @@ class BatchProcessor:
 
             # 4. 章节摘要
             print(f"\n🤖 正在调用 AI 处理（并发 {self.config.batch.concurrency}）...")
-            outcomes, checkpoint = self._summarize_chapters(book, chapters)
+            outcomes, checkpoint = self._summarize_chapters(book, chapters, checkpoint)
             in_tok = sum(o.input_tokens for o in outcomes)
             out_tok = sum(o.output_tokens for o in outcomes)
             failed = sum(1 for o in outcomes if o.status == "failed")

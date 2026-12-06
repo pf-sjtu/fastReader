@@ -4,7 +4,9 @@
 
 章节识别模式（与前端同名，CLI 支持其中两种，其余在启动校验时报错）：
 - normal：EPUB 按 spine 阅读顺序逐文档；PDF 按「第X章 / Chapter N」标记切分
-- epub-toc：EPUB 按目录（TOC）指定层级切分，相邻目录项之间的 spine 文档聚合为一章；
+- epub-toc：EPUB 按目录（TOC）指定层级、按目录锚点精确切章，与网页同语义（epub_toc.py / epub_slice.py），
+  扁平目录用算法还原层级（toc_outline.py；网页的 LLM 层级判定不镜像）；
+  旧断点续跑时沿用旧切章（legacy_split，每个 spine 文件一章）；
   PDF 无目录概念，按 normal 处理并给出提示
 - 纯文本（.txt / .md / .markdown）无视模式：正文就是文件本身，markdown 按一二级标题切章；
   实现见 plain_text.py（与网页端 src/services/pipeline/plainText.ts 同语义）
@@ -17,6 +19,8 @@ from dataclasses import dataclass
 from ebooklib import epub
 import ebooklib
 from pypdf import PdfReader
+
+from .epub_toc import extract_toc_chapters
 
 
 # 与前端 src/services/constants.ts SKIP_CHAPTER_KEYWORDS 保持一致
@@ -163,6 +167,15 @@ class EPUBExtractor(ChapterExtractor):
     # 清洗后正文小于该字数不收录
     MIN_TEXT_CHARS = 100
 
+    def __init__(self, detection_mode: str = 'normal', toc_depth: int = 1, *,
+                 toc_restructure: bool = True, skip_non_essential: bool = True, legacy_split: bool = False):
+        super().__init__(detection_mode, toc_depth)
+        self.toc_restructure = toc_restructure
+        self.skip_non_essential = skip_non_essential
+        # 旧断点续跑：沿用 epub-toc 的旧切章（每个 spine 文件一章、不读锚点），保证断点键（含正文哈希）仍然命中。
+        # 旧切章不再演进，且保持当年的行为：无条件按词表跳过
+        self.legacy_split = legacy_split
+
     def extract(self, file_path: str) -> BookContent:
         """从 EPUB 文件提取章节"""
         try:
@@ -173,7 +186,10 @@ class EPUBExtractor(ChapterExtractor):
             spine_docs = self._spine_documents(book)
             chapters: list[Chapter] = []
             if self.detection_mode == 'epub-toc':
-                chapters = self._chapters_from_toc(book, spine_docs)
+                if self.legacy_split:
+                    chapters = self._chapters_from_toc(book, spine_docs)
+                else:
+                    chapters = self._chapters_from_anchors(book)
                 if not chapters:
                     self.warnings.append("EPUB 目录为空或无法对应正文，已回退为 normal 模式")
             if not chapters:
@@ -202,10 +218,16 @@ class EPUBExtractor(ChapterExtractor):
                 docs.append(item)
         return docs
 
-    def _make_chapters(self, candidates: list[tuple[str, bytes]]) -> list[Chapter]:
+    def _chapters_from_anchors(self, book) -> list[Chapter]:
+        """epub-toc：按目录锚点精确切章，与网页同语义（见 epub_toc.py）"""
+        skip = matches_skip_title if self.skip_non_essential else (lambda _t: False)
+        pairs = extract_toc_chapters(book, self.toc_depth, self.toc_restructure, self.warnings, skip)
+        return [Chapter(title=t or f"Chapter {i + 1}", content=c, index=i) for i, (t, c) in enumerate(pairs)]
+
+    def _make_chapters(self, candidates: list[tuple[str, bytes]], skip: bool = True) -> list[Chapter]:
         chapters = []
         for title, raw in candidates:
-            if matches_skip_title(title) or len(raw) < self.MIN_RAW_BYTES:
+            if (skip and matches_skip_title(title)) or len(raw) < self.MIN_RAW_BYTES:
                 continue
             content = _html_to_text(raw)
             if len(content) > self.MIN_TEXT_CHARS:
@@ -221,7 +243,7 @@ class EPUBExtractor(ChapterExtractor):
         for item in spine_docs:
             raw = item.get_content()
             candidates.append((_extract_html_title(raw), raw))
-        return self._make_chapters(candidates)
+        return self._make_chapters(candidates, skip=self.skip_non_essential)
 
     def _flatten_toc(self, entries, depth: int = 1) -> list[tuple[int, str, str]]:
         """展开 TOC 为 (depth, title, href)"""
@@ -337,11 +359,11 @@ class ChapterExtractorFactory:
     """章节提取器工厂"""
 
     @staticmethod
-    def create(file_path: str, detection_mode: str = 'normal', toc_depth: int = 1) -> ChapterExtractor:
-        """根据文件类型创建提取器"""
+    def create(file_path: str, detection_mode: str = 'normal', toc_depth: int = 1, **epub_options) -> ChapterExtractor:
+        """根据文件类型创建提取器；epub_options（toc_restructure / skip_non_essential / legacy_split）只对 EPUB 生效"""
         lower = file_path.lower()
         if lower.endswith('.epub'):
-            return EPUBExtractor(detection_mode, toc_depth)
+            return EPUBExtractor(detection_mode, toc_depth, **epub_options)
         if lower.endswith('.pdf'):
             return PDFExtractor(detection_mode, toc_depth)
         # 纯文本：正文就是文件本身（与网页端 plainText.ts 同语义，实现见 plain_text.py）。
@@ -353,6 +375,6 @@ class ChapterExtractorFactory:
         raise ValueError(f"不支持的文件格式: {file_path}")
 
     @staticmethod
-    def extract(file_path: str, detection_mode: str = 'normal', toc_depth: int = 1) -> BookContent:
+    def extract(file_path: str, detection_mode: str = 'normal', toc_depth: int = 1, **epub_options) -> BookContent:
         """直接提取章节内容"""
-        return ChapterExtractorFactory.create(file_path, detection_mode, toc_depth).extract(file_path)
+        return ChapterExtractorFactory.create(file_path, detection_mode, toc_depth, **epub_options).extract(file_path)

@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
     "pyyaml>=6.0",
     "ebooklib>=0.18",
+    "lxml>=5.0",  # epub-toc 锚点切片；原本随 ebooklib 安装，这里显式声明
     "pypdf>=4.0",
     "webdav4>=0.10",
     "python-dotenv>=1.0",

@@ -82,6 +82,8 @@ class ProcessingConfig:
     chapterDetectionMode: str = "normal"
     outputLanguage: str = "zh"
     epubTocDepth: int = 1  # 仅 chapterDetectionMode=epub-toc 时生效
+    epubTocRestructure: bool = True  # 扁平目录还原层级（仅 epub-toc；LLM 判层级不镜像）
+    skipNonEssentialChapters: bool = True  # 按词表跳过致谢 / 版权页等；非布尔值由 validate_config 报错
 
 
 @dataclass
@@ -369,6 +371,8 @@ class ConfigLoader:
             chapterDetectionMode=data.get('chapterDetectionMode', data.get('chapter_detection_mode', 'normal')),
             outputLanguage=data.get('outputLanguage', data.get('output_language', 'zh')),
             epubTocDepth=int(data.get('epubTocDepth', 1)),
+            epubTocRestructure=data.get('epubTocRestructure', True),
+            skipNonEssentialChapters=data.get('skipNonEssentialChapters', True),
         )
 
     def _parse_batch(self, data: dict) -> BatchConfig:
@@ -528,6 +532,10 @@ def validate_config(config: Config) -> list:
             f"CLI 暂不支持 chapterDetectionMode={config.processing.chapterDetectionMode}"
             f"（支持: {', '.join(SUPPORTED_DETECTION_MODES)}）"
         )
+
+    for key in ("epubTocRestructure", "skipNonEssentialChapters"):
+        if not isinstance(getattr(config.processing, key), bool):
+            errors.append(f"{key} 必须是 true 或 false")
 
     # v1 已废弃：声明 v1 时 prompts.py 会告警并回退默认版本，这里不报错，保证旧配置可跑
     version = config.prompts.currentVersion

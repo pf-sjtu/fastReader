@@ -1,0 +1,1074 @@
+{
+ "_doc": "两端共用的目录层级推断契约：classify = [标题, 种类]；cases = 标题序列 → flat / levels / confident / llmCandidate / applyWithoutLlm / kinds；trees = 标题 + 层级 → buildOutlineTree 的树（null = 不重建）。期望值由网页 tocOutline.ts 生成。",
+ "classify": [
+  [
+   "上篇 大国难题",
+   "part"
+  ],
+  [
+   "第二部分 个人资本",
+   "part"
+  ],
+  [
+   "Part II",
+   "part"
+  ],
+  [
+   "第一章 行动人",
+   "chapter"
+  ],
+  [
+   "第1章总论",
+   "chapter"
+  ],
+  [
+   "Chapter 3 Markets",
+   "chapter"
+  ],
+  [
+   "Chapter 3市场",
+   "chapter"
+  ],
+  [
+   "第一篇 第二章 货币",
+   "chapter"
+  ],
+  [
+   "第三节 价格",
+   "jie"
+  ],
+  [
+   "1.欧洲正经历大考",
+   "bare"
+  ],
+  [
+   "2． 人的行动的先决条件",
+   "bare"
+  ],
+  [
+   "3 战略互动",
+   "bare"
+  ],
+  [
+   "2.世界不是平的",
+   "bare"
+  ],
+  [
+   "20 世纪的经济",
+   "other"
+  ],
+  [
+   "1.1 方法论",
+   "dec2"
+  ],
+  [
+   "1.6.1 子问题",
+   "dec3"
+  ],
+  [
+   "1.2.3.4 深层",
+   "dec4"
+  ],
+  [
+   "一、绪论",
+   "cnOrd"
+  ],
+  [
+   "（二）数据",
+   "paren"
+  ],
+  [
+   "II. 本书目的",
+   "roman"
+  ],
+  [
+   "IV",
+   "roman"
+  ],
+  [
+   "论快乐",
+   "other"
+  ],
+  [
+   "1978年的改革",
+   "other"
+  ],
+  [
+   "",
+   "other"
+  ],
+  [
+   "︱第一章 行动人",
+   "chapter"
+  ],
+  [
+   "・第一讲 导论",
+   "other"
+  ],
+  [
+   "第１２章　全角",
+   "chapter"
+  ],
+  [
+   "Volume 2 Notes",
+   "part"
+  ],
+  [
+   "Book One",
+   "part"
+  ],
+  [
+   "下卷",
+   "part"
+  ],
+  [
+   "第三编 终",
+   "part"
+  ],
+  [
+   "2 月的风",
+   "other"
+  ],
+  [
+   "30 %的人",
+   "other"
+  ]
+ ],
+ "cases": [
+  {
+   "name": "big-city",
+   "labels": [
+    "上篇 大国难题",
+    "第一章 章标题1",
+    "1.小节标题1-1",
+    "2.小节标题1-2",
+    "3.小节标题1-3",
+    "4.小节标题1-4",
+    "第二章 章标题2",
+    "1.小节标题2-1",
+    "2.小节标题2-2",
+    "3.小节标题2-3",
+    "4.小节标题2-4",
+    "第三章 章标题3",
+    "1.小节标题3-1",
+    "2.小节标题3-2",
+    "3.小节标题3-3",
+    "4.小节标题3-4",
+    "下篇 大国策略",
+    "第四章 章标题4",
+    "1.小节标题4-1",
+    "2.小节标题4-2",
+    "3.小节标题4-3",
+    "4.小节标题4-4",
+    "第五章 章标题5",
+    "1.小节标题5-1",
+    "2.小节标题5-2",
+    "3.小节标题5-3",
+    "4.小节标题5-4"
+   ],
+   "expect": {
+    "flat": true,
+    "levels": [
+     0,
+     1,
+     2,
+     2,
+     2,
+     2,
+     1,
+     2,
+     2,
+     2,
+     2,
+     1,
+     2,
+     2,
+     2,
+     2,
+     0,
+     1,
+     2,
+     2,
+     2,
+     2,
+     1,
+     2,
+     2,
+     2,
+     2
+    ],
+    "confident": true,
+    "llmCandidate": false,
+    "applyWithoutLlm": true,
+    "kinds": {
+     "part": 2,
+     "chapter": 5,
+     "bare": 20
+    }
+   }
+  },
+  {
+   "name": "front-back-matter",
+   "labels": [
+    "前言",
+    "上篇 大国难题",
+    "第一章 章标题1",
+    "1.小节标题1-1",
+    "2.小节标题1-2",
+    "3.小节标题1-3",
+    "4.小节标题1-4",
+    "第二章 章标题2",
+    "1.小节标题2-1",
+    "2.小节标题2-2",
+    "3.小节标题2-3",
+    "4.小节标题2-4",
+    "第三章 章标题3",
+    "1.小节标题3-1",
+    "2.小节标题3-2",
+    "3.小节标题3-3",
+    "4.小节标题3-4",
+    "下篇 大国策略",
+    "第四章 章标题4",
+    "1.小节标题4-1",
+    "2.小节标题4-2",
+    "3.小节标题4-3",
+    "4.小节标题4-4",
+    "第五章 章标题5",
+    "1.小节标题5-1",
+    "2.小节标题5-2",
+    "3.小节标题5-3",
+    "4.小节标题5-4",
+    "后记"
+   ],
+   "expect": {
+    "flat": true,
+    "levels": [
+     1,
+     0,
+     1,
+     2,
+     2,
+     2,
+     2,
+     1,
+     2,
+     2,
+     2,
+     2,
+     1,
+     2,
+     2,
+     2,
+     2,
+     0,
+     1,
+     2,
+     2,
+     2,
+     2,
+     1,
+     2,
+     2,
+     2,
+     2,
+     1
+    ],
+    "confident": true,
+    "llmCandidate": false,
+    "applyWithoutLlm": true,
+    "kinds": {
+     "other": 2,
+     "part": 2,
+     "chapter": 5,
+     "bare": 20
+    }
+   }
+  },
+  {
+   "name": "pure-chapters",
+   "labels": [
+    "第1章 标题0",
+    "第2章 标题1",
+    "第3章 标题2",
+    "第4章 标题3",
+    "第5章 标题4",
+    "第6章 标题5",
+    "第7章 标题6",
+    "第8章 标题7",
+    "第9章 标题8",
+    "第10章 标题9",
+    "第11章 标题10",
+    "第12章 标题11"
+   ],
+   "expect": {
+    "flat": true,
+    "levels": null,
+    "confident": true,
+    "llmCandidate": false,
+    "applyWithoutLlm": false,
+    "kinds": {
+     "chapter": 12
+    }
+   }
+  },
+  {
+   "name": "chapters-with-unnumbered",
+   "labels": [
+    "第1章 章1",
+    "无编号小标题1-0",
+    "无编号小标题1-1",
+    "无编号小标题1-2",
+    "无编号小标题1-3",
+    "无编号小标题1-4",
+    "无编号小标题1-5",
+    "无编号小标题1-6",
+    "无编号小标题1-7",
+    "第2章 章2",
+    "无编号小标题2-0",
+    "无编号小标题2-1",
+    "无编号小标题2-2",
+    "无编号小标题2-3",
+    "无编号小标题2-4",
+    "无编号小标题2-5",
+    "无编号小标题2-6",
+    "无编号小标题2-7",
+    "第3章 章3",
+    "无编号小标题3-0",
+    "无编号小标题3-1",
+    "无编号小标题3-2",
+    "无编号小标题3-3",
+    "无编号小标题3-4",
+    "无编号小标题3-5",
+    "无编号小标题3-6",
+    "无编号小标题3-7",
+    "第4章 章4",
+    "无编号小标题4-0",
+    "无编号小标题4-1",
+    "无编号小标题4-2",
+    "无编号小标题4-3",
+    "无编号小标题4-4",
+    "无编号小标题4-5",
+    "无编号小标题4-6",
+    "无编号小标题4-7"
+   ],
+   "expect": {
+    "flat": true,
+    "levels": [
+     1,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     1,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     1,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "confident": false,
+    "llmCandidate": true,
+    "applyWithoutLlm": false,
+    "kinds": {
+     "chapter": 4,
+     "other": 32
+    }
+   }
+  },
+  {
+   "name": "short-unnumbered",
+   "labels": [
+    "文章0",
+    "文章1",
+    "文章2",
+    "文章3",
+    "文章4",
+    "文章5",
+    "文章6",
+    "文章7",
+    "文章8",
+    "文章9",
+    "文章10",
+    "文章11"
+   ],
+   "expect": {
+    "flat": true,
+    "levels": null,
+    "confident": false,
+    "llmCandidate": false,
+    "applyWithoutLlm": false,
+    "kinds": {
+     "other": 12
+    }
+   }
+  },
+  {
+   "name": "long-unnumbered",
+   "labels": [
+    "文章0",
+    "文章1",
+    "文章2",
+    "文章3",
+    "文章4",
+    "文章5",
+    "文章6",
+    "文章7",
+    "文章8",
+    "文章9",
+    "文章10",
+    "文章11",
+    "文章12",
+    "文章13",
+    "文章14",
+    "文章15",
+    "文章16",
+    "文章17",
+    "文章18",
+    "文章19",
+    "文章20",
+    "文章21",
+    "文章22",
+    "文章23",
+    "文章24",
+    "文章25",
+    "文章26",
+    "文章27",
+    "文章28",
+    "文章29",
+    "文章30",
+    "文章31",
+    "文章32",
+    "文章33",
+    "文章34",
+    "文章35",
+    "文章36",
+    "文章37",
+    "文章38",
+    "文章39"
+   ],
+   "expect": {
+    "flat": true,
+    "levels": null,
+    "confident": false,
+    "llmCandidate": true,
+    "applyWithoutLlm": false,
+    "kinds": {
+     "other": 40
+    }
+   }
+  },
+  {
+   "name": "sparse-noise",
+   "labels": [
+    "第1章 标题",
+    "第2章 标题",
+    "第3章 标题",
+    "第4章 标题",
+    "第5章 标题",
+    "第6章 标题",
+    "第7章 标题",
+    "第8章 标题",
+    "第9章 标题",
+    "第10章 标题",
+    "1.偶然一条",
+    "第12章 标题",
+    "第13章 标题",
+    "第14章 标题",
+    "第15章 标题",
+    "第16章 标题",
+    "第17章 标题",
+    "第18章 标题",
+    "第19章 标题",
+    "第20章 标题",
+    "第21章 标题",
+    "第22章 标题",
+    "第23章 标题",
+    "第24章 标题",
+    "第25章 标题",
+    "第26章 标题",
+    "第27章 标题",
+    "第28章 标题",
+    "第29章 标题",
+    "第30章 标题",
+    "第31章 标题",
+    "第32章 标题",
+    "第33章 标题",
+    "第34章 标题",
+    "第35章 标题",
+    "第36章 标题",
+    "第37章 标题",
+    "第38章 标题",
+    "第39章 标题",
+    "第40章 标题"
+   ],
+   "expect": {
+    "flat": true,
+    "levels": null,
+    "confident": true,
+    "llmCandidate": false,
+    "applyWithoutLlm": false,
+    "kinds": {
+     "chapter": 39,
+     "other": 1
+    }
+   }
+  },
+  {
+   "name": "decimals",
+   "labels": [
+    "1 总论1",
+    "1.1 小节11",
+    "1.2 小节12",
+    "1.3 小节13",
+    "1.1.1 细目1",
+    "2 总论2",
+    "2.1 小节21",
+    "2.2 小节22",
+    "2.3 小节23",
+    "2.1.1 细目2",
+    "3 总论3",
+    "3.1 小节31",
+    "3.2 小节32",
+    "3.3 小节33",
+    "3.1.1 细目3",
+    "4 总论4",
+    "4.1 小节41",
+    "4.2 小节42",
+    "4.3 小节43",
+    "4.1.1 细目4"
+   ],
+   "expect": {
+    "flat": true,
+    "levels": [
+     1,
+     2,
+     2,
+     2,
+     3,
+     1,
+     2,
+     2,
+     2,
+     3,
+     1,
+     2,
+     2,
+     2,
+     3,
+     1,
+     2,
+     2,
+     2,
+     3
+    ],
+    "confident": true,
+    "llmCandidate": false,
+    "applyWithoutLlm": true,
+    "kinds": {
+     "bare": 4,
+     "dec2": 12,
+     "dec3": 4
+    }
+   }
+  },
+  {
+   "name": "roman",
+   "labels": [
+    "I. 序",
+    "II. 缘起",
+    "III. 经过",
+    "IV. 结果",
+    "V. 余论",
+    "VI. 附记",
+    "VII. 又记",
+    "VIII. 再记",
+    "IX. 终记",
+    "X. 尾声"
+   ],
+   "expect": {
+    "flat": true,
+    "levels": null,
+    "confident": true,
+    "llmCandidate": false,
+    "applyWithoutLlm": false,
+    "kinds": {
+     "roman": 10
+    }
+   }
+  },
+  {
+   "name": "cn-ordinal",
+   "labels": [
+    "一、绪论",
+    "二、方法",
+    "三、数据",
+    "四、结果",
+    "五、讨论",
+    "六、结论",
+    "七、展望",
+    "八、附录",
+    "九、致谢",
+    "十、后记"
+   ],
+   "expect": {
+    "flat": true,
+    "levels": null,
+    "confident": true,
+    "llmCandidate": false,
+    "applyWithoutLlm": false,
+    "kinds": {
+     "cnOrd": 10
+    }
+   }
+  },
+  {
+   "name": "cn-parts-paren",
+   "labels": [
+    "第一部分 基础",
+    "一、概念",
+    "（一）定义",
+    "（二）范围",
+    "二、方法",
+    "（一）归纳",
+    "（二）演绎",
+    "第二部分 应用",
+    "一、案例",
+    "（一）甲",
+    "（二）乙"
+   ],
+   "expect": {
+    "flat": true,
+    "levels": [
+     0,
+     1,
+     2,
+     2,
+     1,
+     2,
+     2,
+     0,
+     1,
+     2,
+     2
+    ],
+    "confident": true,
+    "llmCandidate": false,
+    "applyWithoutLlm": true,
+    "kinds": {
+     "part": 2,
+     "cnOrd": 3,
+     "paren": 6
+    }
+   }
+  },
+  {
+   "name": "too-short",
+   "labels": [
+    "第一章",
+    "1.甲",
+    "2.乙"
+   ],
+   "expect": {
+    "flat": false,
+    "levels": null,
+    "confident": true,
+    "llmCandidate": false,
+    "applyWithoutLlm": false,
+    "kinds": {
+     "other": 1,
+     "bare": 2
+    }
+   }
+  }
+ ],
+ "trees": [
+  {
+   "name": "big-city-inferred",
+   "labels": [
+    "上篇 大国难题",
+    "第一章 章标题1",
+    "1.小节标题1-1",
+    "2.小节标题1-2",
+    "3.小节标题1-3",
+    "4.小节标题1-4",
+    "第二章 章标题2",
+    "1.小节标题2-1",
+    "2.小节标题2-2",
+    "3.小节标题2-3",
+    "4.小节标题2-4",
+    "第三章 章标题3",
+    "1.小节标题3-1",
+    "2.小节标题3-2",
+    "3.小节标题3-3",
+    "4.小节标题3-4",
+    "下篇 大国策略",
+    "第四章 章标题4",
+    "1.小节标题4-1",
+    "2.小节标题4-2",
+    "3.小节标题4-3",
+    "4.小节标题4-4",
+    "第五章 章标题5",
+    "1.小节标题5-1",
+    "2.小节标题5-2",
+    "3.小节标题5-3",
+    "4.小节标题5-4"
+   ],
+   "levels": [
+    0,
+    1,
+    2,
+    2,
+    2,
+    2,
+    1,
+    2,
+    2,
+    2,
+    2,
+    1,
+    2,
+    2,
+    2,
+    2,
+    0,
+    1,
+    2,
+    2,
+    2,
+    2,
+    1,
+    2,
+    2,
+    2,
+    2
+   ],
+   "expect": [
+    {
+     "label": "上篇 大国难题",
+     "boundary": true,
+     "children": []
+    },
+    {
+     "label": "第一章 章标题1",
+     "boundary": false,
+     "children": [
+      {
+       "label": "1.小节标题1-1",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "2.小节标题1-2",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "3.小节标题1-3",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "4.小节标题1-4",
+       "boundary": false,
+       "children": []
+      }
+     ]
+    },
+    {
+     "label": "第二章 章标题2",
+     "boundary": false,
+     "children": [
+      {
+       "label": "1.小节标题2-1",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "2.小节标题2-2",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "3.小节标题2-3",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "4.小节标题2-4",
+       "boundary": false,
+       "children": []
+      }
+     ]
+    },
+    {
+     "label": "第三章 章标题3",
+     "boundary": false,
+     "children": [
+      {
+       "label": "1.小节标题3-1",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "2.小节标题3-2",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "3.小节标题3-3",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "4.小节标题3-4",
+       "boundary": false,
+       "children": []
+      }
+     ]
+    },
+    {
+     "label": "下篇 大国策略",
+     "boundary": true,
+     "children": []
+    },
+    {
+     "label": "第四章 章标题4",
+     "boundary": false,
+     "children": [
+      {
+       "label": "1.小节标题4-1",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "2.小节标题4-2",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "3.小节标题4-3",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "4.小节标题4-4",
+       "boundary": false,
+       "children": []
+      }
+     ]
+    },
+    {
+     "label": "第五章 章标题5",
+     "boundary": false,
+     "children": [
+      {
+       "label": "1.小节标题5-1",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "2.小节标题5-2",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "3.小节标题5-3",
+       "boundary": false,
+       "children": []
+      },
+      {
+       "label": "4.小节标题5-4",
+       "boundary": false,
+       "children": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "parts-without-chapters",
+   "labels": [
+    "篇A",
+    "章1",
+    "章2",
+    "篇B",
+    "篇C",
+    "章3",
+    "章4",
+    "篇D"
+   ],
+   "levels": [
+    0,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    0
+   ],
+   "expect": [
+    {
+     "label": "篇A",
+     "boundary": true,
+     "children": []
+    },
+    {
+     "label": "章1",
+     "boundary": false,
+     "children": []
+    },
+    {
+     "label": "章2",
+     "boundary": false,
+     "children": []
+    },
+    {
+     "label": "篇B",
+     "boundary": false,
+     "children": []
+    },
+    {
+     "label": "篇C",
+     "boundary": true,
+     "children": []
+    },
+    {
+     "label": "章3",
+     "boundary": false,
+     "children": []
+    },
+    {
+     "label": "章4",
+     "boundary": false,
+     "children": []
+    },
+    {
+     "label": "篇D",
+     "boundary": false,
+     "children": []
+    }
+   ]
+  },
+  {
+   "name": "length-mismatch",
+   "labels": [
+    "a",
+    "b",
+    "c"
+   ],
+   "levels": [
+    1,
+    2
+   ],
+   "expect": null
+  },
+  {
+   "name": "no-level-diff",
+   "labels": [
+    "a",
+    "b",
+    "c"
+   ],
+   "levels": [
+    1,
+    1,
+    1
+   ],
+   "expect": null
+  },
+  {
+   "name": "too-few-chapters",
+   "labels": [
+    "a",
+    "b",
+    "c"
+   ],
+   "levels": [
+    1,
+    2,
+    2
+   ],
+   "expect": null
+  },
+  {
+   "name": "three-levels",
+   "labels": [
+    "章1",
+    "节1.1",
+    "小节1.1.1",
+    "节1.2",
+    "章2",
+    "节2.1"
+   ],
+   "levels": [
+    1,
+    2,
+    3,
+    2,
+    1,
+    2
+   ],
+   "expect": [
+    {
+     "label": "章1",
+     "boundary": false,
+     "children": [
+      {
+       "label": "节1.1",
+       "boundary": false,
+       "children": [
+        {
+         "label": "小节1.1.1",
+         "boundary": false,
+         "children": []
+        }
+       ]
+      },
+      {
+       "label": "节1.2",
+       "boundary": false,
+       "children": []
+      }
+     ]
+    },
+    {
+     "label": "章2",
+     "boundary": false,
+     "children": [
+      {
+       "label": "节2.1",
+       "boundary": false,
+       "children": []
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
