@@ -595,6 +595,11 @@ export class AIService {
     return response.content
   }
 
+  /** 跨书材料与报价由调用方准备，确认后复用统一的服务商请求流程。 */
+  async generateCrossBookStudy(prompt: string, outputLanguage: SupportedLanguage, opts?: AICallOptions): Promise<string> {
+    return (await this.generateContent(prompt, outputLanguage, opts)).trim()
+  }
+
   /**
    * 问书：材料（全书总结 + 检索出的章节 + 原文片段）由调用方按预算组装好（`study/askMaterials`）；
    * 返回原始回答文本（含【章节】与〔原n〕引用）。excerpts 放在最后是为了兼容旧调用。

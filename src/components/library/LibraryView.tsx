@@ -74,6 +74,7 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
 
   // 书架 = WebDAV 书库索引 ∪ 云端书目（云端有而 WebDAV 暂无记录的书是「虚拟条目」）
   const shelf = useMemo(() => buildShelf(index, catalog), [index, catalog])
+  const shelfEntries = useMemo(() => Object.values(shelf.entries), [shelf])
   const processedSummaries = useMemo(() => Object.values(index.entries).flatMap((entry) =>
     entry.status !== 'unprocessed' && entry.summaryFile ? [entry.summaryFile] : []), [index])
   // 用户标签与书单（共享状态分区 collections）：按云端书目 id 指书，虚拟条目一视同仁
@@ -165,7 +166,7 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
           {t('library.title')}
           {total > 0 && <span className="ml-2 text-xs font-normal text-muted-foreground">{total}</span>}
         </h2>
-        {onOpenIndexedBook && <CrossBookPanel processed={processedSummaries} onOpenBook={onOpenIndexedBook} disabled={!!openingPath} />}
+        {onOpenIndexedBook && <CrossBookPanel processed={processedSummaries} shelf={shelfEntries} onOpenBook={onOpenIndexedBook} disabled={!!openingPath} />}
         {/* 补全书籍信息：要下载整本书，由用户触发，且可取消 */}
         {fillProgress ? (
           <span className="flex items-center gap-2 text-xs text-muted-foreground" role="status">

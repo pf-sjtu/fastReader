@@ -1,0 +1,41 @@
+{
+  "name": "cross_book_compare",
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["rows", "overview"],
+    "$defs": {
+      "claim": {
+        "type": ["object", "null"],
+        "additionalProperties": false,
+        "required": ["text", "cites"],
+        "properties": {
+          "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "cites": { "type": "array", "maxItems": 18, "items": { "type": "string" } }
+        }
+      }
+    },
+    "properties": {
+      "rows": {
+        "type": "array", "minItems": 1, "maxItems": 12,
+        "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["label", "cells"],
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+            "cells": { "type": "array", "minItems": 2, "maxItems": 6, "items": { "$ref": "#/$defs/claim" } }
+          }
+        }
+      },
+      "overview": {
+        "type": "object", "additionalProperties": false,
+        "required": ["consensus", "disagreement", "unique"],
+        "properties": {
+          "consensus": { "$ref": "#/$defs/claim" },
+          "disagreement": { "$ref": "#/$defs/claim" },
+          "unique": { "$ref": "#/$defs/claim" }
+        }
+      }
+    }
+  }
+}

@@ -173,3 +173,31 @@ it('索引序号变化时按唯一标题找回，笔记命中落到真实的划�
     box.remove()
   }
 })
+
+it('总结出处只展开一次，原文状态在跳转途中变化也能完成', async () => {
+  const target = { kind: 'chapter' as const, chapter: 1, chapterTitle: '目标章' }
+  const showChapter = vi.fn()
+  const onDone = vi.fn()
+  const box = document.createElement('div')
+  const chapter = document.createElement('section')
+  chapter.id = 'chapter-summary-cloud-1'
+  box.scrollTo = vi.fn()
+  box.append(chapter)
+  document.body.append(box)
+  function Jump({ ready }: { ready: boolean }) {
+    useCrossBookJump({ target, book, container: box, showChapter, onDone, trace: {
+      sourceState: ready ? { status: 'ready' } : { status: 'loading' }, mappings: [], sources: [],
+      jumpToSource: vi.fn(), readChapter: vi.fn(),
+    } })
+    return null
+  }
+  try {
+    mounted = mount(<Jump ready={false} />)
+    mounted.rerender(<Jump ready />)
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    expect(showChapter).toHaveBeenCalledExactlyOnceWith('cloud-1')
+    expect(box.scrollTo).toHaveBeenCalledTimes(1)
+  } finally {
+    box.remove()
+  }
+})

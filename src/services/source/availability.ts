@@ -3,7 +3,7 @@
  * 所有依赖原文的功能据此退化，而不是各自判断 `extractedChapters?.length`。
  */
 /** scanned-needs-ocr：扫描版 PDF，当前模型还没识别完（识别要付费，只能在上传卡片里确认后做） */
-export type SourceUnavailableReason = 'no-source-path' | 'webdav-unreachable' | 'download-failed' | 'extract-failed' | 'scanned-needs-ocr'
+export type SourceUnavailableReason = 'no-source-path' | 'source-deferred' | 'webdav-unreachable' | 'download-failed' | 'extract-failed' | 'scanned-needs-ocr'
 
 export type SourceState =
   | { status: 'ready' }
@@ -38,6 +38,7 @@ export function deriveSourceState(input: {
 
 export const SOURCE_REASON_KEYS: Record<SourceUnavailableReason, string> = {
   'no-source-path': 'sourceState.reason.noSourcePath',
+  'source-deferred': 'sourceState.reason.sourceDeferred',
   'webdav-unreachable': 'sourceState.reason.webdavUnreachable',
   'download-failed': 'sourceState.reason.downloadFailed',
   'extract-failed': 'sourceState.reason.extractFailed',

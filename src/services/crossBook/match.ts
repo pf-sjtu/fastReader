@@ -62,15 +62,17 @@ function includesBigram(sorted: readonly string[], term: string): boolean {
   return sorted[from] === term
 }
 
-export function searchCrossBook(index: CrossBookIndex, query: string) {
-  const { terms, valid } = parseQuery(query, false)
+export function searchCrossBook(index: CrossBookIndex, query: string, mode: 'literal' | 'question' = 'literal') {
+  const parsed = parseQuery(query, false)
+  const queryTokens = [...new Set(tokenize(query))]
+  const terms = mode === 'question' ? queryTokens : parsed.terms
+  const valid = parsed.valid && terms.length > 0
   if (!valid) return { valid, terms, groups: [] as CrossBookGroup[] }
   const groups: CrossBookGroup[] = []
   const notes = groupNotes(index.notes)
   const bookCounts = new Map<string, number>()
   for (const book of index.books) bookCounts.set(book.bookKey, (bookCounts.get(book.bookKey) ?? 0) + 1)
   const matches: { hit: CrossBookHit; text: string; label: string }[] = []
-  const queryTokens = [...new Set(tokenize(query))]
   // 只预筛纯 CJK 查询词，保留拉丁子串与混合写法；笔记另查，避免笔记变更后重建整本。
   const bigrams = terms.filter((term) => isCjkTerms([term])).flatMap((term) =>
     Array.from({ length: term.length - 1 }, (_, i) => term.slice(i, i + 2)))
@@ -79,7 +81,7 @@ export function searchCrossBook(index: CrossBookIndex, query: string) {
     const hits: CrossBookHit[] = []
     const add = (hit: Omit<CrossBookHit, 'score'>, owner: object, weighted = '') => {
       const text = foldedText(owner, hit.kind, hit.text)
-      if (!hasSearchTerms(text, terms)) return
+      if (mode === 'question' ? !terms.some((term) => text.includes(term)) : !hasSearchTerms(text, terms)) return
       const label = normalizeSearchText(weighted)
       const result = { ...hit, score: 0 }
       hits.push(result)
@@ -88,7 +90,7 @@ export function searchCrossBook(index: CrossBookIndex, query: string) {
         if (text.includes(token) || label.includes(token)) frequencies.set(token, (frequencies.get(token) ?? 0) + 1)
       }
     }
-    const summaryCandidate = !book.bigrams || bigrams.every((term) => includesBigram(book.bigrams!, term))
+    const summaryCandidate = mode === 'question' || !book.bigrams || bigrams.every((term) => includesBigram(book.bigrams!, term))
     if (summaryCandidate) book.chapters.forEach((chapter, i) => {
       if (!chapter.text) return
       add({

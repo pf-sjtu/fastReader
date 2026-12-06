@@ -34,10 +34,12 @@ interface JumpOptions {
 
 export function useCrossBookJump({ target, book, container, showChapter, trace, onDone }: JumpOptions) {
   const { t } = useTranslation()
+  // 总结落点无需随原文状态或操作回调重新绑定，避免重复展开同一章。
+  const source = target?.note?.surface === 'source' ? trace : undefined
   useEffect(() => {
     if (!target || !container || !onDone) return
     const { note } = target
-    if (note?.surface === 'source' && trace?.sourceState.status === 'loading') return
+    if (source?.sourceState.status === 'loading') return
     let active = true
     const jump = async () => {
       const id = crossBookChapterId(target, book.chapters)
@@ -48,13 +50,13 @@ export function useCrossBookJump({ target, book, container, showChapter, trace, 
       }, { timeoutMs: 2500 }) : null
       if (!active) return
       if (chapter) scrollContainerToElement(chapter, { container, behavior: 'instant' })
-      if (note?.surface === 'source' && trace?.sourceState.status === 'ready') {
+      if (note?.surface === 'source' && source?.sourceState.status === 'ready') {
         const store = useNotesStore.getState()
         const latest = store.bookKey === notesKeyOf(book) ? store.notes.find((entry) => entry.id === note.id) : undefined
-        const source = trace.sources?.find((entry) => entry.id === note.chapterId)
+        const chapterSource = source.sources?.find((entry) => entry.id === note.chapterId)
         const locator = { chapter: note.chapterId, block: note.block ?? 0, quote: note.quote, prefix: latest?.prefix ?? '', suffix: latest?.suffix ?? '' }
-        if (source && resolveLocator(locator, source.content).precision !== 'chapter') {
-          trace.jumpToSource(locator)
+        if (chapterSource && resolveLocator(locator, chapterSource.content).precision !== 'chapter') {
+          source.jumpToSource(locator)
           onDone()
           return
         }
@@ -70,5 +72,5 @@ export function useCrossBookJump({ target, book, container, showChapter, trace, 
     }
     void jump()
     return () => { active = false }
-  }, [target, book, container, showChapter, trace, onDone, t])
+  }, [target, book, container, showChapter, source, onDone, t])
 }

@@ -24,7 +24,7 @@ export function SourceStatusPanel({ kind, reason, onRetry }: Props) {
       <p className="t-note">{kind === 'unavailable' && reason ? t(SOURCE_REASON_KEYS[reason]) : t(`sourceState.hint.${kind}`)}</p>
       {canRetry && (
         <Button variant="outline" size="sm" onClick={onRetry}>
-          {t('sourceState.retry')}
+          {reason === 'source-deferred' ? t('sourceState.load') : t('sourceState.retry')}
         </Button>
       )}
     </div>

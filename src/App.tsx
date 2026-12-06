@@ -238,7 +238,7 @@ function App() {
   )
 
   const { loadCloudCacheByFileName, fetchSource } = book
-  const handleOpenIndexedBook = useCallback<OpenIndexedBook>(async (indexed, target) => {
+  const handleOpenIndexedBook = useCallback<OpenIndexedBook>(async (indexed, target, options) => {
     const cacheKey = cloudCacheService.getCacheFileName(indexed.fileName) === indexed.id
       ? indexed.fileName : indexed.id.replace(/-完整摘要\.md$/, '.md')
     const opened = await loadCloudCacheByFileName(cacheKey, { idPrefix: 'cloud', fallbackTitle: indexed.title })
@@ -246,7 +246,7 @@ function App() {
     setIndexedOpen({ target })
     setCurrentStepIndex(2)
     const path = findPathByFileName(useLibraryStore.getState().index, indexed.fileName)
-    void fetchSource(path, true)
+    void fetchSource(path, true, options?.deferSource)
     return true
   }, [loadCloudCacheByFileName, fetchSource])
   const clearIndexedJump = useCallback(() => setIndexedOpen((open) => open && { target: null }), [])

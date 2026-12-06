@@ -44,11 +44,15 @@ export function useSourceFetch({ generationRef, setFile, extractChapters, extrac
   const lastCacheOnly = useRef(false)
 
   const fetchSource = useCallback(
-    async (path: string | null | undefined, cacheOnlyToc = false): Promise<void> => {
+    async (path: string | null | undefined, cacheOnlyToc = false, defer = false): Promise<void> => {
       lastPath.current = path || null
       lastCacheOnly.current = cacheOnlyToc
       if (!path) {
         setPhase({ phase: 'failed', reason: 'no-source-path' })
+        return
+      }
+      if (defer) {
+        setPhase({ phase: 'failed', reason: 'source-deferred' })
         return
       }
       // 代数在下载开始时捕获：下载期间用户可能已换书，回来时必须丢弃这一份

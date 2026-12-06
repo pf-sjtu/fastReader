@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import type { GenUiNode } from './schema'
 
@@ -76,6 +76,42 @@ function Tabs({ node }: { node: Extract<GenUiNode, { type: 'tabs' }> }) {
   )
 }
 
+export function GenUiCompare({ node, cellCites, footer, caption }: {
+  node: Extract<GenUiNode, { type: 'compare' }>
+  cellCites?: (row: number, column: number) => ReactNode
+  footer?: ReactNode
+  caption?: string
+}) {
+  return (
+    <>
+      <div className={cn('overflow-x-auto', cellCites && 'min-w-0 max-w-full')}>
+        <table className="w-full border-collapse">
+          {caption && <caption className="p-2 text-left text-sm text-warning">{caption}</caption>}
+          <thead>
+            <tr>
+              <th className="border-b p-2 text-left" />
+              {node.columns.map((c, i) => (
+                <th key={i} className={cn('border-b p-2 text-left font-medium', cellCites && 'min-w-32 break-words')}>{c}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {node.rows.map((r, i) => (
+              <tr key={i}>
+                <td className="border-b p-2 font-medium text-muted-foreground">{r.label}</td>
+                {node.columns.map((_, k) => (
+                  <td key={k} className={cn('border-b p-2', cellCites && 'break-words')}>{r.cells[k] ?? ''}{cellCites?.(i, k)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {footer}
+    </>
+  )
+}
+
 function Node({ node }: { node: GenUiNode }) {
   switch (node.type) {
     case 'steps':
@@ -93,30 +129,7 @@ function Node({ node }: { node: GenUiNode }) {
         </ol>
       )
     case 'compare':
-      return (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse">
-            <thead>
-              <tr>
-                <th className="border-b p-2 text-left" />
-                {node.columns.map((c, i) => (
-                  <th key={i} className="border-b p-2 text-left font-medium">{c}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {node.rows.map((r, i) => (
-                <tr key={i}>
-                  <td className="border-b p-2 font-medium text-muted-foreground">{r.label}</td>
-                  {node.columns.map((_, k) => (
-                    <td key={k} className="border-b p-2">{r.cells[k] ?? ''}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )
+      return <GenUiCompare node={node} />
     case 'timeline':
       // 竖线与圆点必须共用同一条中心线。原先用 `absolute -left-[1.45rem]` 手算偏移，而 li 的起点由
       // ol 的 border(2px) + padding(16px) 决定，算出来圆点中心比竖线偏左 2px（实测竖线中心 x=249、

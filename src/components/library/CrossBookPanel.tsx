@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { BookOpen, Loader2, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -10,19 +10,23 @@ import { searchCrossBook, type CrossBookTarget } from '@/services/crossBook/matc
 import { cancelIndexBuild, indexBuildState, startIndexBuild, subscribeBuild, toggleIndexPause } from '@/services/crossBook/jobs'
 import { readIndex, subscribeIndex, type CrossBookIndex } from '@/services/crossBook/store'
 import type { IndexedBook } from '@/services/crossBook/record'
+import type { ShelfBook } from '@/study/crossBook/scope'
 import { AllNotes, SearchResults } from './CrossBookResults'
 
-export type OpenIndexedBook = (book: IndexedBook, target: CrossBookTarget) => Promise<boolean>
+export type OpenIndexedBook = (book: IndexedBook, target: CrossBookTarget, options?: { deferSource: boolean }) => Promise<boolean>
 
 interface Props {
   processed: readonly string[]
+  shelf?: readonly ShelfBook[]
   onOpenBook: OpenIndexedBook
   disabled?: boolean
 }
 
-type View = 'search' | 'notes'
+type View = 'search' | 'notes' | 'study'
+const EMPTY_SHELF: readonly ShelfBook[] = []
+const CrossBookStudy = lazy(() => import('@/components/study/CrossBookStudy').then((module) => ({ default: module.CrossBookStudy })))
 
-export function CrossBookPanel({ processed, onOpenBook, disabled }: Props) {
+export function CrossBookPanel({ processed, shelf = EMPTY_SHELF, onOpenBook, disabled }: Props) {
   const { t } = useTranslation()
   const config = useWebDAVStore((state) => state.webdavConfig)
   const [view, setView] = useState<View | null>(null)
@@ -38,18 +42,21 @@ export function CrossBookPanel({ processed, onOpenBook, disabled }: Props) {
         <BookOpen aria-hidden className="size-4" />
         {t('crossBook.notes')}
       </Button>
+      <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => setView('study')}>
+        {t('crossStudy.title')}
+      </Button>
       <Dialog open={view !== null} onOpenChange={(open) => { if (!open) setView(null) }}>
         {view && (
           <DialogContent className="max-h-[90dvh] max-w-3xl grid-rows-[auto_minmax(0,1fr)]">
             <div className="min-w-0 pr-6">
-              <DialogTitle>{t('crossBook.title')}</DialogTitle>
-              <DialogDescription>{t('crossBook.description')}</DialogDescription>
+              <DialogTitle>{view === 'study' ? t('crossStudy.title') : t('crossBook.title')}</DialogTitle>
+              <DialogDescription>{view === 'study' ? t('crossStudy.description') : t('crossBook.description')}</DialogDescription>
             </div>
             <PanelBody
-              key={scopeKey} view={view} setView={setView} scope={scopeKey} processed={processed}
+              key={scopeKey} view={view} setView={setView} scope={scopeKey} processed={processed} shelf={shelf}
               online={config.connectionStatus === 'connected'}
-              onOpenBook={async (book, target) => {
-                const opened = await onOpenBook(book, target)
+              onOpenBook={async (...args) => {
+                const opened = await onOpenBook(...args)
                 if (opened) setView(null)
                 return opened
               }}
@@ -61,11 +68,12 @@ export function CrossBookPanel({ processed, onOpenBook, disabled }: Props) {
   )
 }
 
-function PanelBody({ view, setView, scope, processed, online, onOpenBook }: {
+function PanelBody({ view, setView, scope, processed, shelf, online, onOpenBook }: {
   view: View
   setView: (view: View) => void
   scope: string
   processed: readonly string[]
+  shelf: readonly ShelfBook[]
   online: boolean
   onOpenBook: OpenIndexedBook
 }) {
@@ -116,12 +124,12 @@ function PanelBody({ view, setView, scope, processed, online, onOpenBook }: {
   const date = asOf ? new Intl.DateTimeFormat(i18n.language, {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset',
   }).format(asOf) : ''
-  const open: OpenIndexedBook = async (book, target) => {
+  const open: OpenIndexedBook = async (...args) => {
     if (opening) return false
     setOpening(true)
     setOpenError(false)
     try {
-      const opened = await onOpenBook(book, target)
+      const opened = await onOpenBook(...args)
       setOpenError(!opened)
       return opened
     } catch {
@@ -137,6 +145,7 @@ function PanelBody({ view, setView, scope, processed, online, onOpenBook }: {
       <div className="flex flex-wrap gap-2">
         <Button variant={view === 'search' ? 'secondary' : 'ghost'} size="sm" aria-pressed={view === 'search'} onClick={() => setView('search')}>{t('crossBook.title')}</Button>
         <Button variant={view === 'notes' ? 'secondary' : 'ghost'} size="sm" aria-pressed={view === 'notes'} onClick={() => setView('notes')}>{t('crossBook.notes')}</Button>
+        <Button variant={view === 'study' ? 'secondary' : 'ghost'} size="sm" aria-pressed={view === 'study'} onClick={() => setView('study')}>{t('crossStudy.title')}</Button>
       </div>
       <div className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-sm">
         {job ? (
@@ -192,6 +201,11 @@ function PanelBody({ view, setView, scope, processed, online, onOpenBook }: {
           <SearchResults key={deferred} result={results} query={query} waiting={query !== deferred} onOpenBook={open} disabled={opening} />
         )}
         {view === 'notes' && index && <AllNotes index={index} onOpenBook={open} disabled={opening} />}
+        {view === 'study' && index && (
+          <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">{t('crossBook.loading')}</p>}>
+            <CrossBookStudy index={index} scope={scope} shelf={shelf} onOpenBook={open} opening={opening} />
+          </Suspense>
+        )}
       </div>
     </div>
   )

@@ -19,12 +19,13 @@ export const ARTIFACT_SCHEMA = 2
 
 /** 信封都放同步目录下的隐藏目录，不与书籍文件、`{名}-完整摘要.md` 混在一起 */
 export const ARTIFACT_DIR = '.juhua/books'
+export const CROSS_ARTIFACT_DIR = '.juhua/cross'
 
 /**
  * `revisions`：各章「当前采用版 + 上一版」（单章重生成，`inputsFp` 恒为空串，不判过时）
  * `ocr`：扫描版 PDF 逐页识别文本，`inputsFp` = 不含修改时间的文件内容指纹（与总结无关，不判过时）
  */
-export type ArtifactKind = 'study' | 'quiz' | 'notes' | 'revisions' | 'ocr' | 'review'
+export type ArtifactKind = 'study' | 'quiz' | 'notes' | 'revisions' | 'ocr' | 'review' | 'compare'
 
 export interface ArtifactEnvelope<T = unknown> {
   /** 格式版本；读到更高的版本只读不写 */
@@ -96,8 +97,14 @@ export const artifactDirOf = (syncPath: string, bookKey: string): string =>
   `${trimSlashes(syncPath) || ''}/${ARTIFACT_DIR}/${bookFolderOf(bookKey)}`
 
 /** `{syncPath}/.juhua/books/{folder}/{kind}.json.gz` */
-export const artifactPath = (syncPath: string, bookKey: string, kind: ArtifactKind): string =>
-  `${artifactDirOf(syncPath, bookKey)}/${kind}.json.gz`
+export function artifactPath(syncPath: string, bookKey: string, kind: ArtifactKind): string {
+  if (kind === 'compare') {
+    const id = /^cross:([0-9a-z]{1,7})$/.exec(bookKey)?.[1]
+    if (!id) throw new Error('Invalid cross-book artifact key')
+    return `${trimSlashes(syncPath)}/${CROSS_ARTIFACT_DIR}/compare-${id}.json.gz`
+  }
+  return `${artifactDirOf(syncPath, bookKey)}/${kind}.json.gz`
+}
 
 export function buildEnvelope<T>(input: EnvelopeInput<T>): ArtifactEnvelope<T> {
   return {

@@ -173,6 +173,8 @@ export async function writeArtifact<T>(
   known?: ArtifactLoad<unknown> | null,
 ): Promise<ArtifactWrite> {
   if (!ctx) return 'failed'
+  if (env.kind === 'compare' && (env.bookKey !== ctx.bookKey || !ctx.io.readVersion ||
+    !ctx.io.writeVersion || known?.status !== 'missing')) return 'failed'
   if (holdsUnknown(known)) {
     logger.warn('[artifacts] 云端信封版本更高或读不懂，跳过写入', env.kind, env.bookKey, known?.status)
     return 'failed'

@@ -56,7 +56,7 @@ export function useReaderPanel(extractedChapters: ChapterData[] | null) {
   }, [])
 
   const handleChapterExpandChange = useCallback((chapterId: string, isExpanded: boolean) => {
-    setExpandedChapters((prev) => toggleInSet(prev, chapterId, isExpanded))
+    setExpandedChapters((prev) => prev.has(chapterId) === isExpanded ? prev : toggleInSet(prev, chapterId, isExpanded))
   }, [])
 
   const increasePreviewFontSize = useCallback(() => setPreviewFontSize((p) => Math.min(p + 2, 24)), [])

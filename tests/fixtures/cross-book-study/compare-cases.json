@@ -1,0 +1,31 @@
+[
+  {
+    "title": "正常和未涉及",
+    "response": { "rows": [{ "label": "制度", "cells": [{ "text": "书甲讨论科举。", "cites": ["【合成书 000 · 专题 1】"] }, null] }], "overview": { "consensus": null, "disagreement": null, "unique": { "text": "书甲独有。", "cites": ["【合成书 000 · 全书综述】"] } } },
+    "statuses": ["supported", "absent"], "unsupported": 0
+  },
+  {
+    "title": "材料外引用和引用错列",
+    "response": { "rows": [{ "label": "制度", "cells": [{ "text": "无依据。", "cites": ["【合成书 000 · 材料之外】"] }, { "text": "来自另一列。", "cites": ["【合成书 000 · 专题 1】"] }] }], "overview": { "consensus": null, "disagreement": null, "unique": null } },
+    "statuses": ["unsupported", "unsupported"], "unsupported": 2
+  },
+  {
+    "title": "全格引用失败",
+    "response": { "rows": [{ "label": "制度", "cells": [{ "text": "甲的观点。", "cites": [] }, { "text": "乙的观点。", "cites": ["【不存在的书 · 专题 1】"] }] }], "overview": { "consensus": { "text": "缺依据的共识。", "cites": [] }, "disagreement": null, "unique": null } },
+    "statuses": ["unsupported", "unsupported"], "unsupported": 2
+  },
+  {
+    "title": "检索未命中仍写观点",
+    "unmatched": true,
+    "response": { "rows": [{ "label": "制度", "cells": [null, { "text": "综述算作命中。", "cites": ["【合成书 004 · 全书综述】"] }] }], "overview": { "consensus": null, "disagreement": null, "unique": null } },
+    "statuses": ["absent", "unsupported"], "unsupported": 1
+  },
+  {
+    "title": "结构坏了",
+    "response": { "rows": [{ "label": "制度", "cells": [null, "这不是一个格子"] }], "overview": { "consensus": null, "disagreement": null, "unique": null } }
+  },
+  {
+    "title": "列数少了一本",
+    "response": { "rows": [{ "label": "制度", "cells": [null] }], "overview": { "consensus": null, "disagreement": null, "unique": null } }
+  }
+]
