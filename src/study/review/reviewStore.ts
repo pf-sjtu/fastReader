@@ -10,7 +10,7 @@ import type { ReviewSources } from './cards'
 import { readReviewData, type ReviewCard, type ReviewData } from './data'
 import { changeReviewCard, mergeReviewCards, reviewCardsEqual } from './merge'
 import { reconcileReviewCards } from './reconcile'
-import { limitMergedNewCards, localDay, scheduleReview, type ReviewRating } from './schedule'
+import { dueReviewCards, limitMergedNewCards, localDay, scheduleReview, type ReviewRating } from './schedule'
 import { summarizeReview } from './summary'
 
 export const REVIEW_SYNC_DEBOUNCE_MS = 3000
@@ -34,9 +34,11 @@ interface ReviewDependencies {
   load(key: string): Promise<unknown>
   save(key: string, data: ReviewData): Promise<void>
   context(key: string): SyncContext | null
-  saveSummary(key: string, summary: ReviewSummary): Promise<void>
+  saveSummary(key: string, summary: ReviewSummary, expectedTarget?: string): Promise<void>
   target?(): string
 }
+
+const scopedStorageKey = (scope: string | undefined, key: string) => (scope ? `${scope}::${key}` : key)
 
 let db: ReturnType<typeof createStore> | undefined
 const idb = () => (db ??= createStore('juhua-review', 'books'))
@@ -61,22 +63,23 @@ async function loadReview(ctx: SyncContext): Promise<ArtifactLoad<ReviewData>> {
 export function createReviewStore(deps: ReviewDependencies = production) {
   return create<ReviewState>()((set, get) => {
     let binding = 0
-    const isBound = (key: string) => get().bookKey === key
-    const status = (key: string, sync: SyncStatus) => { if (isBound(key)) set({ sync }) }
+    let boundScope: string | undefined
+    const isBound = (key: string, scope?: string) => get().bookKey === key && boundScope === scope
+    const status = (key: string, sync: SyncStatus, scope?: string) => { if (isBound(key, scope)) set({ sync }) }
     const today = () => localDay(new Date(deps.now()))
     const merge = (local: ReviewCard[], remote: ReviewCard[], now: number) =>
       limitMergedNewCards(mergeReviewCards(local, remote, now), now)
-    const readLocal = async (key: string) => {
+    const readLocal = async (scope: string | undefined, key: string) => {
       try {
-        return readReviewData(await deps.load(key))
+        return readReviewData(await deps.load(scopedStorageKey(scope, key)))
       } catch (error) {
         logger.warn('[review] 本机读取失败', error)
         return null
       }
     }
-    const persist = async (key: string, cards: ReviewCard[]) => {
+    const persist = async (scope: string | undefined, key: string, cards: ReviewCard[]) => {
       try {
-        await deps.save(key, { cards })
+        await deps.save(scopedStorageKey(scope, key), { cards })
       } catch (error) {
         logger.warn('[review] 本机保存失败', error)
       }
@@ -84,23 +87,23 @@ export function createReviewStore(deps: ReviewDependencies = production) {
 
     const outbox = createArtifactOutbox<ReviewCard[]>('review', REVIEW_SYNC_DEBOUNCE_MS, () => deps === production,
       async (key, queued) => {
+        const target = deps.target?.()
         const ctx = deps.context(key)
         if (!ctx) {
-          status(key, 'offline')
+          status(key, 'offline', target)
           return false
         }
-        const target = deps.target?.()
         const inScope = () => deps.target?.() === target
         for (let attempt = 0; attempt < 3; attempt++) {
           const known = await loadReview(ctx)
           if (!inScope()) return false
           if (known.status !== 'ok' && known.status !== 'missing') {
-            status(key, known.status === 'newer' ? 'newer' : 'offline')
+            status(key, known.status === 'newer' ? 'newer' : 'offline', target)
             return false
           }
           const now = deps.now()
-          const stored = (await readLocal(key))?.cards ?? []
-          const current = isBound(key) ? get().cards ?? [] : []
+          const stored = (await readLocal(target, key))?.cards ?? []
+          const current = isBound(key, target) ? get().cards ?? [] : []
           const local = mergeReviewCards(current, mergeReviewCards(stored, queued, now), now)
           const remote = known.status === 'ok' ? known.env.data.cards : []
           const cards = merge(local, remote, now)
@@ -114,42 +117,45 @@ export function createReviewStore(deps: ReviewDependencies = production) {
             const result = await writeArtifact(env, ctx, known)
             if (result === 'conflict') continue
             if (result !== 'saved') {
-              status(key, 'offline')
+              status(key, 'offline', target)
               return false
             }
             savedAt = env.updatedAt
           }
           if (!inScope()) return false
-          if (isBound(key)) {
+          if (isBound(key, target)) {
             const latest = get().cards ?? []
             const combined = merge(latest, cards, deps.now())
             if (!reviewCardsEqual(latest, combined)) set({ cards: combined })
-            status(key, reviewCardsEqual(combined, cards) ? 'synced' : 'pending')
-            await persist(key, combined)
+            status(key, reviewCardsEqual(combined, cards) ? 'synced' : 'pending', target)
+            await persist(target, key, combined)
           } else {
-            const latest = (await readLocal(key))?.cards ?? []
-            await persist(key, merge(latest, cards, deps.now()))
+            const latest = (await readLocal(target, key))?.cards ?? []
+            await persist(target, key, merge(latest, cards, deps.now()))
           }
           if (!inScope()) return false
-          await deps.saveSummary(key, summarizeReview(cards, today(), savedAt))
+          const nextSummary = summarizeReview(cards, today(), savedAt)
+          await (target !== undefined ? deps.saveSummary(key, nextSummary, target) : deps.saveSummary(key, nextSummary))
           return true
         }
-        status(key, 'offline')
+        status(key, 'offline', target)
         return false
       })
 
     const commit = (cards: ReviewCard[]) => {
       const { bookKey, sync } = get()
       if (!bookKey) return
+      const scope = boundScope
       set({ cards, sync: sync === 'newer' ? sync : 'pending' })
-      void persist(bookKey, cards)
-      outbox.enqueue(bookKey, cards)
+      void persist(scope, bookKey, cards)
+      if (deps.target?.() === scope) outbox.enqueue(bookKey, cards)
     }
 
     const editDue = (id: string, edit: (card: ReviewCard, now: number) => ReviewCard, filter: (card: ReviewCard) => boolean) => {
       const cards = get().cards
       const day = today()
-      const card = cards?.find((item) => item.id === id && !item.deleted && item.due <= day)
+      const due = cards ? dueReviewCards(cards, day) : []
+      const card = due.find((item) => item.id === id)
       if (!cards || !card || !filter(card)) return false
       const changed = edit(card, deps.now())
       commit(cards.map((item) => item === card ? changed : item))
@@ -162,12 +168,14 @@ export function createReviewStore(deps: ReviewDependencies = production) {
       loading: false,
       sync: 'idle',
       bind: async (bookKey) => {
-        if (get().bookKey === bookKey) return
+        const target = deps.target?.()
+        if (get().bookKey === bookKey && boundScope === target) return
         const token = ++binding
+        boundScope = target
         set({ bookKey, cards: null, loading: !!bookKey, sync: 'idle' })
         if (!bookKey) return
         outbox.schedule()
-        const saved = await readLocal(bookKey)
+        const saved = await readLocal(target, bookKey)
         if (token !== binding) return
         if (saved) set({ cards: merge(saved.cards, [], deps.now()) })
         const ctx = deps.context(bookKey)
@@ -175,7 +183,6 @@ export function createReviewStore(deps: ReviewDependencies = production) {
           set({ loading: false, sync: 'offline' })
           return
         }
-        const target = deps.target?.()
         const known = await loadReview(ctx)
         if (token !== binding) return
         if (deps.target?.() !== target) {
@@ -195,7 +202,7 @@ export function createReviewStore(deps: ReviewDependencies = production) {
         const cards = merge(local ?? [], remote, deps.now())
         const pending = !reviewCardsEqual(cards, remote)
         set({ cards, loading: false, sync: pending ? 'pending' : 'synced' })
-        if (!local || !reviewCardsEqual(local, cards)) void persist(bookKey, cards)
+        if (!local || !reviewCardsEqual(local, cards)) void persist(target, bookKey, cards)
         if (pending) outbox.enqueue(bookKey, cards)
       },
       enable: (sources) => {

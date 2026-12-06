@@ -86,7 +86,13 @@ function App() {
   // 页面步骤状态 (1: 配置, 2: 结果)
   const [currentStepIndex, setCurrentStepIndex] = useState(1)
   const [indexedOpen, setIndexedOpen] = useState<{ target: CrossBookTarget | null } | null>(null)
-  useEffect(() => { if (currentStepIndex === 1) setIndexedOpen(null) }, [currentStepIndex])
+  const [readOnlyOpen, setReadOnlyOpen] = useState(false)
+  useEffect(() => {
+    if (currentStepIndex === 1) {
+      setIndexedOpen(null)
+      setReadOnlyOpen(false)
+    }
+  }, [currentStepIndex])
   // 配置页内的两段：书库 / 处理。选中书后自动切到「处理」，顶栏分段可随时回书库
   const [configSection, setConfigSection] = useState<'library' | 'process'>('library')
   const [navSheetOpen, setNavSheetOpen] = useState(false)
@@ -192,7 +198,7 @@ function App() {
    * 「最近阅读」点开就能看到总结与图表；「原文」页签稍后自己可用。
    */
   const openCachedResults = useCallback(
-    async (fileName: string, opts: { sourcePath: string; title?: string }): Promise<boolean> => {
+    async (fileName: string, opts: { sourcePath: string; title?: string; readOnly?: boolean }): Promise<boolean> => {
       const ok = await book.loadCloudCacheByFileName(fileName, {
         idPrefix: 'cloud',
         fallbackTitle: opts.title,
@@ -201,9 +207,11 @@ function App() {
         },
       })
       if (!ok) return false
+      setReadOnlyOpen(Boolean(opts.readOnly))
       setCurrentStepIndex(2)
       // 后台补 epub：失败不影响已经显示的结果，原因落到 sourceState（原文页签据此显示）
-      void book.fetchSource(opts.sourcePath)
+      // 只读打开（如复习入口）只复用已有目录层级缓存，不触发新的模型调用
+      void book.fetchSource(opts.sourcePath, Boolean(opts.readOnly))
       return true
     },
     [book]
@@ -221,9 +229,10 @@ function App() {
 
   // 打开书就切到「处理」段，免得用户以为还在书库里
   const handleOpenBook = useCallback(
-    (entry: Parameters<typeof openBook>[0]) => {
+    (entry: Parameters<typeof openBook>[0], opts?: { readOnly?: boolean }) => {
+      setReadOnlyOpen(Boolean(opts?.readOnly))
       setConfigSection('process')
-      return openBook(entry)
+      return openBook(entry, opts)
     },
     [openBook]
   )
@@ -534,7 +543,7 @@ function App() {
                   regen={book.regen}
                   indexedJump={indexedOpen?.target}
                   onIndexedJumpDone={clearIndexedJump}
-                  skipAutoStudy={!!indexedOpen}
+                  skipAutoStudy={!!indexedOpen || readOnlyOpen}
                 />
               </Suspense>
             </ErrorBoundary>

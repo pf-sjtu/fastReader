@@ -151,7 +151,8 @@ test('登录、处理 EPUB、查阅原文，划线与缓存跨刷新保留', asy
     await expect(notes.getByText('共 1 条', { exact: true })).toBeVisible()
     await expect(notes.getByText(summaries[0], { exact: true })).toBeVisible()
     await testInfo.attach('模型调用计数', { body: JSON.stringify({ firstRun, afterReload: aiStub.calls }), contentType: 'application/json' })
-    expect(aiStub.calls.chapter).toBe(firstRun.chapter)
+    // 守住整条路径（章节、书级关联/综述/图表、速读、自测）在刷新重开后均无重复模型调用。
+    expect(aiStub.calls).toEqual(firstRun)
     if (narrow) await page.keyboard.press('Escape')
   })
 

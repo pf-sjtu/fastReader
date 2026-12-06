@@ -1047,6 +1047,7 @@
       },
       "notesWarn": "A bundle may contain highlights and comments you wrote yourself. Deleting cannot be undone, so review each item.",
       "ocrWarn": "A bundle contains paid text recognition results for a scanned book. Deleting means paying to recognize every page again, and different text would make the book's chapter summaries paid again too. The book may only have been renamed, so review each item.",
+      "reviewWarn": "A bundle contains review cards and scheduling progress. Deleting cannot be undone, and the book may only have been renamed, so review each item.",
       "delete": "Delete {{count}} selected ({{size}})",
       "confirmTitle": "Delete {{count}} files?",
       "confirmBody": "This cannot be undone. Only the selected outputs are removed (a bundle deletes every file inside it); your book files are untouched.",

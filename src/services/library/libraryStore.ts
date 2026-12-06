@@ -9,6 +9,7 @@ import { create } from 'zustand'
 import { logger } from '@/lib/logger'
 import { webdavService } from '@/services/webdavService'
 import { createLibraryIO, readLibraryMirror } from './libraryIO'
+import { webdavTargetKey } from '@/services/webdavProxyUtils'
 import { useConfigStore } from '@/stores/configStore'
 import { adoptCloudCovers, persistIndex, rebuildLibrary, recordMetadataBatch, recordOpened, recordProgressByFileName, recordReviewSummary, recordStatusByFileName, recordStudyFp, recordStudyFpByKey, refreshLibrary } from './libraryService'
 import { emptyIndex, mergeIndexes, migrateIndex, patchEntry } from './libraryIndex'
@@ -343,11 +344,13 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
   },
 }))
 
-export async function syncLibraryReviewSummary(bookKey: string, summary: ReviewSummary) {
+export async function syncLibraryReviewSummary(bookKey: string, summary: ReviewSummary, expectedTarget?: string) {
+  const targetMatches = () => !expectedTarget || webdavTargetKey(useConfigStore.getState().webdavConfig) === expectedTarget
+  if (!targetMatches()) return
   const io = createLibraryIO()
   if (!io) return
   const next = await recordReviewSummary(io, bookKey, summary)
-  if (next && createLibraryIO()?.scopeKey === io.scopeKey) {
+  if (next && targetMatches() && createLibraryIO()?.scopeKey === io.scopeKey) {
     useLibraryStore.setState(({ index }) => ({ index: mergeIndexes(next, index) }))
   }
 }

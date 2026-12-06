@@ -55,6 +55,8 @@ export interface StaleArtifact {
   hasNotes?: boolean
   /** 该包内含扫描件的付费识别结果（ocr）：删了要重新逐页付费，界面要警示，且一律不推荐删除 */
   hasPaidOcr?: boolean
+  /** 该包内含复习进度（review）：删了不可恢复，界面要警示，且一律不推荐删除 */
+  hasReview?: boolean
 }
 
 export interface ClassifyInput {
@@ -224,6 +226,7 @@ export function classifyStalePackages({ packages, liveBooks }: PackageClassifyIn
         recommended: false,
         hasNotes,
         ...(pkg.files.some((f) => f.kind === 'ocr') ? { hasPaidOcr: true } : {}),
+        ...(pkg.files.some((f) => f.kind === 'review') ? { hasReview: true } : {}),
       })
       continue
     }

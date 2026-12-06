@@ -23,7 +23,7 @@ interface Params {
    * 已精读的书：先从云端缓存直接进结果（不下载 epub），随后在后台把 epub 补上。
    * 返回 false 表示「没有可用缓存」，调用方应走常规流程（下载 + 处理）。
    */
-  openCachedResults?: (fileName: string, opts: { sourcePath: string; title?: string }) => Promise<boolean>
+  openCachedResults?: (fileName: string, opts: { sourcePath: string; title?: string; readOnly?: boolean }) => Promise<boolean>
 }
 
 /**
@@ -50,7 +50,7 @@ export function useLibraryOpen({
   const [autoLoad, setAutoLoad] = useState<{ name: string; ready: boolean } | null>(null)
 
   const openBook = useCallback(
-    async (shelfEntry: LibraryEntry) => {
+    async (shelfEntry: LibraryEntry, opts?: { readOnly?: boolean }) => {
       setOpeningPath(shelfEntry.path)
       const progress = useOpenProgress.getState()
       progress.start(shelfEntry.path, shelfEntry.title)
@@ -86,7 +86,7 @@ export function useLibraryOpen({
         // 已精读的书（云端有缓存）：**先直接进结果**，epub 在后台补上。
         // 用户点开就能看到总结与图表，不必等大文件下载完；「原文」页签随后自己可用。
         if (entry.status === 'done' && openCachedResults) {
-          const cached = await openCachedResults(name, { sourcePath: entry.path, title: entry.title })
+          const cached = await openCachedResults(name, { sourcePath: entry.path, title: entry.title, readOnly: opts?.readOnly })
           if (cached) {
             void markOpened(entry)
             progress.clear()

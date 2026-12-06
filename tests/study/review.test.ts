@@ -69,17 +69,39 @@ describe('Leitner 调度与合并', () => {
     const snapshots = Array.from({ length: fixture.count }, (_, i) => ({ id: `term:${i}`, front: '术语', back: '释义' }))
     const cards = addNewReviewCards([], snapshots, fixture.today, 1000)
     const summary = summarizeReview(cards, fixture.today, 1000)
-    expect(summary).toMatchObject({ due: 20, next: today, byDay: fixture.expected })
+    expect(summary).toMatchObject({ due: 20, next: today, newByDay: fixture.expected })
     expect(cards.every((card) => card.box === 0 && card.reviews === 0 && card.lapses === 0)).toBe(true)
-    expect(reviewDueCount(summary, '2026-12-07')).toBe(40)
-    expect(reviewDueCount(summary, '2026-12-08')).toBe(45)
+    expect(reviewDueCount(summary, '2026-12-07')).toBe(20)
+    expect(reviewDueCount(summary, '2026-12-08')).toBe(20)
     const played = { ...cards[0], ...scheduleReview(cards[0], 'remembered', today) }
     const [added] = addNewReviewCards([played, ...cards.slice(1, 20)], [{ id: 'term:more', front: '新', back: '释义' }], today, 2000)
     expect(added.due).toBe('2026-12-07')
     const offDevice = addNewReviewCards([], [{ id: 'term:other', front: '新', back: '释义' }], today, 2000)
-    expect(summarizeReview(limitMergedNewCards([...cards, ...offDevice], 3000), today, 3000).byDay)
+    expect(summarizeReview(limitMergedNewCards([...cards, ...offDevice], 3000), today, 3000).newByDay)
       .toEqual({ '2026-12-06': 20, '2026-12-07': 20, '2026-12-08': 6 })
+    // 跳过第一天后，第二天到期新卡仍受每日 20 张上限约束（不会累加为 40）
+    const forty = addNewReviewCards([], Array.from({ length: 40 }, (_, i) => ({
+      id: `term:s${String(i).padStart(2, '0')}`, kind: 'term' as const, front: `词${i}`, back: `解${i}`, chapterTitle: '一',
+    })), today, 1000)
+    expect(dueReviewCards(forty, today)).toHaveLength(20)
+    expect(dueReviewCards(forty, '2026-12-07')).toHaveLength(20)
+    const summary40 = summarizeReview(forty, today, 1000)
+    expect(summary40.due).toBe(20)
+    expect(reviewDueCount(summary40, '2026-12-07')).toBe(20)
+    expect(reviewDueCount({ due: 0, next: '2026-12-07' }, '2026-12-07')).toBe(1)
     expect(addDays('2028-02-28', 2)).toBe('2028-03-01')
+  })
+
+  it('清空再重填批注后复习卡恢复且不再保留 deleted 标记', () => {
+    const note = sources.notes![0]
+    const cards = reconcileReviewCards([], { notes: [note] }, today, 1000)
+    const cleared = reconcileReviewCards(cards, { notes: [{ ...note, comment: '   ', updatedAt: 2000 }] }, today, 2000)
+    expect(cleared[0]).toMatchObject({ id: 'note:annotation-1', deleted: true })
+    const restored = reconcileReviewCards(cleared, { notes: [{ ...note, comment: '重新补充批注', updatedAt: 3000 }] }, today, 3000)
+    expect(restored).toHaveLength(1)
+    expect(restored[0].deleted).toBeUndefined()
+    expect(restored[0].front).toContain('重新补充批注')
+    expect(dueReviewCards(restored, today)).toHaveLength(1)
   })
 
   it('按条目时间合并，相等保本机，墓碑在 30 天边界丢弃', () => {

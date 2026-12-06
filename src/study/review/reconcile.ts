@@ -37,7 +37,10 @@ export function reconcileReviewCards(cards: ReviewCard[], sources: ReviewSources
     ...updated.filter((card) => !joining.has(card.id)),
     ...addNewReviewCards(updated, additions, today, now).map((card) => {
       const prior = byId.get(card.id)
-      return prior ? changeReviewCard(prior, card, now) : card
+      if (!prior) return card
+      const restored = changeReviewCard(prior, card, now)
+      delete restored.deleted
+      return restored
     }),
   ]
 }

@@ -20,8 +20,13 @@ export interface ReadProgress {
 export interface ReviewSummary {
   due: number
   next: string | null
-  /** 各到期日的卡片数，供书库在跨天后仅用索引计算到期数。 */
+  /** 各到期日的复习中卡片数（box > 0）；无 newByDay 时兼容旧格式（含全部卡片）。 */
   byDay?: Record<string, number>
+  /** 各到期日的新卡数（box === 0），跨天计算时受每日 20 张上限约束。 */
+  newByDay?: Record<string, number>
+  /** 今日已完成的新卡计数及对应本地日期，用于当日精准扣除配额。 */
+  newDoneDay?: string
+  newDone?: number
   /** 复习信封更新时间，独立于条目的其它更新。 */
   at?: number
 }

@@ -25,8 +25,23 @@ export function scheduleReview(card: Schedule, rating: ReviewRating, today: stri
   }
 }
 
-export const dueReviewCards = (cards: readonly ReviewCard[], today: string): ReviewCard[] =>
-  cards.filter((card) => !card.deleted && card.due <= today).sort((a, b) => a.due.localeCompare(b.due))
+export function completedNewCardsToday(cards: readonly ReviewCard[], today: string): number {
+  const tomorrow = addDays(today, 1)
+  let count = 0
+  for (const card of cards) {
+    if (!card.deleted && card.reviews === 1 && card.due === tomorrow) count++
+  }
+  return count
+}
+
+export function dueReviewCards(cards: readonly ReviewCard[], today: string): ReviewCard[] {
+  const byOrder = (a: ReviewCard, b: ReviewCard) => a.due.localeCompare(b.due) || a.id.localeCompare(b.id)
+  const active = cards.filter((card) => !card.deleted && card.due <= today)
+  const reviewing = active.filter((card) => card.box > 0).sort(byOrder)
+  const remainingNew = Math.max(0, NEW_CARDS_PER_DAY - completedNewCardsToday(cards, today))
+  const newDue = active.filter((card) => card.box === 0).sort(byOrder).slice(0, remainingNew)
+  return [...reviewing, ...newDue].sort(byOrder)
+}
 
 function reserveDay(counts: Map<string, number>, first: string): string {
   let day = first

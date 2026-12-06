@@ -26,6 +26,7 @@ import { extractForBatch } from './extraction/batchVersion'
 import { probeKindOf } from './extraction/cacheProbe'
 import { pipelineModelId } from './regeneration/regenerate'
 import { writeLocalMark } from './extraction/localMark'
+import { currentIndexScope, updateIndexedSummary } from './crossBook/updateLocal'
 import {
   batchMsg as msg,
   buildBatchMetadata,
@@ -248,6 +249,7 @@ export class BatchProcessingEngine {
     spent?: Spent
   ): Promise<BatchProcessingResult> {
     const startTime = new Date().toISOString()
+    const indexScope = currentIndexScope()
     const currentOptions = useConfigStore.getState().processingOptions
     const extractionOptions = {
       ...currentOptions,
@@ -446,6 +448,20 @@ export class BatchProcessingEngine {
         mode === 'summary'
           ? await saveBatchSummary(item.fileName, bookTitle, result, metadata, extractionOptions.chapterNamingMode, cache?.configFp)
           : await saveBatchMindMaps(item.fileName, bookTitle, mode, result, { chapterCount: chapters.length, model: aiConfig.model })
+
+      if (mode === 'summary') {
+        void updateIndexedSummary(
+          item.fileName,
+          {
+            title: bookTitle,
+            author: '',
+            chapters: result.chapters,
+            connections: result.connections,
+            overallSummary: result.overall,
+          },
+          indexScope,
+        )
+      }
 
       progress(100, msg('batch.progress.done', '处理完成'))
       return {

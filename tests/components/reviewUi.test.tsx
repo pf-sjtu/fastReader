@@ -156,7 +156,7 @@ it('书库首页只显示有到期卡的书，打开首页不请求 review.json.
   expect(row?.textContent).toContain('3 张')
   expect(row?.textContent).not.toContain('未到期')
   click(row?.querySelector('button'))
-  expect(open).toHaveBeenCalledWith(due)
+  expect(open).toHaveBeenCalledWith(due, { readOnly: true })
   act(() => useLibraryStore.setState({ index: { ...index, entries: { [later.path]: later } } }))
   expect(mounted.container.querySelector('[aria-label="今日待复习"]')).toBeNull()
   expect(read).not.toHaveBeenCalled()

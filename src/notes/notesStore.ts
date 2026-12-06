@@ -290,6 +290,9 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
       if (!notesEqual(merged, local)) {
         setState({ notes: visibleNotes(merged), allNotes: merged })
         persistLocal(key, merged)
+        if (indexScope?.scopeKey === currentIndexScope()?.scopeKey) {
+          void updateIndexedNotes(key2, merged, indexScope)
+        }
       }
       // 本机这边更新（或有墓碑没传上去）→ 防抖写回，让云端跟上
       if (!notesEqual(merged, remote)) {

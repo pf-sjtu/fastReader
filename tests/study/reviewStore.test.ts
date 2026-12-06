@@ -147,4 +147,32 @@ describe('reviewStore 条件写入与持久队列', () => {
     expect(remote.writeVersion.mock.calls.map((call) => call[2])).toEqual([{ etag: '"0"' }, { etag: '"1"' }])
     expect(store.getState().cards?.map((card) => card.box)).toEqual([1, 1])
   })
+
+  it('切换 WebDAV 账号后按目标分区隔离本机复习记录，不向新账号串写旧账号卡片', async () => {
+    const localDb = new Map<string, ReviewData>()
+    const cloudA = cloud(null)
+    const cloudB = cloud(null)
+    let activeTarget = 'https://a.example|alice|/sync'
+    const store = createReviewStore({
+      now: () => Date.now(),
+      load: async (key) => localDb.get(key),
+      save: async (key, data) => { localDb.set(key, data) },
+      context: (bookKey) => ({ syncPath: '/sync', bookKey, io: activeTarget.startsWith('https://a') ? cloudA.io : cloudB.io }),
+      saveSummary: async () => {},
+      target: () => activeTarget,
+    })
+    await store.getState().bind(key)
+    store.getState().enable({
+      kit: { version: 1, chapters: [{ chapterId: 'c1', chapterTitle: '一', summary: '', terms: [{ term: '术语A', definition: '释义A' }], takeaways: [] }] },
+    })
+    await debounce()
+    expect(cloudA.get()?.data.cards).toHaveLength(1)
+
+    // 切到账号 B 打开同书名同作者的书：绝不能读出账号 A 的卡片并写进账号 B
+    activeTarget = 'https://b.example|bob|/sync'
+    await store.getState().bind(key)
+    await debounce()
+    expect(store.getState().cards).toBeNull()
+    expect(cloudB.writeVersion).not.toHaveBeenCalled()
+  })
 })

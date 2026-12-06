@@ -7,7 +7,7 @@ import { useReviewDay } from '@/study/review/useReviewDay'
 
 interface Props {
   index: LibraryIndex
-  onOpenBook: (entry: LibraryEntry) => void
+  onOpenBook: (entry: LibraryEntry, opts?: { readOnly?: boolean }) => void
   disabled: boolean
 }
 
@@ -26,7 +26,7 @@ export function ReviewDueBar({ index, onOpenBook, disabled }: Props) {
       <ul className="flex flex-wrap gap-2">
         {due.map(({ entry, count }) => (
           <li key={entry.path} className="min-w-0 max-w-full">
-            <Button variant="outline" size="sm" className="max-w-full" onClick={() => onOpenBook(entry)} disabled={disabled}>
+            <Button variant="outline" size="sm" className="max-w-full" onClick={() => onOpenBook(entry, { readOnly: true })} disabled={disabled}>
               <span className="min-w-0 truncate" title={entry.title}>{entry.title}</span>
               <span className="shrink-0 text-muted-foreground">{t('review.count', { count })}</span>
             </Button>

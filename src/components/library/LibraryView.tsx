@@ -30,7 +30,7 @@ import { ReviewDueBar } from './ReviewDueBar'
 import { CrossBookPanel, type OpenIndexedBook } from './CrossBookPanel'
 
 interface LibraryViewProps {
-  onOpenBook: (entry: LibraryEntry) => void
+  onOpenBook: (entry: LibraryEntry, opts?: { readOnly?: boolean }) => void
   onOpenIndexedBook?: OpenIndexedBook
   /** 正在打开的书（下载/解析中），卡片上显示转圈并禁用重复点击 */
   openingPath?: string | null

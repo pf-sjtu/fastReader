@@ -42,6 +42,9 @@ export interface LibraryIO {
   /** 远端索引原文：null = 不存在；抛错 = 读取失败（和"不存在"必须区分） */
   readRemote(): Promise<string | null>
   writeRemote(text: string): Promise<void>
+  /** 条件读写版本：带 ETag 与 If-Match，防多设备盲写覆盖 */
+  readRemoteVersion?(): Promise<{ text: string; etag?: string } | null>
+  writeRemoteVersion?(text: string, version: { etag: string } | 'missing'): Promise<'saved' | 'conflict' | 'failed'>
   /** 同步目录下所有受支持文件（含摘要 .md）；失败要抛错 */
   listFiles(): Promise<ListedFile[]>
   /** 源文件名 → 摘要文件名（cloudCacheService 的命名规则） */
@@ -310,17 +313,58 @@ export function recordStudyFpByKey(io: LibraryIO, bookKey: string, fp: string) {
   })
 }
 
-export function recordReviewSummary(io: LibraryIO, bookKey: string, summary: ReviewSummary) {
-  return mutate(io, (idx) => {
-    let next = idx
-    for (const entry of Object.values(idx.entries)) {
-      if (bookKeyOf(entry) !== bookKey) continue
-      const current = entry.reviewSummary
-      if (current && ((current.at ?? 0) > (summary.at ?? 0) || reviewSummariesEqual(current, summary))) continue
-      next = patchEntry(next, entry.path, { reviewSummary: summary }, io.now())
+function applyReviewSummaryPatch(idx: LibraryIndex, bookKey: string, summary: ReviewSummary, now: number): LibraryIndex {
+  let next = idx
+  for (const entry of Object.values(idx.entries)) {
+    if (bookKeyOf(entry) !== bookKey) continue
+    const current = entry.reviewSummary
+    if (current && ((current.at ?? 0) > (summary.at ?? 0) || reviewSummariesEqual(current, summary))) continue
+    next = patchEntry(next, entry.path, { reviewSummary: summary }, now)
+  }
+  return next
+}
+
+export async function recordReviewSummary(io: LibraryIO, bookKey: string, summary: ReviewSummary): Promise<LibraryIndex | null> {
+  const mirror = migrateIndex(await io.readMirror().catch(() => null))
+  if (!io.readRemoteVersion || !io.writeRemoteVersion) {
+    return mutate(io, (idx) => applyReviewSummaryPatch(idx, bookKey, summary, io.now()))
+  }
+  const localPatched = mirror ? applyReviewSummaryPatch(mirror, bookKey, summary, io.now()) : null
+  if (localPatched && localPatched !== mirror) {
+    await io.writeMirror(enforceSizeCap(localPatched).index).catch(() => {})
+  }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let remote: { text: string; etag?: string } | null
+    try {
+      remote = await io.readRemoteVersion()
+    } catch {
+      // 远端读取失败绝不盲写覆盖，仅保留本地镜像中的摘要
+      return localPatched
     }
-    return next
-  })
+    let base: LibraryIndex | null = null
+    if (remote !== null) {
+      if (!remote.etag) return localPatched
+      try {
+        base = migrateIndex(JSON.parse(remote.text))
+      } catch {
+        return localPatched
+      }
+      if (!base) return localPatched
+    }
+    const mergedBase = base && localPatched ? mergeIndexes(base, localPatched) : base ?? localPatched
+    if (!mergedBase) return null
+    const next = applyReviewSummaryPatch(mergedBase, bookKey, summary, io.now())
+    if (base && next === base) {
+      await io.writeMirror(enforceSizeCap(base).index).catch(() => {})
+      return base
+    }
+    const { index: capped } = enforceSizeCap(next)
+    const writeResult = await io.writeRemoteVersion(JSON.stringify(capped), remote ? { etag: remote.etag! } : 'missing')
+    if (writeResult === 'conflict') continue
+    await io.writeMirror(capped).catch(() => {})
+    return capped
+  }
+  return localPatched
 }
 
 /** 处理完成 / 清缓存 / 删摘要：状态与摘要文件名一次改完（按源文件名定位条目） */

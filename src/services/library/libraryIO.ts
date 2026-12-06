@@ -2,6 +2,7 @@
 import { listTree } from './listTree'
 import { createStore, del, get, set } from 'idb-keyval'
 import { webdavService } from '@/services/webdavService'
+import { webdavTargetKey, webdavTargetToken } from '@/services/webdavProxyUtils'
 import { cloudCacheService } from '@/services/cloudCacheService'
 import { useConfigStore } from '@/stores/configStore'
 import { coverRemotePath, legacyLibraryIndexPath, libraryIndexPath, type LibraryIO } from './libraryService'
@@ -39,6 +40,12 @@ export function createLibraryIO(): LibraryIO | null {
   const { syncPath, booksPath, scopeKey } = libraryScopeOf(cfg)
   const path = libraryIndexPath(syncPath)
   const legacyPath = legacyLibraryIndexPath(syncPath)
+  const target = webdavTargetKey(cfg)
+  const token = () => webdavTargetToken(target)
+  const checkTarget = () => {
+    const cur = useConfigStore.getState().webdavConfig
+    if (!cur.enabled || webdavTargetKey(cur) !== target) throw new Error('WebDAV 同步目标已切换')
+  }
 
   return {
     booksPath,
@@ -63,6 +70,27 @@ export function createLibraryIO(): LibraryIO | null {
     writeRemote: async (text) => {
       const r = await webdavService.putFileContents(path, await gzipText(text), true)
       if (!r.success) throw new Error(r.error ?? '写入书库索引失败')
+    },
+    readRemoteVersion: async () => {
+      checkTarget()
+      const r = await webdavService.getFileContents(path, 'binary', { versioned: true, target: await token() })
+      checkTarget()
+      if (r.status === 404) return null
+      if (!r.success || !(r.data instanceof ArrayBuffer)) throw new Error(r.error ?? '读取书库索引失败')
+      const text = isGzip(r.data) ? await gunzipToText(r.data) : new TextDecoder().decode(r.data)
+      return { text, etag: r.etag }
+    },
+    writeRemoteVersion: async (text, version) => {
+      const body = await gzipText(text)
+      checkTarget()
+      const r = await webdavService.putFileContents(
+        path,
+        body,
+        version !== 'missing',
+        version === 'missing' ? undefined : version.etag,
+        await token(),
+      )
+      return r.success ? 'saved' : r.status === 412 ? 'conflict' : 'failed'
     },
     listFiles: async () => {
       const list = (dir: string, deep: boolean) => webdavService.getDirectoryContents(dir, deep)

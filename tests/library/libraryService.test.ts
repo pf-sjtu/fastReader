@@ -357,4 +357,43 @@ describe('refreshLibrary：目录扫描与读远端索引并行（9.13：每次�
     expect(called).toBe(0)
     expect(r.scanned).toBe(false)
   })
+
+  it('recordReviewSummary：带版本条件写入，读失败或缺 ETag 绝不覆盖云端，412 冲突重读合并', async () => {
+    const { io, state } = memoryIO({ files: [f('a.epub')] })
+    await refreshLibrary(io)
+    let etag: string | undefined = '"v1"'
+    let failRead = false
+    const writeCalls: Array<{ tag: unknown }> = []
+    io.readRemoteVersion = async () => {
+      if (failRead) throw new Error('503')
+      return state.remote == null ? null : { text: state.remote, etag }
+    }
+    io.writeRemoteVersion = async (text, version) => {
+      writeCalls.push({ tag: version })
+      if (writeCalls.length === 1) {
+        etag = '"v2"'
+        return 'conflict'
+      }
+      state.remote = text
+      etag = '"v3"'
+      return 'saved'
+    }
+
+    // 1) 读失败：不写云端，仅更新本地镜像
+    failRead = true
+    await recordReviewSummary(io, 'a|', { due: 2, next: '2026-12-07', at: 100 })
+    expect(writeCalls).toHaveLength(0)
+
+    // 2) 缺 ETag：同样拒绝覆盖云端
+    failRead = false
+    etag = undefined
+    await recordReviewSummary(io, 'a|', { due: 2, next: '2026-12-07', at: 200 })
+    expect(writeCalls).toHaveLength(0)
+
+    // 3) 412 冲突：重读最新 ETag 再写成功
+    etag = '"v1"'
+    const res = await recordReviewSummary(io, 'a|', { due: 3, next: '2026-12-07', at: 300 })
+    expect(writeCalls.map((c) => c.tag)).toEqual([{ etag: '"v1"' }, { etag: '"v2"' }])
+    expect(res?.entries[`${SYNC}/a.epub`].reviewSummary?.due).toBe(3)
+  })
 })
