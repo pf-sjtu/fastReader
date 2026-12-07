@@ -124,11 +124,19 @@ export async function resolvesToPublic(hostname, fetchImpl = fetch, signal = Abo
   const lookups = ['A', 'AAAA'].map(async (type) => {
     const res = await fetchImpl(`${DOH_ENDPOINT}?name=${encodeURIComponent(hostname)}&type=${type}`, {
       headers: { accept: 'application/dns-json' },
-      redirect: 'error',
+      // wrangler.toml 默认兼容日期未启用 fetch_redirect_error，使用 manual 并手动拒绝对重定向的跟随。
+      redirect: 'manual',
       cache: 'no-store',
       signal,
     })
-    if (!res.ok) throw new Error('dns_failed')
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {})
+      throw new Error('dns_failed')
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {})
+      throw new Error('dns_failed')
+    }
     const body = await res.json()
     if (body.Status !== 0 && body.Status !== 3) throw new Error('dns_failed')
     if (body.TC || (body.Answer !== undefined && !Array.isArray(body.Answer))) throw new Error('dns_failed')

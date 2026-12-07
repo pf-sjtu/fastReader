@@ -1,6 +1,6 @@
 // 从共享状态中解析服务商 / WebDAV 的上游配置（供 /api/ai、/api/dav、/api/providers/models 复用）
 import { readSection } from './kv.js'
-import { normalizeAuthProtocol, normalizeCredentialBase, sameProviderScope, savedAuthProtocol } from '../../src/services/shared/credentialScope'
+import { isValidProviderId, normalizeAuthProtocol, normalizeCredentialBase, sameProviderScope, savedAuthProtocol } from '../../src/services/shared/credentialScope'
 
 /** AI 协议 → 鉴权方式 */
 export function authHeadersForProtocol(type, apiKey) {
@@ -19,7 +19,7 @@ export function authHeadersForProtocol(type, apiKey) {
 
 /** 从 state:ai 中按 id 取服务商（含秘密） */
 export async function resolveProvider(env, providerId) {
-  if (!providerId || typeof providerId !== 'string') return null
+  if (!isValidProviderId(providerId)) return null
   const section = await readSection(env, 'ai')
   const providers = Array.isArray(section?.data?.providers) ? section.data.providers : []
   const matches = providers.filter((p) => p && p.id === providerId)
@@ -37,7 +37,7 @@ export async function resolveProvider(env, providerId) {
 /** 表单的凭据、端点和协议成组读取。旧调用传来的身份字段只用于对照。 */
 export async function resolveModelProbe(env, body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'invalid_body', status: 400 }
-  if (Object.hasOwn(body, 'providerId') && (typeof body.providerId !== 'string' || !body.providerId.trim())) {
+  if (Object.hasOwn(body, 'providerId') && !isValidProviderId(body.providerId)) {
     return { error: 'invalid_provider_id', status: 400 }
   }
   if (body.providerId && !Object.hasOwn(body, 'apiKey')) {

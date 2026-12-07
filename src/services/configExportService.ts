@@ -18,6 +18,7 @@ import {
 import { diffPromptOverrides } from '../services/prompts/overrides'
 import { LEGACY_V2_PROMPT_CONFIG } from '../services/prompts/templates'
 import type { ProviderModel } from '../types/ai'
+import { extractLegacySecrets } from './configImportCredentials'
 
 /** 导出/导入的配置版本：1.0.0 = 旧的扁平模型列表；2.0.0 = 服务商化 */
 export const CONFIG_VERSION_V1 = '1.0.0'
@@ -68,6 +69,8 @@ export interface ImportPlan {
   ai: AIState
   /** providerId → 明文 apiKey（导入后需单独上传到服务端） */
   providerSecrets: Record<string, string | null>
+  /** 旧版或缺失 id 时由导入器合成的服务商 id（用于按作用域匹配已有服务商） */
+  legacyProviderIds?: string[]
   webdav: WebDAVConfig
   webdavPassword?: string | null
   processing?: Partial<ProcessingOptions>
@@ -230,7 +233,8 @@ export class ConfigExportService {
     return {
       version: CONFIG_VERSION_V1,
       ai: migrated.ai,
-      providerSecrets: Object.fromEntries(Object.entries(migrated.secretKeys).filter(([, key]) => !isSecretPlaceholder(key))),
+      providerSecrets: extractLegacySecrets(legacy, migrated.secretKeys, isSecretPlaceholder),
+      legacyProviderIds: migrated.ai.providers.map((p) => p.id),
       webdav: normalizeWebdav(webdavRaw),
       ...(webdavPassword !== undefined ? { webdavPassword } : {}),
       processing: rawConfig.processingOptions as Partial<ProcessingOptions> | undefined,

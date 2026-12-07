@@ -15,19 +15,25 @@ export function savedAuthProtocol(value: unknown) {
   return value === 'gemini' || value === 'anthropic' || value === 'ollama' ? value : 'openai'
 }
 
+export function isValidProviderId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128 &&
+    value === value.trim() && !hasAsciiControl(value)
+}
+
 export function normalizeCredentialBase(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const input = value.trim()
-  // 排除 URL 解析器会悄悄丢弃或重解释的字符和路径段。
+  // 排除 URL 解析器会悄悄丢弃或重解释的字符和路径段；先检查多重斜线再删最多一个尾斜线。
   const match = /^https?:\/\/([^/]+)(\/.*)?$/i.exec(input)
   if (!match || /[\s\\?#]/.test(input) || hasAsciiControl(input) || /[@%]/.test(match[1])) return null
-  const path = (match[2] ?? '').replace(/\/+$/, '')
-  if (/\/\/|%(?![\da-f]{2})|%(?:2f|5c|25|0[\da-f]|1[\da-f]|7f)/i.test(path)) return null
+  const rawPath = match[2] ?? ''
+  if (/\/\/|%(?![\da-f]{2})|%(?:2f|5c|25|0[\da-f]|1[\da-f]|7f)/i.test(rawPath)) return null
+  const path = rawPath.replace(/\/$/, '')
   if (path.split('/').some((part) => /^(?:\.|%2e){1,2}$/i.test(part))) return null
 
   try {
     const url = new URL(input)
-    return url.origin + url.pathname.replace(/\/+$/, '')
+    return url.origin + url.pathname.replace(/\/$/, '')
   } catch {
     return null
   }

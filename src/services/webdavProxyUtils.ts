@@ -238,9 +238,10 @@ export function resolveScopedDavReference(
   baseUrl: string,
   requestUrl: string,
   reference: string,
-  { allowQuery = false } = {},
+  { allowQuery = false, allowComma = false } = {},
 ): string | null {
-  if (!reference || reference.startsWith('//') || /[\\#, \p{Cc}]/u.test(reference)) return null
+  const forbidden = allowComma ? /[\\# \p{Cc}]/u : /[\\#, \p{Cc}]/u
+  if (!reference || reference.startsWith('//') || forbidden.test(reference)) return null
   if (!allowQuery && reference.includes('?')) return null
   try {
     const path = reference.split('?', 1)[0]

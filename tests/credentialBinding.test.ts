@@ -30,8 +30,8 @@ afterEach(() => {
 })
 
 describe('凭据作用域', () => {
-  it('归一端点的主机、默认端口和尾斜线，保留路径大小写和非默认端口', () => {
-    expect(normalizeCredentialBase(' HTTPS://PROVIDER.example:443/V1/// ')).toBe('https://provider.example/V1')
+  it('归一端点的主机、默认端口和单个尾斜线，保留路径大小写和非默认端口', () => {
+    expect(normalizeCredentialBase(' HTTPS://PROVIDER.example:443/V1/ ')).toBe('https://provider.example/V1')
     expect(normalizeCredentialBase('http://localhost:80/')).toBe('http://localhost')
     expect(normalizeCredentialBase('https://provider.example:8443/v1/')).toBe('https://provider.example:8443/v1')
   })
@@ -40,7 +40,7 @@ describe('凭据作用域', () => {
     'https://user:password@provider.example/v1', 'https://@provider.example/v1',
     'https://provider.example/v1?', 'https://provider.example/v1#', 'https:provider.example/v1',
     'https://provider.example/a/../v1', 'https://provider.example/%2e%2e/v1',
-    'https://provider.example/a//v1', 'https://provider.example/a%2Fv1', 'https://provider.example/a\\v1',
+    'https://provider.example/a//v1', 'https://provider.example/v1//', 'https://provider.example/a%2Fv1', 'https://provider.example/a\\v1',
   ])('拒绝身份信息或不明确的 URL：%s', (url) => {
     expect(normalizeCredentialBase(url)).toBeNull()
   })
@@ -72,7 +72,9 @@ describe.each(['KV', 'D1'])('%s 凭据条件写入', (backend) => {
     const before = await readSection(env, 'ai')
     for (const [status, code, entries] of [
       [422, 'duplicate_provider_id', [PROVIDER, PROVIDER]],
+      [422, 'invalid_provider_id', [{ ...PROVIDER, id: 'one ' }]],
       [422, 'invalid_credential_scope', [{ ...PROVIDER, baseUrl: `https://${NEW}@provider.example/` }]],
+      [422, 'invalid_credential_scope', [{ ...PROVIDER, baseUrl: 'https://provider.example/v1//' }]],
       ...[undefined, '', { hasSecret: false }].map((apiKey) => [422, 'credential_reentry_required', [{ ...PROVIDER, type: 'Gemini', apiKey }]]),
       [422, 'credential_reentry_required', [{ ...PROVIDER, baseUrl: 'https://provider.example/V1' }]],
       [409, 'conflict', [{ ...PROVIDER, baseUrl: 'https://second.example/v1', apiKey: NEW }]],

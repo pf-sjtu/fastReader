@@ -207,4 +207,56 @@ describe('配置导入', () => {
     expect(cleared).toMatchObject({ rev: 2, data: { username: 'imported' } })
     expect(cleared?.data).not.toHaveProperty('password')
   })
+
+  it('1.0.0 脱敏重导入按作用域沿用原服务商并保留密钥，显式 null 清除旧密钥，有歧义时拒保存', async () => {
+    const legacyRedacted = ConfigExportService.importConfig(stringify({ version: '1.0.0', config: {
+      aiConfigManager: { providers: [{ provider: 'openai', apiUrl: 'https://PROVIDER.example:443/v1/', apiKey: '${DEMO_KEY}', model: 'm' }] },
+      webdavConfig: { ...webdav, password: '${DEMO_DAV}' },
+    } }))
+    expect(await useConfigStore.getState().saveImportPlan(legacyRedacted)).toEqual({ success: true })
+    expect(await readSection(env, 'ai')).toMatchObject({ data: { providers: [{ id: provider.id, apiKey: OLD }] } })
+
+    const legacyClear = ConfigExportService.importConfig(JSON.stringify({ version: '1.0.0', config: {
+      aiConfigManager: { providers: [{ provider: 'openai', apiUrl: provider.baseUrl, apiKey: null, model: 'm' }] },
+      webdavConfig: { ...webdav, password: '${DEMO_DAV}' },
+    } }))
+    expect(await useConfigStore.getState().saveImportPlan(legacyClear)).toEqual({ success: true })
+    expect((await readSection(env, 'ai'))?.data.providers[0]).not.toHaveProperty('apiKey')
+
+    // 同一作用域有两条服务商时，旧版缺 id 导入无法唯一匹配 → 返回 credential_reentry_required
+    useAIConfigStore.getState().addProvider({ name: 'Dup', type: 'openai', baseUrl: provider.baseUrl, models: [] })
+    expect(await flushSection('ai')).toBe(true)
+    expect(await useConfigStore.getState().saveImportPlan(legacyRedacted)).toEqual({
+      success: false,
+      code: 'credential_reentry_required',
+    })
+  })
+})
+
+describe('AI 向导 422 失败回滚', () => {
+  it('收到 422 后选择丢弃，本地 store 保持失败前快照不残留坏配置', async () => {
+    const onOpenChange = vi.fn()
+    // 模拟另一设备已改端点且当前保存返回 422
+    intercept = (request) => request.method === 'PUT' && request.url.endsWith('/ai')
+      ? Promise.resolve(Response.json({ error: 'credential_reentry_required', section: 'ai', items: [{ index: 0 }] }, { status: 422 }))
+      : undefined
+    app = mount(<ProviderWizard open onOpenChange={onOpenChange} provider={useAIConfigStore.getState().ai.providers[0]}
+      catalog={{ status: 'ready', presets: [], degraded: false }} />)
+    typeInto(input('wizard-name'), 'Temp Failed Name')
+    const logs = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      click(button('common.save'))
+      await waitFor(() => expect(document.body.textContent).toContain(t('credentials.reentry')))
+      // 失败后 store 已立即回滚，不残留失败中的名称
+      expect(useAIConfigStore.getState().ai.providers[0].name).toBe(provider.name)
+      click(button('common.cancel'))
+      await waitFor(() => expect(document.body.textContent).toContain(t('aiProvider.discard')))
+      click(button('aiProvider.discard'))
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+      expect(useAIConfigStore.getState().ai.providers[0].name).toBe(provider.name)
+    } finally {
+      logs.mockRestore()
+      intercept = undefined
+    }
+  })
 })

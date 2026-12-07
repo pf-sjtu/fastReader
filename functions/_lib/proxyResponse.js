@@ -29,12 +29,23 @@ const DAV_XML_TYPES = new Set(['application/xml', 'text/xml'])
 const AI_RESPONSE_HEADERS = ['retry-after', 'x-request-id', 'openai-processing-ms', 'openai-version']
 const DAV_RESPONSE_HEADERS = ['etag', 'last-modified', 'dav', 'content-range', 'accept-ranges']
 
-function dataContentType(upstreamType, davMethod) {
+function safeParam(header, name, pattern) {
+  const match = new RegExp(`;\\s*${name}\\s*=\\s*(?:"([^"\\\\\\r\\n]+)"|([^;\\s\\r\\n]+))`, 'i').exec(header || '')
+  const raw = (match?.[1] ?? match?.[2] ?? '').trim()
+  return raw && pattern.test(raw) ? raw : null
+}
+
+function dataContentType(upstreamType, davMethod, status) {
   const mime = (upstreamType || '').split(';', 1)[0].trim().toLowerCase()
+  if (davMethod && status === 206 && mime === 'multipart/byteranges') {
+    const boundary = safeParam(upstreamType, 'boundary', /^[0-9A-Za-z'()+_,-./:=?]{1,70}$/)
+    return boundary ? `multipart/byteranges; boundary="${boundary}"` : BINARY
+  }
   if (davMethod === 'PROPFIND' && DAV_XML_TYPES.has(mime)) return mime
   if (!(davMethod ? DAV_TYPES : AI_TYPES).has(mime)) return BINARY
   if (mime.startsWith('text/') || mime === 'application/json' || mime.endsWith('ndjson')) {
-    return `${mime}; charset=utf-8`
+    const charset = davMethod && mime.startsWith('text/') ? safeParam(upstreamType, 'charset', /^[A-Za-z0-9._-]{1,40}$/) : null
+    return `${mime}; charset=${charset || 'utf-8'}`
   }
   return mime
 }
@@ -51,7 +62,7 @@ export function proxyDataResponse(upstream, cors, davMethod) {
       headers.set(key, value)
     }
   }
-  const contentType = dataContentType(upstream.headers.get('content-type'), davMethod)
+  const contentType = dataContentType(upstream.headers.get('content-type'), davMethod, upstream.status)
   headers.set('Content-Type', contentType)
   if (davMethod || contentType === BINARY) headers.set('Content-Disposition', 'attachment')
   return new Response(upstream.body, { status: upstream.status, headers })

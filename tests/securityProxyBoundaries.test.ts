@@ -352,6 +352,73 @@ describe('AI、DAV 与模型列表的公网目的地', () => {
     }
   })
 
+  it('DoH 使用兼容 Pages 默认日期的 manual 重定向并在遇到跳转时取消响应体拒绝', async () => {
+    const cancel = vi.fn(async () => {})
+    const seenRedirect: string[] = []
+    const getDns = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      seenRedirect.push(String(init?.redirect))
+      return { status: 302, ok: false, body: { cancel } } as unknown as Response
+    })
+    expect(await guardPublicUrl(base, { fetchImpl: getDns })).toEqual({ error: 'dns_failed' })
+    expect(seenRedirect).toEqual(['manual', 'manual'])
+    expect(cancel).toHaveBeenCalledTimes(2)
+  })
+
+  it('拒绝带 Content-Range 的局部 PUT，避免静默转成整文件覆盖', async () => {
+    const res = await handle('dav', {
+      method: 'PUT',
+      headers: { 'Content-Range': 'bytes 2-3/*', 'Content-Length': '2' },
+      body: 'ab',
+    })
+    expect(res.status).toBe(501)
+    expectIsolation(res)
+    expect(await res.text()).toBe('partial_put_not_supported')
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it('DAV 多段 206 保留校验后的 multipart/byteranges boundary，文本保留合法 charset，Location 允许合法逗号', async () => {
+    upstream.mockResolvedValueOnce(new Response('--d\r\nContent-Range: bytes 0-0/10\r\n\r\na\r\n--d--', {
+      status: 206,
+      headers: { 'Content-Type': 'multipart/byteranges; boundary=d' },
+    }))
+    const multi = await handle('dav', { headers: { Range: 'bytes=0-0,9-9' } })
+    expect(multi.status).toBe(206)
+    expectIsolation(multi)
+    expect(multi.headers.get('content-type')).toBe('multipart/byteranges; boundary="d"')
+    expect(multi.headers.get('content-disposition')).toBe('attachment')
+
+    upstream.mockResolvedValueOnce(new Response(new Uint8Array([0xff, 0xfe, 0x41, 0x00]), {
+      status: 200,
+      headers: { 'Content-Type': 'text/plain; charset=utf-16le' },
+    }))
+    const utf16 = await handle('dav')
+    expectIsolation(utf16)
+    expect(utf16.headers.get('content-type')).toBe('text/plain; charset=utf-16le')
+
+    upstream.mockResolvedValueOnce(new Response(null, {
+      status: 201,
+      headers: { Location: '/dav/Books/report,final.md' },
+    }))
+    const created = await handle('dav', { method: 'PUT', body: 'ok', headers: { 'Content-Length': '2' } })
+    expect(created.status).toBe(201)
+    expect(created.headers.get('location')).toBe('https://data.example.com:8443/dav/Books/report,final.md')
+  })
+
+  it('代理路径下未捕获异常仍由中间件返回带五个隔离头的 500 JSON', async () => {
+    const token = await createSessionToken(env)
+    const crashing = vi.fn(async () => { throw new Error('kv boom') })
+    for (const path of ['/api/ai/', '/api/dav', '/api/providers/models', '/api/fetch-page']) {
+      const res = await middleware({
+        request: new Request(app + path, { headers: { Cookie: `fr_session=${token}` } }),
+        env,
+        next: crashing,
+      })
+      expect(res.status).toBe(500)
+      expectIsolation(res)
+      expect(await res.json()).toEqual({ error: 'internal_error' })
+    }
+  })
+
   it('DoH 支持独立注入，拒绝重绑定别名与截断答案', async () => {
     const getDns = (response: unknown) => vi.fn(async () => Response.json(response))
     expect(await guardPublicUrl(base, { fetchImpl: getDns({

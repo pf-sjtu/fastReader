@@ -6,17 +6,17 @@ DAV 出站先盘点项目用到的方法。继续支持的复合操作逐一验�
 
 ## 响应与客户端兼容
 
-Pages 的静态 `_headers` 适用于静态资源。AI、DAV、模型列表和网页导入由 Functions 强制设置 `default-src 'none'; sandbox`、`nosniff`、`DENY`、`Cross-Origin-Resource-Policy: same-origin` 和 `Cache-Control: no-store`，中间件覆盖会话拒绝等响应。CORP 限制跨源 `no-cors` 载入，现有 CORS 读取仍由接口的 CORS 头决定。 [Cloudflare Pages 响应头](https://developers.cloudflare.com/pages/configuration/headers/)
+Pages 的静态 `_headers` 适用于静态资源。AI、DAV、模型列表和网页导入由 Functions 强制设置 `default-src 'none'; sandbox`、`nosniff`、`DENY`、`Cross-Origin-Resource-Policy: same-origin` 和 `Cache-Control: no-store`，中间件覆盖会话拒绝及未捕获异常响应。CORP 限制跨源 `no-cors` 载入；会话 Cookie 为 `SameSite=Strict` 且接口不返回 `Access-Control-Allow-Credentials`，因此 `ALLOWED_ORIGINS` 仅覆盖预检与非凭据 CORS 校验，不打通跨源登录态读取。 [Cloudflare Pages 响应头](https://developers.cloudflare.com/pages/configuration/headers/)
 
 AI 白名单保留 JSON、SSE、普通文本和二进制等数据类型，其他类型按二进制附件交付。上游响应体原样流式传给客户端，保留 `Retry-After` 和 `x-ratelimit-*`。模型列表由 Functions 重建 JSON。网页导入的 HTML 仍以附件交付，浏览器导入器继续按字节读取并提取正文。
 
-DAV 响应均带附件语义。仅 `PROPFIND` 保留目录 XML 媒体类型。DAV 文件下载使用字节流、`arrayBuffer()` 或 `text()`，PDF 和 EPUB 按书名及字节进入各自解析器，MD、TXT、JSON 和产物信封由调用方解析。封面由书籍字节提取，再走独立的封面接口。保留范围和条件读写需要的长度、范围、ETag 与修改时间，上游编码已由 Fetch 解码时丢弃压缩长度。
+DAV 响应均带附件语义。仅 `PROPFIND` 保留目录 XML 媒体类型；`206` 多段响应保留经校验 `boundary` 的 `multipart/byteranges`；允许的 DAV 文本数据类型保留经校验的上游 `charset`。DAV 文件下载使用字节流、`arrayBuffer()` 或 `text()`，PDF 和 EPUB 按书名及字节进入各自解析器，MD、TXT、JSON 和产物信封由调用方解析。封面由书籍字节提取，再走独立的封面接口。保留范围和条件读写需要的长度、范围、ETag 与修改时间，上游编码已由 Fetch 解码时丢弃压缩长度。
 
 ## DAV 方法和资源引用
 
 `src/services/webdavService.ts` 和 `src/services/webdav/` 的直接请求与 `webdav` 库调用使用 `GET`、`PROPFIND`、`PUT`、`DELETE`、`MKCOL`。`OPTIONS` 在代理本地处理，`HEAD` 和 `MOVE` 保留为已有文档列出的兼容入口。已盘点 `src/`、`functions/` 以及库调用，`POST` 和 `COPY` 无一方调用或具体兼容约定，代理返回 405。CLI 的 DAV 客户端直接连接上游。
 
-按方法转发条件头、缓存指令和对应的内容、深度、范围或覆盖选项。使用 DAV `If` 的请求整体拒绝，避免丢失客户端前置条件。必需的 `MOVE Destination` 接受同作用域的完整 URL、以上游源为根的路径和以当前请求 URI 为基准的相对路径。资源引用逐段验证后转为标准 URL，禁止父级段、二次编码和解码后改变路径层级的地址。同源且同 base 的跳转最多跟随一次，每次重新解析。无法重放的流式 PUT 遇到跳转时返回明确错误。
+按方法转发条件头、缓存指令和对应的内容、深度、范围或覆盖选项。使用 DAV `If` 的请求整体拒绝，避免丢失客户端前置条件；带 `Content-Range` 的局部 PUT 明确返回 501 拒绝，避免剥离范围头后变成整文件覆盖。必需的 `MOVE Destination` 接受同作用域的完整 URL、以上游源为根的路径和以当前请求 URI 为基准的相对路径（禁止逗号防重复头拼接）；`Location` 校验放行合法路径逗号。资源引用逐段验证后转为标准 URL，禁止父级段、二次编码和解码后改变路径层级的地址。同源且同 base 的跳转最多跟随一次，每次重新解析。无法重放的流式 PUT 遇到跳转时返回明确错误。
 
 ## 公网预检与平台边界
 

@@ -105,5 +105,9 @@ async function handleRequest(context) {
 }
 
 export async function onRequest(context) {
-  return isolateProxyResponse(await handleRequest(context))
+  try {
+    return isolateProxyResponse(await handleRequest(context))
+  } catch {
+    return isolateProxyResponse(jsonResponse({ error: 'internal_error' }, 500))
+  }
 }

@@ -18,7 +18,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import type { ProviderEntry, ProviderModel } from '../../../types/ai'
-import { useAIConfigStore } from '../../../stores/ai-config'
+import { restoreAIState, snapshotAIState, useAIConfigStore } from '../../../stores/ai-config'
 import { sameProviderScope } from '../../../services/shared/credentialScope'
 import { flushSection, useSyncStatusStore } from '../../../services/shared/sharedState'
 import type { CatalogState } from './useCatalog'
@@ -187,13 +187,13 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
       })(),
     }
 
+    const before = snapshotAIState()
     let id: string
     if (savedId && store.getProvider(savedId)) {
       id = savedId
       store.updateProvider(id, { ...fields, catalogId: draft.catalogId, models })
     } else {
       id = store.addProvider({ ...fields, models })
-      setSavedId(id)
     }
 
     const apiKey = draft.apiKey.trim()
@@ -205,7 +205,11 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
     const saved = await flushSection('ai').catch(() => false)
     setSaving(false)
     setSaveFailed(!saved)
-    if (!saved) return
+    if (!saved) {
+      restoreAIState(before)
+      return
+    }
+    setSavedId(id)
     toast.success(isEdit ? t('aiProvider.updated') : t('aiProvider.created'))
     onOpenChange(false)
     // 模型列表交给自动同步：用户不必在向导里逐个勾选

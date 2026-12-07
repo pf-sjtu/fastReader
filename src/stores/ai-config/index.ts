@@ -359,6 +359,17 @@ registerSection<AIStateWire>(
   { autoWrite: false }
 )
 
+/** 保存前快照与失败回滚（不触发 markDirty，避免失败向导残留本地配置） */
+export function snapshotAIState() {
+  return { ai: structuredClone(useAIConfigStore.getState().ai), pending: new Map(pendingSecrets) }
+}
+
+export function restoreAIState(snapshot: ReturnType<typeof snapshotAIState>): void {
+  pendingSecrets.clear()
+  for (const [id, secret] of snapshot.pending.entries()) pendingSecrets.set(id, secret)
+  useAIConfigStore.setState(withDerived(snapshot.ai))
+}
+
 /** 当前内存里待提交的明文密钥快照（导出「包含密钥」时使用） */
 export function getPendingSecrets(): Record<string, string> {
   const out: Record<string, string> = {}

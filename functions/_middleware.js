@@ -64,10 +64,17 @@ export async function onRequest(context) {
     })
   }
 
-  const response = await next()
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: securityHeaders(response.headers, proxyData),
-  })
+  try {
+    const response = await next()
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: securityHeaders(response.headers, proxyData),
+    })
+  } catch (error) {
+    if (!proxyData) throw error
+    return jsonResponse({ error: 'internal_error' }, 500, {
+      ...Object.fromEntries(securityHeaders({ 'Cache-Control': 'no-store' }, true)),
+    })
+  }
 }

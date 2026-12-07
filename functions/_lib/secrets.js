@@ -4,7 +4,7 @@
 //   字符串                        → 覆盖
 //   null                          → 删除
 
-import { normalizeAuthProtocol, normalizeCredentialBase, normalizeDavUsername, sameProviderScope, sameWebdavScope } from '../../src/services/shared/credentialScope'
+import { isValidProviderId, normalizeAuthProtocol, normalizeCredentialBase, normalizeDavUsername, sameProviderScope, sameWebdavScope } from '../../src/services/shared/credentialScope'
 
 export const SECRET_FIELD_NAMES = ['apiKey', 'password']
 
@@ -121,20 +121,21 @@ function bindProviders(incoming, existing) {
   }
   const reentry = []
   const providers = incoming.providers.map((provider, index) => {
-    if (typeof provider?.id !== 'string' || !provider.id.trim()) {
+    if (!isValidProviderId(provider?.id)) {
       throw new CredentialBindingError('invalid_provider_id', [{ index }])
     }
     if (ids.has(provider.id)) throw new CredentialBindingError('duplicate_provider_id', [{ index }])
     ids.add(provider.id)
     const type = normalizeAuthProtocol(provider.type === undefined ? 'openai' : provider.type)
-    if (!type || !normalizeCredentialBase(provider.baseUrl)) {
+    const baseUrl = normalizeCredentialBase(provider.baseUrl)
+    if (!type || !baseUrl) {
       throw new CredentialBindingError('invalid_credential_scope', [{ index }])
     }
     const old = previous.get(provider.id)
     if (!replacesSecret(provider.apiKey) && (old === null || (
-      hasSecret(old?.apiKey) && !sameProviderScope(old, provider)
+      hasSecret(old?.apiKey) && !sameProviderScope(old, { ...provider, type, baseUrl })
     ))) reentry.push({ index })
-    return mergeNode({ ...provider, type }, old)
+    return mergeNode({ ...provider, type, baseUrl }, old)
   })
   if (reentry.length) throw new CredentialBindingError('credential_reentry_required', reentry)
   return { ...mergeSecrets({ ...incoming, providers: [] }, existing), providers }
@@ -157,5 +158,6 @@ export function mergeSectionSecrets(section, incoming, existing) {
   if ((!url && (!emptyUrl || hasSecret(incoming.password))) || normalizeDavUsername(incoming.username ?? '') === null) {
     throw new CredentialBindingError('invalid_credential_scope', [{ field: 'password' }])
   }
-  return mergeSecrets(incoming, existing)
+  const next = url ? { ...incoming, serverUrl: url } : incoming
+  return mergeSecrets(next, existing)
 }

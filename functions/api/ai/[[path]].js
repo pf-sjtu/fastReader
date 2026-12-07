@@ -10,6 +10,7 @@ import {
 } from '../../_lib/origin.js'
 import { checkProxyRate } from '../../_lib/rateLimit.js'
 import { authHeadersForProtocol, resolveProvider } from '../../_lib/upstream.js'
+import { normalizeCredentialBase } from '../../../src/services/shared/credentialScope'
 import { checkEgressUrl, guardPublicUrl } from '../../_lib/pageGuard.js'
 import { isFetchRedirect, isolateProxyResponse, proxyDataResponse } from '../../_lib/proxyResponse.js'
 
@@ -86,11 +87,12 @@ async function handleRequest(context) {
   if (!provider) {
     return errorResponse('Unknown provider', 400, cors, 'unknown_provider')
   }
-  if (checkEgressUrl(provider.baseUrl).error) {
+  const baseUrl = normalizeCredentialBase(provider.baseUrl)
+  if (!baseUrl || checkEgressUrl(baseUrl).error) {
     return errorResponse('Invalid upstream base URL', 400, cors, 'invalid_upstream_base')
   }
 
-  const upstreamUrl = resolveScopedUpstreamUrl(provider.baseUrl, path)
+  const upstreamUrl = resolveScopedUpstreamUrl(baseUrl, path)
   if (!upstreamUrl) {
     return errorResponse('Invalid upstream path', 400, cors, 'invalid_upstream_path')
   }
@@ -128,5 +130,9 @@ async function handleRequest(context) {
 }
 
 export async function onRequest(context) {
-  return isolateProxyResponse(await handleRequest(context))
+  try {
+    return isolateProxyResponse(await handleRequest(context))
+  } catch {
+    return isolateProxyResponse(errorResponse('Internal error', 500, {}, 'internal_error'))
+  }
 }
