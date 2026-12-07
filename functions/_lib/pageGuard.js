@@ -1,27 +1,30 @@
-// /api/fetch-page 的上游地址守卫（防 SSRF）。
-// 字面量层复用 DAV 代理的 isBlockedUpstreamHostname，再补三层：
+// AI、DAV、模型探测与网页导入共用的公网目的地检查。
+// 字面量层复用 isBlockedUpstreamHostname，再补三层：
 // 1) 额外保留网段（文档/基准测试网段、NAT64 / 6to4 / Teredo 这类把 IPv4 嵌进 IPv6 的前缀）；
 // 2) 单标签主机名与常见「把任意 IP 写进域名」的回环/重绑定服务（nip.io 等）；
 // 3) 经 DNS-over-HTTPS 解析 A/AAAA，任一结果落在禁用网段就拒绝（挡解析到私网的公网域名）。
-// 第 3 层仍有 TOCTOU：解析与真正连接之间低 TTL 记录可以换值；Workers 出站本身不进内网，
-// 这里是纵深防御，不是唯一屏障。
+// DoH 与 fetch 的连接解析彼此独立，低 TTL 记录可在两者之间改变。
 import { isBlockedUpstreamHostname } from '../../src/services/webdavProxyUtils'
 
 const DOH_ENDPOINT = 'https://cloudflare-dns.com/dns-query'
 
 // 把任意 IP 编进域名的公共服务：a-10-0-0-1.nip.io → 10.0.0.1
 // rbndr.us / 1u.ms：TTL=0、每次随机回公网或私网的重绑定测试服务（DoH 校验与真正连接之间会换值）
-const REBIND_SUFFIXES = ['nip.io', 'sslip.io', 'xip.io', 'localtest.me', 'lvh.me', 'traefik.me', 'local.gd', 'vcap.me', 'lacolhost.com', 'rbndr.us', '1u.ms']
+const REBIND_SUFFIXES = ['nip.io', 'sslip.io', 'xip.io', 'localtest.me', 'lvh.me', 'traefik.me', 'local.gd', 'vcap.me', 'lacolhost.com', 'rbndr.us', '1u.ms', 'home.arpa', 'onion', 'test', 'invalid']
+const DNS_TIMEOUT_MS = 5000
 
 function ipv4Parts(h) {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
-  return m ? m.slice(1).map(Number) : null
+  if (!m) return null
+  const parts = m.slice(1).map(Number)
+  return parts.every((n) => n <= 255) ? parts : null
 }
 
 /** isBlockedUpstreamHostname 之外的 IPv4 保留网段 */
 function isExtraReservedIpv4(p) {
   const [a, b, c] = p
   if (a === 192 && b === 0 && (c === 0 || c === 2)) return true // 192.0.0.0/24 协议分配、192.0.2.0/24 文档
+  if (a === 192 && b === 88 && c === 99) return true // 6to4 中继
   if (a === 198 && (b === 18 || b === 19)) return true // 198.18.0.0/15 基准测试
   if (a === 198 && b === 51 && c === 100) return true // 文档
   if (a === 203 && b === 0 && c === 113) return true // 文档
@@ -50,12 +53,11 @@ function expandIpv6(ip) {
 function isExtraReservedIpv6(ip) {
   const g = expandIpv6(ip)
   if (!g) return true
-  if (g.slice(0, 4).every((n) => n === 0) && g[4] === 0xffff && g[5] === 0) return true // ::ffff:0:0:0/96 SIIT
-  if (g[0] === 0x100 && g.slice(1, 4).every((n) => n === 0)) return true // 100::/64 discard
-  if (g[0] === 0x64 && g[1] === 0xff9b) return true // 64:ff9b::/96 与 64:ff9b:1::/48 NAT64
+  if ((g[0] & 0xe000) !== 0x2000) return true // 公网单播之外，含 discard、SIIT、NAT64
   if (g[0] === 0x2002) return true // 6to4
-  if (g[0] === 0x2001 && g[1] === 0) return true // Teredo
+  if (g[0] === 0x2001 && g[1] < 0x200) return true // IETF 特殊用途，含 Teredo
   if (g[0] === 0x2001 && g[1] === 0x0db8) return true // 文档
+  if (g[0] === 0x3fff && g[1] < 0x1000) return true // 3fff::/20 文档
   return false
 }
 
@@ -77,26 +79,34 @@ export function isBlockedPageHost(hostname) {
   const p = ipv4Parts(h)
   if (p) return isExtraReservedIpv4(p)
   if (!h.includes('.')) return true // 单标签名会走内网搜索域
+  if (h.length > 253 || !h.split('.').every((label) => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/.test(label))) return true
   return REBIND_SUFFIXES.some((s) => h === s || h.endsWith(`.${s}`))
 }
 
 /**
  * 校验一个待抓取的 URL。通过返回规范化后的 URL 字符串，否则返回 { error }。
- * 规则：https、端口 443 或缺省、无用户名密码、主机名不在禁用范围。
+ * 网页导入仅用 443；AI 与 DAV 保留用户配置的 HTTPS 端口。
  */
-export function checkPageUrl(raw) {
+export function checkEgressUrl(raw, httpsPortOnly = false) {
+  const text = String(raw || '').trim()
   let url
   try {
-    url = new URL(String(raw || ''))
+    url = new URL(text)
   } catch {
     return { error: 'invalid_url' }
   }
   if (url.protocol !== 'https:') return { error: 'https_only' }
-  if (url.port && url.port !== '443') return { error: 'port_not_allowed' }
-  if (url.username || url.password) return { error: 'credentials_not_allowed' }
+  const authority = /^https:\/\/([^/\\?#]+)/i.exec(text)?.[1]
+  if (!authority) return { error: 'invalid_url' }
+  if (httpsPortOnly && url.port) return { error: 'port_not_allowed' }
+  if (authority.includes('@') || url.username || url.password) return { error: 'credentials_not_allowed' }
   if (isBlockedPageHost(url.hostname)) return { error: 'host_not_allowed' }
   url.hash = ''
   return { url: url.toString() }
+}
+
+export function checkPageUrl(raw) {
+  return checkEgressUrl(raw, true)
 }
 
 /** 是否 IP 字面量（无需 DNS） */
@@ -108,22 +118,38 @@ function isIpLiteral(hostname) {
  * 经 DoH 解析 A / AAAA，任一记录禁用即返回 false；解析失败按不通过处理（fail-closed）。
  * fetchImpl 由调用方注入，便于测试。
  */
-export async function resolvesToPublic(hostname, fetchImpl, signal) {
-  if (isIpLiteral(hostname)) return true // 字面量已在 isBlockedPageHost 判过
+export async function resolvesToPublic(hostname, fetchImpl = fetch, signal = AbortSignal.timeout(DNS_TIMEOUT_MS)) {
+  if (isBlockedPageHost(hostname)) return false
+  if (isIpLiteral(hostname)) return true
   const lookups = ['A', 'AAAA'].map(async (type) => {
     const res = await fetchImpl(`${DOH_ENDPOINT}?name=${encodeURIComponent(hostname)}&type=${type}`, {
       headers: { accept: 'application/dns-json' },
+      redirect: 'error',
+      cache: 'no-store',
       signal,
     })
     if (!res.ok) throw new Error('dns_failed')
     const body = await res.json()
-    // Status 3 = NXDOMAIN；其它非 0 视为失败
     if (body.Status !== 0 && body.Status !== 3) throw new Error('dns_failed')
-    return (Array.isArray(body.Answer) ? body.Answer : [])
-      .filter((a) => a && (a.type === 1 || a.type === 28))
-      .map((a) => String(a.data))
+    if (body.TC || (body.Answer !== undefined && !Array.isArray(body.Answer))) throw new Error('dns_failed')
+    return { status: body.Status, answers: body.Answer ?? [] }
   })
-  const ips = (await Promise.all(lookups)).flat()
-  if (ips.length === 0) return false
-  return ips.every((ip) => !isBlockedIp(ip))
+  const results = await Promise.all(lookups)
+  const answers = results.flatMap((result) => result.answers)
+  if (answers.some((a) => a?.type === 5 && isBlockedPageHost(a.data))) return false
+  const isAddress = (a) => a?.type === 1 || a?.type === 28
+  if (!results.some(({ status, answers }) => status === 0 && answers.some(isAddress))) return false
+  return answers.filter(isAddress).every(({ data }) => !isBlockedIp(data))
+}
+
+/** 地址预检通过才交给调用方发起手动跳转模式的请求。 */
+export async function guardPublicUrl(raw, { fetchImpl = fetch, signal, httpsPortOnly = false } = {}) {
+  const checked = checkEgressUrl(raw, httpsPortOnly)
+  if (checked.error) return checked
+  try {
+    if (await resolvesToPublic(new URL(checked.url).hostname, fetchImpl, signal)) return checked
+    return { error: 'host_not_allowed' }
+  } catch {
+    return { error: signal?.aborted ? 'timeout' : 'dns_failed' }
+  }
 }

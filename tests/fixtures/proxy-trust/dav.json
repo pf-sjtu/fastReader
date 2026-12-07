@@ -1,0 +1,20 @@
+{
+  "validDestinations": [
+    { "value": "新书.md", "path": "/dav/Books/%E6%96%B0%E4%B9%A6.md" },
+    { "value": "./next.md", "path": "/dav/Books/next.md" },
+    { "value": "%E6%96%B0%E4%B9%A6%20%281%29.md", "path": "/dav/Books/%E6%96%B0%E4%B9%A6%20%281%29.md" },
+    { "value": "/dav/%E6%96%87%E6%A1%A3/next.md", "path": "/dav/%E6%96%87%E6%A1%A3/next.md" },
+    { "value": "https://data.example.com:8443/dav/Books/new.md", "path": "/dav/Books/new.md" },
+    { "value": "/dav/Books/100%25.md", "path": "/dav/Books/100%25.md" }
+  ],
+  "invalidDestinations": [
+    "", "https://other.example.com:8443/dav/a.md", "/outside.md", "/dav-backup/a.md",
+    "../outside.md", "/dav/../dav/a.md", "/dav/%2e%2e/a.md", "/dav/%252e%252e/a.md",
+    "/dav/Books%2Fa.md", "/dav/Books%5Ca.md", "/dav/a%00.md", "/dav/%ZZ.md",
+    "//data.example.com:8443/dav/a.md", "http://data.example.com:8443/dav/a.md",
+    "https://data.example.com/dav/a.md", "https://name@data.example.com:8443/dav/a.md",
+    "https://@data.example.com:8443/dav/a.md", "/dav/a.md?path=/outside", "/dav/a.md#fragment",
+    "/dav/a.md, /dav/b.md"
+  ],
+  "multistatus": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/dav/Books/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/dav/Books/%E6%96%B0%E4%B9%A6.epub</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontenttype>application/epub+zip</d:getcontenttype><d:getcontentlength>42</d:getcontentlength><d:getetag>&quot;v2&quot;</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
+}

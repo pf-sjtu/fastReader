@@ -272,6 +272,6 @@ git push -u origin HEAD
 ## WebDAV CORS 代理
 - 前端 WebDAV 请求走同源 `/api/dav`，只传路径（`X-WebDAV-Path`）
 - **上游 base（serverUrl）与凭据从共享状态 `state:webdav` 取**，客户端自带的 `Authorization` / `X-WebDAV-Base` 一律丢弃
-- 代理必须校验 Origin 白名单与 https base URL，最终上游 URL 必须与 base 同源且在其路径下；代理自身错误带 `X-Proxy-Error: 1`
+- 代理校验 Origin、公网 HTTPS 与 DoH A/AAAA，DAV 请求路径、MOVE Destination 和跳转都限定在上游 base 内；代理自身错误带 `X-Proxy-Error: 1`
 - 客户端侧 `webdavService` 因此不再拼 Basic Auth，也不再需要明文密码
-- CSP 在 `public/_headers`；connect-src 不收窄到具体主机（用户自定义 AI 服务商）
+- 静态 CSP 在 `public/_headers`，Functions 代理数据通过 `proxyResponse.js` 单独隔离。DAV 方法、请求头和出站边界见 `docs/webdav-proxy.md`。

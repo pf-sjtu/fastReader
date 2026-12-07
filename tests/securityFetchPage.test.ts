@@ -198,6 +198,13 @@ describe('重定向', () => {
     pages['https://example.com/a'] = () => new Response(null, { status: 301, headers: { location: 'http://example.com/b' } })
     expect((await call('https://example.com/a')).status).toBe(400)
   })
+  it('重定向的空用户信息在 URL 规范化前拒绝', async () => {
+    pages['https://example.com/a'] = () => new Response(null, { status: 302, headers: { location: 'https://@example.com/b' } })
+    const res = await call('https://example.com/a')
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ error: 'credentials_not_allowed' })
+    expect(pageCalls()).toEqual(['https://example.com/a'])
+  })
   it('相对 Location 正常跟随，返回最终地址', async () => {
     pages['https://example.com/a'] = () => new Response(null, { status: 302, headers: { location: '/b' } })
     pages['https://example.com/b'] = () => html('<p>b</p>')

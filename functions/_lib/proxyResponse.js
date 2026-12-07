@@ -1,0 +1,62 @@
+// Pages 的静态 _headers 不会作用于 Functions 响应。
+export function isolateProxyHeaders(headers) {
+  const out = new Headers(headers)
+  out.set('Content-Security-Policy', "default-src 'none'; sandbox")
+  out.set('X-Content-Type-Options', 'nosniff')
+  out.set('X-Frame-Options', 'DENY')
+  out.set('Cross-Origin-Resource-Policy', 'same-origin')
+  out.set('Cache-Control', 'no-store')
+  return out
+}
+
+export function isolateProxyResponse(response) {
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: isolateProxyHeaders(response.headers),
+  })
+}
+
+const BINARY = 'application/octet-stream'
+const AI_TYPES = new Set([
+  'application/json', 'application/x-ndjson', 'application/ndjson', 'text/event-stream', 'text/plain', BINARY,
+])
+const DAV_TYPES = new Set([
+  ...AI_TYPES, 'application/pdf', 'application/zip', 'application/epub+zip', 'application/gzip',
+  'text/markdown', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp',
+])
+const DAV_XML_TYPES = new Set(['application/xml', 'text/xml'])
+const AI_RESPONSE_HEADERS = ['retry-after', 'x-request-id', 'openai-processing-ms', 'openai-version']
+const DAV_RESPONSE_HEADERS = ['etag', 'last-modified', 'dav', 'content-range', 'accept-ranges']
+
+function dataContentType(upstreamType, davMethod) {
+  const mime = (upstreamType || '').split(';', 1)[0].trim().toLowerCase()
+  if (davMethod === 'PROPFIND' && DAV_XML_TYPES.has(mime)) return mime
+  if (!(davMethod ? DAV_TYPES : AI_TYPES).has(mime)) return BINARY
+  if (mime.startsWith('text/') || mime === 'application/json' || mime.endsWith('ndjson')) {
+    return `${mime}; charset=utf-8`
+  }
+  return mime
+}
+
+/** 只复制允许的协议元数据，保持原始数据流。 */
+export function proxyDataResponse(upstream, cors, davMethod) {
+  const headers = new Headers(cors)
+  const encoding = upstream.headers.get('content-encoding')?.trim().toLowerCase()
+  const allow = davMethod ? DAV_RESPONSE_HEADERS : AI_RESPONSE_HEADERS
+  for (const [key, value] of upstream.headers) {
+    // fetch 已解码正文时，上游 Content-Length 是压缩后的长度。
+    if (allow.includes(key) || (key === 'content-length' && (!encoding || encoding === 'identity'))
+      || (!davMethod && key.startsWith('x-ratelimit-'))) {
+      headers.set(key, value)
+    }
+  }
+  const contentType = dataContentType(upstream.headers.get('content-type'), davMethod)
+  headers.set('Content-Type', contentType)
+  if (davMethod || contentType === BINARY) headers.set('Content-Disposition', 'attachment')
+  return new Response(upstream.body, { status: upstream.status, headers })
+}
+
+export function isFetchRedirect(status) {
+  return [301, 302, 303, 307, 308].includes(status)
+}

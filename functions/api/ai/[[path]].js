@@ -1,9 +1,6 @@
 // AI 同源代理：上游 base 与凭据一律取自服务端共享配置（按 X-Provider-Id 定位），
 // 不接受客户端指定的任意 base，也不接受客户端自带的鉴权头。
-import {
-  isValidUpstreamBase,
-  resolveScopedUpstreamUrl,
-} from '../../../src/services/webdavProxyUtils'
+import { resolveScopedUpstreamUrl } from '../../../src/services/webdavProxyUtils'
 import {
   getAllowedOrigins,
   isAllowedOrigin,
@@ -13,6 +10,8 @@ import {
 } from '../../_lib/origin.js'
 import { checkProxyRate } from '../../_lib/rateLimit.js'
 import { authHeadersForProtocol, resolveProvider } from '../../_lib/upstream.js'
+import { checkEgressUrl, guardPublicUrl } from '../../_lib/pageGuard.js'
+import { isFetchRedirect, isolateProxyResponse, proxyDataResponse } from '../../_lib/proxyResponse.js'
 
 const ALLOWED_METHODS = ['OPTIONS', 'POST', 'GET']
 
@@ -41,35 +40,6 @@ function filterRequestHeaders(headers) {
   return upstreamHeaders
 }
 
-// 只回传客户端真正需要的头：上游的 set-cookie / location / 内部头一律不外泄
-const RESPONSE_HEADER_ALLOWLIST = [
-  'content-type',
-  'content-length',
-  'cache-control',
-  'retry-after',
-  'x-request-id',
-  'openai-processing-ms',
-  'openai-version',
-]
-
-function filterResponseHeaders(headers) {
-  const out = new Headers()
-  const encoding = (headers.get('content-encoding') || '').trim().toLowerCase()
-  const bodyTransformed = encoding !== '' && encoding !== 'identity'
-  headers.forEach((value, key) => {
-    const lower = key.toLowerCase()
-    if (!RESPONSE_HEADER_ALLOWLIST.includes(lower)) return
-    // fetch 已解码正文，长度头是压缩后的 → 保留会截断
-    if (lower === 'content-length' && bodyTransformed) return
-    // 限流相关头统一透传（x-ratelimit-* 不在上面列表里，单独放行）
-    out.set(key, value)
-  })
-  headers.forEach((value, key) => {
-    if (key.toLowerCase().startsWith('x-ratelimit-')) out.set(key, value)
-  })
-  return out
-}
-
 function errorResponse(message, status, cors, code) {
   const headers = { ...cors }
   if (code) headers['X-Proxy-Error'] = '1'
@@ -79,7 +49,7 @@ function errorResponse(message, status, cors, code) {
   })
 }
 
-export async function onRequest(context) {
+async function handleRequest(context) {
   const { request, env } = context
   const origin = request.headers.get('Origin') || ''
   const requestOrigin = request.headers.get('X-Request-Origin') || ''
@@ -116,13 +86,17 @@ export async function onRequest(context) {
   if (!provider) {
     return errorResponse('Unknown provider', 400, cors, 'unknown_provider')
   }
-  if (!isValidUpstreamBase(provider.baseUrl)) {
+  if (checkEgressUrl(provider.baseUrl).error) {
     return errorResponse('Invalid upstream base URL', 400, cors, 'invalid_upstream_base')
   }
 
   const upstreamUrl = resolveScopedUpstreamUrl(provider.baseUrl, path)
   if (!upstreamUrl) {
     return errorResponse('Invalid upstream path', 400, cors, 'invalid_upstream_path')
+  }
+  const checked = await guardPublicUrl(upstreamUrl)
+  if (checked.error) {
+    return errorResponse('Upstream destination rejected', checked.error === 'dns_failed' ? 502 : 403, cors, checked.error)
   }
 
   const upstreamHeaders = filterRequestHeaders(request.headers)
@@ -131,11 +105,12 @@ export async function onRequest(context) {
   }
 
   const bodyBuffer = request.body ? await request.arrayBuffer() : null
-  const upstreamRequest = new Request(upstreamUrl, {
+  const upstreamRequest = new Request(checked.url, {
     method: request.method,
     headers: upstreamHeaders,
     body: bodyBuffer,
     redirect: 'manual',
+    cache: 'no-store',
   })
 
   let response
@@ -145,8 +120,13 @@ export async function onRequest(context) {
     return errorResponse('Upstream unreachable', 502, cors, 'upstream_unreachable')
   }
 
-  const responseHeaders = filterResponseHeaders(response.headers)
-  Object.entries(cors).forEach(([key, value]) => responseHeaders.set(key, value))
+  if (isFetchRedirect(response.status)) {
+    await response.body?.cancel().catch(() => {})
+    return errorResponse('Upstream redirect not allowed', 502, cors, 'upstream_redirect_not_allowed')
+  }
+  return proxyDataResponse(response, cors)
+}
 
-  return new Response(response.body, { status: response.status, headers: responseHeaders })
+export async function onRequest(context) {
+  return isolateProxyResponse(await handleRequest(context))
 }

@@ -7,7 +7,9 @@
 // Ollama 在本机（http://localhost:11434），服务端不可达 → 返回 ollama_use_direct，由浏览器直连。
 import { jsonResponse } from '../../_lib/origin.js'
 import { authHeadersForProtocol, resolveProvider } from '../../_lib/upstream.js'
-import { isValidUpstreamBase } from '../../../src/services/webdavProxyUtils'
+import { resolveScopedUpstreamUrl } from '../../../src/services/webdavProxyUtils'
+import { checkEgressUrl, guardPublicUrl } from '../../_lib/pageGuard.js'
+import { isFetchRedirect, isolateProxyResponse } from '../../_lib/proxyResponse.js'
 
 const MAX_MODELS = 1000
 
@@ -15,7 +17,11 @@ async function fetchJson(url, headers) {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 15000)
   try {
-    const response = await fetch(url, { headers, signal: controller.signal, redirect: 'manual' })
+    const response = await fetch(url, { headers, signal: controller.signal, redirect: 'manual', cache: 'no-store' })
+    if (isFetchRedirect(response.status)) {
+      await response.body?.cancel().catch(() => {})
+      return { ok: false, status: 502, code: 'upstream_redirect_not_allowed', message: 'Upstream redirect not allowed' }
+    }
     const text = await response.text()
     if (!response.ok) {
       return { ok: false, status: response.status, message: text.slice(0, 400) }
@@ -53,11 +59,7 @@ function parseOllamaModels(data) {
     .filter((id) => typeof id === 'string' && id.length > 0)
 }
 
-function trimBase(baseUrl) {
-  return baseUrl.replace(/\/+$/, '')
-}
-
-export async function onRequest(context) {
+async function handleRequest(context) {
   const { request, env } = context
 
   if (request.method === 'OPTIONS') {
@@ -107,15 +109,18 @@ export async function onRequest(context) {
   }
 
   if (!baseUrl) return jsonResponse({ error: 'missing_base_url' }, 400)
-  if (!isValidUpstreamBase(baseUrl)) return jsonResponse({ error: 'invalid_base_url' }, 400)
+  if (checkEgressUrl(baseUrl).error) return jsonResponse({ error: 'invalid_base_url' }, 400)
+  const endpoint = resolveScopedUpstreamUrl(baseUrl, 'models')
+  if (!endpoint) return jsonResponse({ error: 'invalid_base_url' }, 400)
+  const checked = await guardPublicUrl(endpoint)
+  if (checked.error) return jsonResponse({ error: checked.error }, checked.error === 'dns_failed' ? 502 : 403)
 
   const headers = { Accept: 'application/json', ...authHeadersForProtocol(type, apiKey) }
-  const endpoint = type === 'gemini' ? `${trimBase(baseUrl)}/models` : `${trimBase(baseUrl)}/models`
-  const result = await fetchJson(endpoint, headers)
+  const result = await fetchJson(checked.url, headers)
 
   if (!result.ok) {
     return jsonResponse(
-      { error: 'upstream_failed', status: result.status, message: result.message },
+      { error: result.code || 'upstream_failed', status: result.status, message: result.message },
       result.status === 401 || result.status === 403 ? 401 : 502
     )
   }
@@ -125,4 +130,8 @@ export async function onRequest(context) {
 
   const unique = [...new Set(models)].slice(0, MAX_MODELS)
   return jsonResponse({ models: unique, count: unique.length })
+}
+
+export async function onRequest(context) {
+  return isolateProxyResponse(await handleRequest(context))
 }

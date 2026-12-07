@@ -1,0 +1,18 @@
+[
+  { "name": "HTML", "type": "text/html; charset=utf-8", "text": "<!doctype html><title>fixture</title>", "ai": "application/octet-stream", "dav": "application/octet-stream" },
+  { "name": "SVG", "type": "image/svg+xml", "text": "<svg xmlns=\"http://www.w3.org/2000/svg\"><title>fixture</title></svg>", "ai": "application/octet-stream", "dav": "application/octet-stream" },
+  { "name": "XHTML", "type": "application/xhtml+xml", "text": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>fixture</title></head></html>", "ai": "application/octet-stream", "dav": "application/octet-stream" },
+  { "name": "JavaScript", "type": "application/javascript", "text": "/* fixture */", "ai": "application/octet-stream", "dav": "application/octet-stream" },
+  { "name": "text JavaScript", "type": "text/javascript", "text": "/* fixture */", "ai": "application/octet-stream", "dav": "application/octet-stream" },
+  { "name": "XML", "type": "application/xml", "text": "<fixture/>", "ai": "application/octet-stream", "dav": "application/octet-stream" },
+  { "name": "text XML", "type": "text/xml", "text": "<fixture/>", "ai": "application/octet-stream", "dav": "application/octet-stream" },
+  { "name": "unknown", "type": "application/x-fixture", "text": "fixture", "ai": "application/octet-stream", "dav": "application/octet-stream" },
+  { "name": "PDF", "type": "application/pdf", "text": "%PDF-1.4\n%%EOF\n", "ai": "application/octet-stream", "dav": "application/pdf" },
+  { "name": "ZIP", "type": "application/zip", "hex": "504b0506000000000000000000000000000000000000", "ai": "application/octet-stream", "dav": "application/zip" },
+  { "name": "EPUB", "type": "application/epub+zip", "hex": "504b0506000000000000000000000000000000000000", "ai": "application/octet-stream", "dav": "application/epub+zip" },
+  { "name": "JSON", "type": "Application/JSON; charset=UTF-16; extra=fixture", "text": "{\"value\":1}", "ai": "application/json; charset=utf-8", "dav": "application/json; charset=utf-8" },
+  { "name": "SSE", "type": "text/event-stream", "text": "data: {}\n\n", "ai": "text/event-stream; charset=utf-8", "dav": "text/event-stream; charset=utf-8" },
+  { "name": "Markdown", "type": "text/markdown", "text": "# 本地测试", "ai": "application/octet-stream", "dav": "text/markdown; charset=utf-8" },
+  { "name": "plain text", "type": "text/plain", "text": "本地测试", "ai": "text/plain; charset=utf-8", "dav": "text/plain; charset=utf-8" },
+  { "name": "PNG", "type": "image/png", "hex": "89504e470d0a1a0a", "ai": "application/octet-stream", "dav": "image/png" }
+]

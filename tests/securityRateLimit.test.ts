@@ -11,6 +11,7 @@ import { onRequest as davHandler } from '../functions/api/dav/[[path]].js'
 // @ts-expect-error 纯 JS 模块
 import { hit, resetRateLimits, MAX_KEYS } from '../functions/_lib/rateLimit.js'
 import { createEnv } from './__mocks__/memoryKv'
+import { offlineProxyDns } from './__mocks__/proxyDns'
 
 const ORIGIN = 'https://fast-read.pages.dev'
 let fetchMock: ReturnType<typeof vi.fn>
@@ -65,7 +66,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-06T00:00:00Z'))
   fetchMock = vi.fn(async () => new Response('{"ok":true}', { status: 200 }))
-  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => offlineProxyDns(input) ?? fetchMock(input))
 })
 afterEach(() => {
   vi.useRealTimers()

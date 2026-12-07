@@ -76,7 +76,7 @@
 - **多云支持**：支持坚果云、Nextcloud、ownCloud 等 WebDAV 服务
 - **覆盖保护**：智能文件存在性检查，支持覆盖确认
 - **自动同步**：处理完成后自动同步到云端存储
-- **同源代理**：AI 请求与 WebDAV 请求都走 Pages Functions 代理，凭据在服务端注入（见 `docs/webdav-proxy.md`、`docs/deploy.md`）
+- **同源代理**：AI 与 WebDAV 请求走 Pages Functions，公网目的地经过 DNS 预检，凭据由服务端注入，代理响应采用独立文档隔离。WebDAV 支持的方法和部署边界见 `docs/webdav-proxy.md`，本机 Ollama 由浏览器直连。
 - **学习数据同步**：速读包、自测与作答、笔记都同步到 WebDAV 的 `.juhua/books/` 信封，换设备直接续用（见 `docs/artifact-store.md`）
 
 

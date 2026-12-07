@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 // @ts-expect-error Pages Function 为纯 JS 模块，无类型声明
 import { onRequest } from '../functions/api/dav/[[path]].js'
 import { createEnv } from './__mocks__/memoryKv'
+import { offlineProxyDns } from './__mocks__/proxyDns'
 
 const ORIGIN = 'https://fast-read.pages.dev'
 const BASE = 'https://dav.example.com/dav/'
@@ -58,7 +59,7 @@ function req(
 let fetchMock: ReturnType<typeof vi.fn>
 beforeEach(() => {
   fetchMock = vi.fn(async () => new Response('forbidden', { status: 403 }))
-  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => offlineProxyDns(input) ?? fetchMock(input))
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -95,6 +96,7 @@ describe('DAV 代理：X-Proxy-Error 标识', () => {
     const res = await req(env)
     expect(res.status).toBe(502)
     expect(res.headers.get('X-Proxy-Error')).toBe('1')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
 
     fetchMock.mockReset()
     fetchMock
@@ -103,6 +105,7 @@ describe('DAV 代理：X-Proxy-Error 标识', () => {
     const res2 = await req(env)
     expect(res2.status).toBe(502)
     expect(res2.headers.get('X-Proxy-Error')).toBe('1')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it('上游自身的 403 不带 X-Proxy-Error', async () => {

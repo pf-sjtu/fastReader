@@ -175,7 +175,16 @@ export function isValidUpstreamBase(baseUrl: string): boolean {
 }
 
 function withTrailingSlash(baseUrl: string): string {
-  return baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
+  const base = new URL(baseUrl)
+  if (!base.pathname.endsWith('/')) base.pathname += '/'
+  return base.toString()
+}
+
+/** 路径分段解码一次，拒绝会改变层级或需要再解码的表示。 */
+function decodeScopedPath(path: string): string | null {
+  const parts = path.split('/').map((segment) => decodeURIComponent(segment))
+  if (parts.some((part) => /^\.\.\s*(?:;|$)/u.test(part) || /[/\\\p{Cc}]|%[a-f\d]{2}/iu.test(part))) return null
+  return parts.join('/')
 }
 
 /**
@@ -186,10 +195,15 @@ export function isWithinUpstreamScope(baseUrl: string, targetUrl: string): boole
   try {
     const base = new URL(withTrailingSlash(baseUrl))
     const target = new URL(targetUrl)
+    const basePath = decodeScopedPath(base.pathname)
+    const targetPath = decodeScopedPath(target.pathname)
     return (
       target.protocol === base.protocol &&
       target.host === base.host &&
       target.pathname.startsWith(base.pathname) &&
+      basePath !== null &&
+      targetPath !== null &&
+      targetPath.startsWith(basePath) &&
       isValidUpstreamBase(target.toString())
     )
   } catch {
@@ -206,9 +220,36 @@ export function resolveScopedUpstreamUrl(baseUrl: string, path: string): string 
   try {
     // base 必须带尾斜杠，否则 new URL 会把最后一段路径当文件名替换掉
     const base = withTrailingSlash(baseUrl)
-    const trimmedPath = path ? path.replace(/^\//, '') : ''
+    if (path.startsWith('//') || path.startsWith(' ') || /[\\#\p{Cc}]/u.test(path)) return null
+    const trimmedPath = path.replace(/^\//, '')
+    if (/^[a-z][a-z\d+.-]*:/i.test(trimmedPath) || decodeScopedPath(trimmedPath.split('?', 1)[0]) === null) return null
     const resolved = new URL(trimmedPath, base).toString()
     return isWithinUpstreamScope(base, resolved) ? resolved : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * DAV Destination / Location：绝对路径按上游站点根解析，相对路径按请求 URI 解析。
+ * 在 URL 规范化之前检查原始路径，避免父级段被解析器抹去。
+ */
+export function resolveScopedDavReference(
+  baseUrl: string,
+  requestUrl: string,
+  reference: string,
+  { allowQuery = false } = {},
+): string | null {
+  if (!reference || reference.startsWith('//') || /[\\#, \p{Cc}]/u.test(reference)) return null
+  if (!allowQuery && reference.includes('?')) return null
+  try {
+    const path = reference.split('?', 1)[0]
+    const absolute = /^https:\/\/[^/]+/i.exec(path)
+    if (!absolute && /^[a-z][a-z\d+.-]*:/i.test(path)) return null
+    if (absolute?.[0].includes('@')) return null
+    if (decodeScopedPath(absolute ? path.slice(absolute[0].length) : path) === null) return null
+    const target = new URL(reference, requestUrl).toString()
+    return isWithinUpstreamScope(baseUrl, target) ? target : null
   } catch {
     return null
   }

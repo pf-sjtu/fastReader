@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 // @ts-expect-error Pages Function 为纯 JS 模块，无类型声明
 import { onRequest } from '../functions/api/dav/[[path]].js'
 import { createEnv } from './__mocks__/memoryKv'
+import { offlineProxyDns } from './__mocks__/proxyDns'
 import { webdavTargetKey, webdavTargetToken } from '@/services/webdavProxyUtils'
 
 const ORIGIN = 'https://fast-read.pages.dev'
@@ -72,7 +73,7 @@ function calledUrls(): string[] {
 
 beforeEach(() => {
   fetchMock = vi.fn(async () => new Response('ok', { status: 200, headers: { 'content-type': 'text/plain' } }))
-  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => offlineProxyDns(input) ?? fetchMock(input))
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -179,14 +180,14 @@ describe('DAV 代理：重定向', () => {
     const env = createEnv()
     await seedWebdav(env)
     fetchMock
-      .mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: '/dav/Books/b.md' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: '/dav/Books/b.md?view=source' } }))
       .mockResolvedValueOnce(new Response('moved', { status: 200 }))
 
     const res = await davRequest({ env })
     expect(res.status).toBe(200)
     expect(calledUrls()).toEqual([
       'https://dav.example.com/dav/Books/a.md',
-      'https://dav.example.com/dav/Books/b.md',
+      'https://dav.example.com/dav/Books/b.md?view=source',
     ])
     expect((fetchMock.mock.calls[1][0] as Request).headers.get('authorization')).toBe(`Basic ${CREDENTIALS}`)
   })
@@ -204,7 +205,8 @@ describe('DAV 代理：重定向', () => {
 
     const res = await davRequest({ env })
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(res.status).toBe(302)
+    expect(res.status).toBe(502)
+    expect(await res.text()).toBe('upstream_redirect_not_allowed')
     expect(res.headers.get('location')).toBeNull()
   })
 })

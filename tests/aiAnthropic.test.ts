@@ -10,6 +10,7 @@ import { onRequest as aiProxy } from '../functions/api/ai/[[path]].js'
 // @ts-expect-error Pages Function 为纯 JS 模块，无类型声明
 import { authHeadersForProtocol } from '../functions/_lib/upstream.js'
 import { createEnv } from './__mocks__/memoryKv'
+import { offlineProxyDns } from './__mocks__/proxyDns'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -96,8 +97,8 @@ describe('服务端注入 Anthropic 鉴权头', () => {
         },
       })
     )
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }))
-    vi.stubGlobal('fetch', fetchMock)
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', (input: RequestInfo | URL) => offlineProxyDns(input) ?? fetchMock(input))
 
     const url = new URL('https://fast-read.pages.dev/api/ai')
     url.searchParams.set('path', 'messages')

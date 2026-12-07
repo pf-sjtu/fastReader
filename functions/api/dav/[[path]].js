@@ -1,8 +1,7 @@
 // WebDAV 同源代理：上游 base 与凭据一律取自服务端共享配置（state:webdav），
 // 客户端只提供路径；自带的 Authorization / X-WebDAV-Base 一律丢弃。
 import {
-  isValidUpstreamBase,
-  isWithinUpstreamScope,
+  resolveScopedDavReference,
   resolveScopedUpstreamUrl,
   webdavTargetKey,
   webdavTargetToken,
@@ -11,76 +10,45 @@ import {
   getAllowedOrigins,
   isAllowedOrigin,
   isSameOriginRequest,
-  corsHeaders,
   withCors,
 } from '../../_lib/origin.js'
 import { checkProxyRate } from '../../_lib/rateLimit.js'
 import { resolveWebdav } from '../../_lib/upstream.js'
+import { checkEgressUrl, guardPublicUrl } from '../../_lib/pageGuard.js'
+import { isFetchRedirect, isolateProxyResponse, proxyDataResponse } from '../../_lib/proxyResponse.js'
 
 // 请求体上限（字节），超限返回 413，防止 Worker 内存被打满
 const MAX_BODY_BYTES = 50 * 1024 * 1024
 
-// 回传给浏览器的上游响应头白名单（location 另行按同源规则处理）
-const RESPONSE_HEADER_ALLOWLIST = [
-  'content-type',
-  'content-length',
-  'etag',
-  'last-modified',
-  'dav',
-  'content-range',
-  'accept-ranges',
-]
-
-const ALLOWED_METHODS = ['OPTIONS', 'PROPFIND', 'GET', 'PUT', 'POST', 'DELETE', 'MKCOL', 'MOVE', 'COPY', 'HEAD']
-
-// 客户端自带、不允许转发的头（鉴权与上游地址必须由服务端决定）
-const DROP_REQUEST_HEADERS = new Set([
-  'origin',
-  'referer',
-  'host',
-  'x-request-origin',
-  'x-webdav-base',
-  'x-webdav-path',
-  'x-webdav-target',
-  'authorization',
-  'cookie',
-  'content-length',
-])
-
-function filterRequestHeaders(headers) {
-  const upstreamHeaders = new Headers()
-  headers.forEach((value, key) => {
-    if (DROP_REQUEST_HEADERS.has(key.toLowerCase())) return
-    upstreamHeaders.set(key, value)
-  })
-  return upstreamHeaders
+// 应用调用点见 src/services/webdav{Service.ts,/}，HEAD 和 MOVE 用于文档所列 DAV 兼容入口。
+// POST、COPY 没有一方调用或专门的兼容约定。OPTIONS 由代理本地处理。
+const CONDITIONAL_HEADERS = ['If-Match', 'If-None-Match', 'If-Modified-Since', 'If-Unmodified-Since']
+const METHOD_HEADERS = {
+  PROPFIND: ['Content-Type', 'Depth'],
+  GET: ['Range', 'If-Range'],
+  HEAD: ['Range', 'If-Range'],
+  PUT: ['Content-Type'],
+  DELETE: [],
+  MKCOL: [],
+  MOVE: ['Overwrite', 'Depth'],
+}
+const COMMON_HEADERS = ['Accept', 'Cache-Control', 'Pragma', ...CONDITIONAL_HEADERS]
+const DAV_METHODS = ['OPTIONS', ...Object.keys(METHOD_HEADERS)].join(', ')
+const DAV_CORS = {
+  'Access-Control-Allow-Headers': [...new Set([
+    ...COMMON_HEADERS, ...Object.values(METHOD_HEADERS).flat(), 'Destination',
+    'X-WebDAV-Path', 'X-WebDAV-Target', 'X-Request-Origin',
+  ])].join(', '),
+  'Access-Control-Expose-Headers': 'X-Proxy-Error, ETag, Last-Modified, Content-Range, Accept-Ranges, DAV',
 }
 
-function filterResponseHeaders(headers, base, usedUrl) {
-  // 上游做了内容编码（gzip 等）时，fetch 已把正文解码，content-length 仍是压缩后的长度；
-  // 透传会让客户端按错误长度截断正文（PROPFIND 列表解析为空），此时必须丢弃该头
-  const encoding = (headers.get('content-encoding') || '').trim().toLowerCase()
-  const bodyTransformed = encoding !== '' && encoding !== 'identity'
-
-  const out = new Headers()
-  headers.forEach((value, key) => {
-    const lower = key.toLowerCase()
-    if (!RESPONSE_HEADER_ALLOWLIST.includes(lower)) return
-    if (lower === 'content-length' && bodyTransformed) return
-    out.set(key, value)
-  })
-
-  const location = headers.get('location')
-  if (location && base) {
-    try {
-      const target = new URL(location, usedUrl).toString()
-      if (isWithinUpstreamScope(base, target)) out.set('location', target)
-      else out.delete('location')
-    } catch {
-      out.delete('location')
-    }
+function selectRequestHeaders(request) {
+  const upstream = new Headers()
+  for (const key of [...COMMON_HEADERS, ...METHOD_HEADERS[request.method]]) {
+    const value = request.headers.get(key)
+    if (value !== null) upstream.set(key, value)
   }
-  return out
+  return upstream
 }
 
 function proxyError(message, status, cors) {
@@ -90,27 +58,26 @@ function proxyError(message, status, cors) {
   })
 }
 
-function resolveRedirectTarget(base, location, currentUrl) {
-  try {
-    const target = new URL(location, currentUrl).toString()
-    return isWithinUpstreamScope(base, target) ? target : null
-  } catch {
-    return null
-  }
+function destinationError(code, cors) {
+  return proxyError(code, code === 'dns_failed' ? 502 : 403, cors)
 }
 
-export async function onRequest(context) {
+function scopedLocation(base, requestUrl, response) {
+  return resolveScopedDavReference(base, requestUrl, response.headers.get('location') || '', { allowQuery: true })
+}
+
+async function handleRequest(context) {
   const { request, env } = context
   const origin = request.headers.get('Origin') || ''
   const requestOrigin = request.headers.get('X-Request-Origin') || ''
   const allowedOrigins = getAllowedOrigins(env)
-  const cors = withCors({}, origin, requestOrigin, allowedOrigins)
+  const cors = withCors(DAV_CORS, origin, requestOrigin, allowedOrigins, DAV_METHODS)
 
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders('OPTIONS, PROPFIND, GET, PUT, POST, DELETE, MKCOL, MOVE, COPY, HEAD') })
+    return new Response(null, { status: 204, headers: cors })
   }
 
-  if (!ALLOWED_METHODS.includes(request.method)) {
+  if (!Object.hasOwn(METHOD_HEADERS, request.method)) {
     return proxyError('Method not allowed', 405, cors)
   }
 
@@ -143,7 +110,7 @@ export async function onRequest(context) {
   if (!dav.basicAuth) {
     return proxyError('WebDAV credentials are incomplete', 400, cors)
   }
-  if (!isValidUpstreamBase(dav.serverUrl)) {
+  if (checkEgressUrl(dav.serverUrl).error) {
     return proxyError('Invalid upstream base URL', 400, cors)
   }
 
@@ -152,35 +119,49 @@ export async function onRequest(context) {
     return proxyError('Invalid upstream path', 400, cors)
   }
 
-  const upstreamHeaders = filterRequestHeaders(request.headers)
+  // DAV If 支持带 URI 的锁条件。项目不使用锁，拒绝整次操作以免丢掉客户端前置条件。
+  if (request.headers.has('If')) return proxyError('dav_if_not_supported', 400, cors)
+
+  const upstreamHeaders = selectRequestHeaders(request)
+  if (request.method === 'MOVE') {
+    const destination = resolveScopedDavReference(dav.serverUrl, upstreamUrl, request.headers.get('Destination') || '')
+    if (!destination) return proxyError('invalid_destination', 400, cors)
+    upstreamHeaders.set('Destination', destination)
+  }
   upstreamHeaders.set('Authorization', dav.basicAuth)
 
-  const declaredLength = Number(request.headers.get('Content-Length') || 0)
+  const declaredLength = Number(request.headers.get('Content-Length'))
   if (declaredLength > MAX_BODY_BYTES) {
     return proxyError('Payload too large', 413, cors)
   }
 
-  // 长度已知且在限额内 → 直接流式转发（大文件不必整体读进 128MB 的 Worker 内存）
-  // 长度未知（chunked）时才缓冲一次来量实际大小。
+  if (request.body && !['PUT', 'PROPFIND'].includes(request.method)) {
+    return proxyError('dav_body_not_supported', 400, cors)
+  }
+
+  const checked = await guardPublicUrl(upstreamUrl)
+  if (checked.error) return destinationError(checked.error, cors)
+
+  // 已知长度的 PUT 保持流式转发。PROPFIND 可在目录补尾斜杠后重发。
+  const streamingPut = request.method === 'PUT' && Number.isSafeInteger(declaredLength) && declaredLength > 0
   let body = request.body
-  let buffered = null
-  if (request.body && !declaredLength) {
+  if (body && !streamingPut) {
     const buffer = await request.arrayBuffer()
     if (buffer.byteLength > MAX_BODY_BYTES) return proxyError('Payload too large', 413, cors)
     body = buffer
-    buffered = buffer
   }
-  void buffered
 
   const buildRequest = (target) =>
     new Request(target, {
       method: request.method,
       headers: upstreamHeaders,
       body,
+      duplex: 'half',
       redirect: 'manual',
+      cache: 'no-store',
     })
 
-  let currentUrl = upstreamUrl
+  let currentUrl = checked.url
   let response
   try {
     response = await fetch(buildRequest(currentUrl))
@@ -188,23 +169,33 @@ export async function onRequest(context) {
     return proxyError('Upstream unreachable', 502, cors)
   }
 
-  // 只在重定向目标仍处于 base 作用域（同源 + 路径前缀）时跟随一次；跨源不跟随，凭据不外泄
-  if (response.status >= 300 && response.status < 400) {
-    const location = response.headers.get('location')
-    const redirectUrl = location ? resolveRedirectTarget(dav.serverUrl, location, currentUrl) : null
-    if (redirectUrl) {
-      currentUrl = redirectUrl
-      try {
-        response = await fetch(buildRequest(currentUrl))
-      } catch {
-        return proxyError('Upstream unreachable', 502, cors)
-      }
+  // 只跟随一次；同一个域名也要在下一次 fetch 之前重新做公网预检。
+  if (isFetchRedirect(response.status)) {
+    const redirectUrl = scopedLocation(dav.serverUrl, currentUrl, response)
+    await response.body?.cancel().catch(() => {})
+    if (!redirectUrl) return proxyError('upstream_redirect_not_allowed', 502, cors)
+    const redirect = await guardPublicUrl(redirectUrl)
+    if (redirect.error) return destinationError(redirect.error, cors)
+    if (body && streamingPut) return proxyError('upstream_redirect_body_not_replayable', 502, cors)
+    if (response.status === 303 && !['GET', 'HEAD'].includes(request.method)) {
+      return proxyError('upstream_redirect_not_allowed', 502, cors)
+    }
+    try {
+      currentUrl = redirect.url
+      response = await fetch(buildRequest(currentUrl))
+    } catch {
+      return proxyError('Upstream unreachable', 502, cors)
+    }
+    if (isFetchRedirect(response.status)) {
+      await response.body?.cancel().catch(() => {})
+      return proxyError('upstream_redirect_not_allowed', 502, cors)
     }
   }
 
-  const responseHeaders = filterResponseHeaders(response.headers, dav.serverUrl, currentUrl)
-  Object.entries(cors).forEach(([key, value]) => responseHeaders.set(key, value))
-  if (response.status >= 300 && response.status < 400) responseHeaders.delete('location')
+  const location = response.status === 201 ? scopedLocation(dav.serverUrl, currentUrl, response) : null
+  return proxyDataResponse(response, location ? { ...cors, Location: location } : cors, request.method)
+}
 
-  return new Response(response.body, { status: response.status, headers: responseHeaders })
+export async function onRequest(context) {
+  return isolateProxyResponse(await handleRequest(context))
 }

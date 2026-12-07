@@ -5,6 +5,7 @@ import { onRequest } from '../functions/api/ai/[[path]].js'
 // @ts-expect-error Pages Function 为纯 JS 模块，无类型声明
 import { onRequest as modelsHandler } from '../functions/api/providers/models.js'
 import { createEnv } from './__mocks__/memoryKv'
+import { offlineProxyDns } from './__mocks__/proxyDns'
 
 const ORIGIN = 'https://fast-read.pages.dev'
 
@@ -77,7 +78,7 @@ beforeEach(() => {
         headers: { 'content-type': 'application/json', 'set-cookie': 'sid=1', 'retry-after': '3' },
       })
   )
-  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => offlineProxyDns(input) ?? fetchMock(input, init))
 })
 afterEach(() => {
   vi.unstubAllGlobals()

@@ -77,9 +77,7 @@ http://127.0.0.1:5173
 ## 代理实现要点
 
 ### 1) 允许的请求方法
-代理允许以下方法（可按需删减）：
-
-- `OPTIONS, PROPFIND, GET, PUT, POST, DELETE, MKCOL, MOVE, COPY, HEAD`
+代理本地处理 `OPTIONS`，转发 `PROPFIND`、`GET`、`HEAD`、`PUT`、`DELETE`、`MKCOL` 和 `MOVE`。`src/services/webdavService.ts` 与 `src/services/webdav/` 使用目录、读写、删除和建目录方法，`HEAD` 与 `MOVE` 继续用于兼容调用。`POST` 与 `COPY` 无应用调用或具体兼容约定，返回 405。
 
 ### 2) Origin 白名单
 仅允许指定来源调用代理。默认白名单：
@@ -95,16 +93,15 @@ http://127.0.0.1:5173
 
 ### 3) base URL 校验（防 SSRF）
 
-- 必须为 `https://`，禁止 URL 内含用户名/密码
-- 主机经 WHATWG URL 规范化后判断：拒绝 localhost、私网/回环/链路本地 IPv4（含整数、八进制、短写形式）、
-  `::`、`::1`、`::ffff:` 映射、fe80::/10、fc00::/7 等 IPv6 字面量
-- **最终上游 URL** 必须与 base 同源且路径位于 base 之下：path 为绝对 URL、协议相对（`//host`）、反斜杠、`../` 及其编码变体一律 400
-- 重定向目标做同样校验；跨源重定向不跟随，Authorization 不会外发
+- 必须为 HTTPS。拒绝 URL 用户信息、非公网 IP、单标签主机和已知重绑定域名。DoH 检查 A、AAAA 和别名，命中受限地址或解析失败时停止外连。
+- **最终上游 URL** 必须与 base 同源且路径位于 base 之下。请求路径中的绝对 URL、协议相对地址、反斜杠、父级段和二次编码返回 400。
+- **`MOVE Destination`** 必须提供合法 URL 引用。上游站点根路径、完整 URL 或从请求 URI 解析的相对路径均须留在 base 内，经校验后以完整 URL 转发。中文文件名按 URI 百分号编码。
+- 跳转最多跟随一次，目标同样检查作用域和公网解析。跨源、越界或不能安全重发请求体时返回代理错误。
 - 请求体上限 50MB（`MAX_BODY_BYTES`），超限 413
 
 对应函数：`isValidUpstreamBase`、`resolveScopedUpstreamUrl`、`isWithinUpstreamScope`（`src/services/webdavProxyUtils.ts`，两个代理共用）
 
-注意：仅按字面量拦截，无法防御解析到私网的域名（DNS rebinding）；Cloudflare Workers 本身无法访问内网，实际风险低。
+DoH 预检与 Pages 实际连接之间仍可能发生 DNS 变化。若部署需要连接时地址约束，须在受控预览验证出站策略或使用受控出口网关。
 
 ### 4) 预检处理（OPTIONS）
 
@@ -117,9 +114,9 @@ http://127.0.0.1:5173
 
 ### 5) 透传 headers 与 body
 
-- 透传 Authorization / Depth / If-* / Range 等
-- 移除 `Origin / Referer / Host / X-WebDAV-*`
-- 响应头只回传白名单：content-type、content-length、etag、last-modified、dav、content-range、accept-ranges、location（仅作用域内）
+- 请求头按方法白名单转发，包括 `Accept`、缓存指令和 HTTP 条件头。目录检查转发 `Depth`，文件读取转发 `Range` 和 `If-Range`，写入转发适用的内容类型或覆盖选项。Basic 凭据由 Functions 生成，DAV `If` 及其锁条件不受支持。
+- 响应保留 `Content-Length`（内容编码转换时省略）、`ETag`、`Last-Modified`、`DAV`、`Content-Range`、`Accept-Ranges` 及 201 响应中同作用域的 `Location`。
+- 代理响应采用 `no-store`、CSP 沙箱、`nosniff` 和附件语义。`PROPFIND` 保留目录 XML 类型，活动文件和未知类型作为二进制数据返回。
 - 代理**自身**产生的错误（405 / 403 Origin / 400 / 413 / 502 上游不可达）带 `X-Proxy-Error: 1`，前端据此与上游错误区分，不会把代理拒绝误判为文件不存在
 
 ## 前端改造说明
@@ -133,10 +130,7 @@ http://127.0.0.1:5173
 ### 关键请求逻辑
 
 - 前端统一访问 `/api/dav`
-- 通过 headers 发送：
-  - `Authorization: Basic <base64(user:pass)>`
-  - `X-WebDAV-Base: https://example.com/dav/`
-  - `X-WebDAV-Path: /Books/My File.txt`
+- 通过 `X-WebDAV-Path` 发送编码后的路径，例如 `/Books/My%20File.txt`
 
 内部工具：`buildWebdavPath` 与 `buildWebdavProxyUrl`
 
@@ -248,7 +242,7 @@ npx wrangler pages dev --local-protocol=https ./dist
 
 ## 安全提醒
 
-- 凭证在浏览器端保存与发送（同源 HTTPS）
+- 浏览器凭会话调用同源接口。WebDAV 凭据由 Functions 向作用域内的上游发送。
 - 代理不应记录敏感 headers
 - 如果需要进一步限制，可新增 host 白名单校验
 

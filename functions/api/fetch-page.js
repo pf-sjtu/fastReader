@@ -3,7 +3,8 @@
 // 登录由全局中间件保证；这里负责 Origin、SSRF（见 _lib/pageGuard.js）、重定向、类型、大小与超时。
 import { getAllowedOrigins, isAllowedOrigin, isSameOriginRequest, corsHeaders, withCors } from '../_lib/origin.js'
 import { checkProxyRate } from '../_lib/rateLimit.js'
-import { checkPageUrl, resolvesToPublic } from '../_lib/pageGuard.js'
+import { guardPublicUrl } from '../_lib/pageGuard.js'
+import { isolateProxyResponse } from '../_lib/proxyResponse.js'
 
 export const MAX_PAGE_BYTES = 5 * 1024 * 1024
 export const MAX_REDIRECTS = 3
@@ -62,23 +63,10 @@ async function readLimited(response, limit) {
   return out
 }
 
-/** 逐跳校验：字面量规则 + DNS 解析结果 */
-async function guard(rawUrl, signal) {
-  const checked = checkPageUrl(rawUrl)
-  if (checked.error) return checked
-  const host = new URL(checked.url).hostname
-  try {
-    if (!(await resolvesToPublic(host, fetch, signal))) return { error: 'host_not_allowed' }
-  } catch {
-    return { error: signal.aborted ? 'timeout' : 'dns_failed' }
-  }
-  return checked
-}
-
 async function fetchPage(startUrl, signal, cors) {
   let current = startUrl
   for (let hop = 0; ; hop++) {
-    const checked = await guard(current, signal)
+    const checked = await guardPublicUrl(current, { signal, httpsPortOnly: true })
     if (checked.error) return fail(checked.error, GUARD_STATUS[checked.error] ?? 400, cors)
     current = checked.url
     let response
@@ -100,12 +88,15 @@ async function fetchPage(startUrl, signal, cors) {
       await response.body?.cancel().catch(() => {})
       if (!location) return fail('bad_redirect', 502, cors)
       if (hop >= MAX_REDIRECTS) return fail('too_many_redirects', 502, cors)
+      // URL 会抹掉空的 userinfo，例如 https://@host/。
+      const authority = /^(?:[a-z][a-z\d+.-]*:)?[/\\]{2,}([^/\\?#]+)/i.exec(location)?.[1]
+      if (authority?.includes('@')) return fail('credentials_not_allowed', 400, cors)
       try {
         current = new URL(location, current).toString()
       } catch {
         return fail('bad_redirect', 502, cors)
       }
-      continue // 下一轮开头重新 guard
+      continue // 下一轮检验重定向地址及其解析结果
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {})
@@ -134,10 +125,6 @@ async function fetchPage(startUrl, signal, cors) {
       headers: {
         'Content-Type': contentType,
         'X-Final-Url': current,
-        'Cache-Control': 'no-store',
-        // 抓回的是第三方 HTML、又从本站同源返回：禁止嗅探、整页沙箱、按附件处理，即使被直接导航也不会执行
-        'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "sandbox; default-src 'none'",
         'Content-Disposition': 'attachment',
         'Access-Control-Expose-Headers': 'X-Final-Url, X-Proxy-Error',
         ...cors,
@@ -146,7 +133,7 @@ async function fetchPage(startUrl, signal, cors) {
   }
 }
 
-export async function onRequest(context) {
+async function handleRequest(context) {
   const { request, env } = context
   const origin = request.headers.get('Origin') || ''
   const requestOrigin = request.headers.get('X-Request-Origin') || ''
@@ -174,4 +161,8 @@ export async function onRequest(context) {
   } finally {
     clearTimeout(timer)
   }
+}
+
+export async function onRequest(context) {
+  return isolateProxyResponse(await handleRequest(context))
 }
