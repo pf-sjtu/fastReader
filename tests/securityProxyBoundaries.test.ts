@@ -112,7 +112,6 @@ describe('代理响应的文档隔离', () => {
     expectIsolation(res)
     expect(res.headers.get('retry-after')).toBe('3')
     expect(res.headers.get('x-ratelimit-remaining-requests')).toBe('12')
-    expect(res.body).toBe(body)
     const reader = res.body!.getReader()
     expect(new TextDecoder().decode((await reader.read()).value)).toBe(first)
     controller.enqueue(encoder.encode(last))
@@ -403,10 +402,13 @@ describe('AI、DAV 与模型列表的公网目的地', () => {
     expectIsolation(utf16)
     expect(utf16.headers.get('content-type')).toBe('text/plain; charset=utf-16le')
 
-    upstream.mockResolvedValueOnce(new Response(null, {
-      status: 201,
-      headers: { Location: '/dav/Books/report,final.md' },
-    }))
+    upstream.mockImplementationOnce(async (request: Request) => {
+      expect(await request.text()).toBe('ok')
+      return new Response(null, {
+        status: 201,
+        headers: { Location: '/dav/Books/report,final.md' },
+      })
+    })
     const created = await handle('dav', { method: 'PUT', body: 'ok', headers: { 'Content-Length': '2' } })
     expect(created.status).toBe(201)
     expect(created.headers.get('location')).toBe('https://data.example.com:8443/dav/Books/report,final.md')

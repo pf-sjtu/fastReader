@@ -13,8 +13,15 @@ import { authHeadersForProtocol, resolveProvider } from '../../_lib/upstream.js'
 import { normalizeCredentialBase } from '../../../src/services/shared/credentialScope'
 import { checkEgressUrl, guardPublicUrl } from '../../_lib/pageGuard.js'
 import { isFetchRedirect, isolateProxyResponse, proxyDataResponse } from '../../_lib/proxyResponse.js'
+import {
+  BODY_LIMITS, BodyBudgetError, bodyTimeout, cancelBody, raceWithAbort, readBoundedBytes, streamWithReadTimeout,
+} from '../../_lib/bodyBudget.js'
 
 const ALLOWED_METHODS = ['OPTIONS', 'POST', 'GET']
+const AI_REQUEST_MS = 60_000
+const AI_HEADERS_MS = 180_000
+const AI_IDLE_MS = 180_000
+const AI_TOTAL_MS = 30 * 60_000
 
 // 客户端自带、不允许转发的头（含鉴权头：必须由服务端注入）
 const DROP_REQUEST_HEADERS = new Set([
@@ -96,6 +103,15 @@ async function handleRequest(context) {
   if (!upstreamUrl) {
     return errorResponse('Invalid upstream path', 400, cors, 'invalid_upstream_path')
   }
+  let bodyBuffer = null
+  try {
+    if (request.method === 'POST' && (request.body || request.headers.has('Content-Length'))) {
+      bodyBuffer = await readBoundedBytes(request, BODY_LIMITS.ai, { timeoutMs: AI_REQUEST_MS })
+    }
+  } catch (error) {
+    if (error instanceof BodyBudgetError) return errorResponse(error.code, error.status, cors, error.code)
+    return errorResponse('Invalid request body', 400, cors, 'invalid_body')
+  }
   const checked = await guardPublicUrl(upstreamUrl)
   if (checked.error) {
     return errorResponse('Upstream destination rejected', checked.error === 'dns_failed' ? 502 : 403, cors, checked.error)
@@ -106,27 +122,38 @@ async function handleRequest(context) {
     upstreamHeaders.set(key, value)
   }
 
-  const bodyBuffer = request.body ? await request.arrayBuffer() : null
+  const upstream = new AbortController()
   const upstreamRequest = new Request(checked.url, {
     method: request.method,
     headers: upstreamHeaders,
     body: bodyBuffer,
     redirect: 'manual',
     cache: 'no-store',
+    signal: upstream.signal,
   })
 
+  const startedAt = Date.now()
+  const timer = setTimeout(() => upstream.abort(bodyTimeout(true)), AI_HEADERS_MS)
   let response
   try {
-    response = await fetch(upstreamRequest)
+    response = await raceWithAbort(fetch(upstreamRequest), upstream.signal)
   } catch {
+    const error = upstream.signal.reason
+    if (error instanceof BodyBudgetError) return errorResponse(error.code, error.status, cors, error.code)
     return errorResponse('Upstream unreachable', 502, cors, 'upstream_unreachable')
+  } finally {
+    clearTimeout(timer)
   }
 
   if (isFetchRedirect(response.status)) {
-    await response.body?.cancel().catch(() => {})
+    cancelBody(response.body)
     return errorResponse('Upstream redirect not allowed', 502, cors, 'upstream_redirect_not_allowed')
   }
-  return proxyDataResponse(response, cors)
+  const body = streamWithReadTimeout(response.body, upstream, {
+    idleMs: AI_IDLE_MS,
+    totalMs: Math.max(0, AI_TOTAL_MS - (Date.now() - startedAt)),
+  })
+  return proxyDataResponse(response, cors, undefined, body)
 }
 
 export async function onRequest(context) {

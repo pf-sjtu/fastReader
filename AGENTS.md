@@ -252,6 +252,7 @@ git push -u origin HEAD
 - 本地开发只能用 `wrangler pages dev`（见 `docs/deploy.md`）；`vite.config.ts` 不再有 dev proxy
 - 改密码会让所有已签发的会话立即失效（Cookie 签名里带密码指纹）
 - 改 `functions/` 后跑 `pnpm check:functions`：单测不经过打包器，相对 import 写错只有它能提前发现
+- Functions 正文按实际字节经过 `functions/_lib/bodyBudget.js`。DAV PUT 边转发边计数，AI 响应按块转发并独立控制等待时限。各入口预算见 `openspec/changes/update-functions-resource-budgets/design.md`。
 
 ## Processing Metadata
 - 保存处理结果时在文件头部添加 HTML 注释格式的元数据

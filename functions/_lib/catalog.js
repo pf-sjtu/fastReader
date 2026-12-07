@@ -10,6 +10,8 @@
 //
 // 缓存：Cache API 6h（不占 KV 写额度）+ KV 兜底副本（上游全挂时仍可用，24h 才写一次）。
 
+import { BODY_LIMITS, bodyTimeout, cancelBody, raceWithAbort, readBoundedJson } from './bodyBudget.js'
+
 const SOURCES = {
   modelsDev: 'https://models.dev/api.json',
   openRouter: 'https://openrouter.ai/api/v1/models',
@@ -121,11 +123,15 @@ function fromLiteLlm(raw, index) {
 
 async function fetchJson(url) {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(bodyTimeout(true)), FETCH_TIMEOUT_MS)
   try {
-    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal })
-    if (!res.ok) throw new Error(`${url} -> ${res.status}`)
-    return await res.json()
+    const { signal } = controller
+    const res = await raceWithAbort(fetch(url, { headers: { Accept: 'application/json' }, signal }), signal)
+    if (!res.ok) {
+      cancelBody(res.body)
+      throw new Error(`catalog source returned ${res.status}`)
+    }
+    return await readBoundedJson(res, BODY_LIMITS.catalogSource, { upstream: true, signal, timeoutMs: FETCH_TIMEOUT_MS })
   } finally {
     clearTimeout(timer)
   }
@@ -154,7 +160,7 @@ async function readCache() {
   try {
     if (typeof caches === 'undefined' || !caches.default) return null
     const res = await caches.default.match(CACHE_KEY)
-    return res ? await res.json() : null
+    return res ? await readBoundedJson(res, BODY_LIMITS.catalogCache, { upstream: true }) : null
   } catch {
     return null
   }

@@ -5,8 +5,7 @@ import { appendSection, isSection, readAllSections, readSection, stateStorage, S
 import { CredentialBindingError, maskSecrets, mergeSectionSecrets } from '../../_lib/secrets.js'
 import { jsonResponse } from '../../_lib/origin.js'
 import { mergeUsage } from '../../_lib/usageMerge.js'
-
-const MAX_BODY_BYTES = 2 * 1024 * 1024 // 配置体积上限；KV 单值 25MiB，这里留足余量但也防滥用
+import { BODY_LIMITS, BodyBudgetError, readBoundedJson } from '../../_lib/bodyBudget.js'
 
 /** 追加型数据的合并规则 */
 const APPEND_MERGERS = {
@@ -121,16 +120,11 @@ export async function onRequest(context) {
       }
       if (!storage.writable) throw new StateStorageError('storage_readonly', storage)
 
-      const declaredLength = Number(request.headers.get('content-length') || 0)
-      if (declaredLength > MAX_BODY_BYTES) return jsonResponse({ error: 'payload_too_large' }, 413)
-
-      const text = await request.text()
-      if (text.length > MAX_BODY_BYTES) return jsonResponse({ error: 'payload_too_large' }, 413)
-
       let body
       try {
-        body = JSON.parse(text)
-      } catch {
+        body = await readBoundedJson(request, BODY_LIMITS.statePut)
+      } catch (error) {
+        if (error instanceof BodyBudgetError) return jsonResponse({ error: error.code }, error.status)
         return jsonResponse({ error: 'invalid_json' }, 400)
       }
       if (!body || typeof body !== 'object' || !('data' in body)) {
@@ -165,8 +159,9 @@ export async function onRequest(context) {
 
       let body
       try {
-        body = await request.json()
-      } catch {
+        body = await readBoundedJson(request, BODY_LIMITS.stateAppend)
+      } catch (error) {
+        if (error instanceof BodyBudgetError) return jsonResponse({ error: error.code }, error.status)
         return jsonResponse({ error: 'invalid_json' }, 400)
       }
       const patch = body?.patch

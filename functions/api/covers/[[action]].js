@@ -9,13 +9,13 @@
 // 全部要求已登录（_middleware 统一拦截）；写操作额外要求同源或无 Origin（脚本不带 Origin）。
 import { ID_RE, MAX_BODY_BYTES, MAX_BULK_ITEMS, MAX_DELETE_IDS, MAX_IMAGE_BYTES, cleanMeta, deleteItems, putItems, readCover, readIndexIfChanged } from '../../_lib/covers.js'
 import { isSameOriginRequest, jsonResponse } from '../../_lib/origin.js'
+import { BODY_LIMITS, BodyBudgetError, readBoundedBytes, readBoundedJson } from '../../_lib/bodyBudget.js'
 
 const actionOf = (url) => url.pathname.replace(/^\/api\/covers\/?/, '').replace(/\/+$/, '')
 
 function toBase64(buf) {
-  const bytes = new Uint8Array(buf)
   let s = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000))
   return btoa(s)
 }
 
@@ -49,27 +49,19 @@ export async function onRequest(context) {
       if (origin && !isSameOriginRequest(request, origin)) return jsonResponse({ error: 'forbidden_origin' }, 403)
     }
 
-    if (action === 'bulk' && method === 'POST') {
-      const len = Number(request.headers.get('Content-Length') || 0)
-      if (len > MAX_BODY_BYTES) return jsonResponse({ error: 'too_large' }, 413)
+    if (method === 'POST' && (action === 'bulk' || action === 'delete')) {
       let body
       try {
-        body = await request.json()
-      } catch {
+        body = await readBoundedJson(request, action === 'bulk' ? MAX_BODY_BYTES : BODY_LIMITS.coversDelete)
+      } catch (error) {
+        if (error instanceof BodyBudgetError) throw error
         return jsonResponse({ error: 'invalid_json' }, 400)
       }
-      const items = Array.isArray(body?.items) ? body.items : []
-      if (items.length === 0 || items.length > MAX_BULK_ITEMS) return jsonResponse({ error: 'bad_items', max: MAX_BULK_ITEMS }, 400)
-      const results = await putItems(env, items, { overwrite: body?.overwrite === true })
-      return jsonResponse({ results }, 200, { 'Cache-Control': 'no-store' })
-    }
-
-    if (action === 'delete' && method === 'POST') {
-      let body
-      try {
-        body = await request.json()
-      } catch {
-        return jsonResponse({ error: 'invalid_json' }, 400)
+      if (action === 'bulk') {
+        const items = Array.isArray(body?.items) ? body.items : []
+        if (items.length === 0 || items.length > MAX_BULK_ITEMS) return jsonResponse({ error: 'bad_items', max: MAX_BULK_ITEMS }, 400)
+        const results = await putItems(env, items, { overwrite: body?.overwrite === true })
+        return jsonResponse({ results }, 200, { 'Cache-Control': 'no-store' })
       }
       const ids = Array.isArray(body?.ids) ? body.ids : []
       if (ids.length === 0 || ids.length > MAX_DELETE_IDS) return jsonResponse({ error: 'bad_ids', max: MAX_DELETE_IDS }, 400)
@@ -90,10 +82,10 @@ export async function onRequest(context) {
         })
       }
       if (method === 'PUT') {
-        const buf = await request.arrayBuffer()
+        const buf = await readBoundedBytes(request, MAX_IMAGE_BYTES)
         const metaHeader = request.headers.get('X-Book-Meta')
         // 空 body + 有元数据 = 只更新元数据（补字段、书变了但没取到新封面时用）；其余情况必须带合法图片
-        if (buf.byteLength > MAX_IMAGE_BYTES || (buf.byteLength === 0 && !metaHeader)) {
+        if (buf.byteLength === 0 && !metaHeader) {
           return jsonResponse({ error: 'bad_image_size', max: MAX_IMAGE_BYTES }, 413)
         }
         let meta = {}
@@ -111,6 +103,7 @@ export async function onRequest(context) {
 
     return jsonResponse({ error: 'not_found' }, 404)
   } catch (error) {
+    if (error instanceof BodyBudgetError) return jsonResponse({ error: error.code }, error.status)
     if (error?.code === 'kv_missing') return jsonResponse({ error: 'kv_missing' }, 503)
     // D1 逐书 CAS 重试耗尽：同一本书被并发改了好几轮，客户端稍后重试即可
     if (error?.code === 'index_conflict') return jsonResponse({ error: 'index_conflict', message: error.message }, 409)

@@ -10,28 +10,30 @@ import { normalizeCredentialBase } from '../../../src/services/shared/credential
 import { resolveScopedUpstreamUrl } from '../../../src/services/webdavProxyUtils'
 import { checkEgressUrl, guardPublicUrl } from '../../_lib/pageGuard.js'
 import { isFetchRedirect, isolateProxyResponse } from '../../_lib/proxyResponse.js'
+import { BODY_LIMITS, BodyBudgetError, bodyTimeout, cancelBody, raceWithAbort, readBoundedJson } from '../../_lib/bodyBudget.js'
 
 const MAX_MODELS = 1000
+const MODEL_LIST_TIMEOUT_MS = 15_000
 
 async function fetchJson(url, headers) {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 15000)
+  const timeout = setTimeout(() => controller.abort(bodyTimeout(true)), MODEL_LIST_TIMEOUT_MS)
   try {
-    const response = await fetch(url, { headers, signal: controller.signal, redirect: 'manual', cache: 'no-store' })
+    const { signal } = controller
+    const response = await raceWithAbort(fetch(url, { headers, signal, redirect: 'manual', cache: 'no-store' }), signal)
     if (isFetchRedirect(response.status)) {
-      await response.body?.cancel().catch(() => {})
+      cancelBody(response.body)
       return { ok: false, status: 502, code: 'upstream_redirect_not_allowed' }
     }
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {})
+      cancelBody(response.body)
       return { ok: false, status: response.status }
     }
-    try {
-      return { ok: true, data: await response.json() }
-    } catch {
-      return { ok: false, status: 502 }
-    }
-  } catch {
+    const data = await readBoundedJson(response, BODY_LIMITS.modelList, { upstream: true, signal, timeoutMs: MODEL_LIST_TIMEOUT_MS })
+    return { ok: true, data }
+  } catch (error) {
+    const cause = controller.signal.reason ?? error
+    if (cause instanceof BodyBudgetError) return { ok: false, status: cause.status, code: cause.code }
     return { ok: false, status: 502 }
   } finally {
     clearTimeout(timeout)
@@ -64,8 +66,9 @@ async function handleRequest(context) {
 
   let body
   try {
-    body = await request.json()
-  } catch {
+    body = await readBoundedJson(request, BODY_LIMITS.modelProbe)
+  } catch (error) {
+    if (error instanceof BodyBudgetError) return jsonResponse({ error: error.code }, error.status)
     return jsonResponse({ error: 'invalid_json' }, 400)
   }
 
@@ -93,7 +96,7 @@ async function handleRequest(context) {
   if (!result.ok) {
     return jsonResponse(
       { error: result.code || 'upstream_failed', status: result.status },
-      result.status === 401 || result.status === 403 ? 401 : 502
+      result.code === 'upstream_timeout' ? 504 : result.status === 401 || result.status === 403 ? 401 : 502
     )
   }
 

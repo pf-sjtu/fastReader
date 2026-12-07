@@ -59,7 +59,7 @@ function dataContentType(upstreamType, davMethod, status) {
 }
 
 /** 只复制允许的协议元数据，保持原始数据流。 */
-export function proxyDataResponse(upstream, cors, davMethod) {
+export function proxyDataResponse(upstream, cors, davMethod, body = upstream.body) {
   const headers = new Headers(cors)
   const encoding = upstream.headers.get('content-encoding')?.trim().toLowerCase()
   const allow = davMethod ? DAV_RESPONSE_HEADERS : AI_RESPONSE_HEADERS
@@ -73,7 +73,7 @@ export function proxyDataResponse(upstream, cors, davMethod) {
   const contentType = dataContentType(upstream.headers.get('content-type'), davMethod, upstream.status)
   headers.set('Content-Type', contentType)
   if (davMethod || contentType === BINARY) headers.set('Content-Disposition', 'attachment')
-  return new Response(upstream.body, { status: upstream.status, headers })
+  return new Response(body, { status: upstream.status, headers })
 }
 
 export function isFetchRedirect(status) {

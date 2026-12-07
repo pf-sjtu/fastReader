@@ -233,8 +233,9 @@ describe('响应约束', () => {
     expect(res.status).toBe(415)
     expect(((await res.json()) as { error: string }).error).toBe('not_html')
   })
-  it('8MB 流式正文（无 Content-Length）读到 5MB 中止 → 413', async () => {
+  it('8MB 流式正文（无 Content-Length）超过 5 MiB 中止并返回 502', async () => {
     let pulled = 0
+    const cancel = vi.fn()
     pages['https://example.com/a'] = () =>
       new Response(
         new ReadableStream({
@@ -243,15 +244,19 @@ describe('响应约束', () => {
             if (pulled > 8 * 1024 * 1024) ctrl.close()
             else ctrl.enqueue(new Uint8Array(1024 * 1024))
           },
+          cancel,
         }),
         { headers: { 'content-type': 'text/html' } }
       )
-    expect((await call('https://example.com/a')).status).toBe(413)
+    const res = await call('https://example.com/a')
+    expect(res.status).toBe(502)
+    expect(await res.json()).toMatchObject({ error: 'upstream_response_too_large' })
+    expect(cancel).toHaveBeenCalledTimes(1)
     expect(pulled).toBeLessThan(8 * 1024 * 1024)
   })
-  it('声明的 Content-Length 超限直接 413', async () => {
+  it('上游声明的 Content-Length 超限直接返回 502', async () => {
     pages['https://example.com/a'] = () => html('x', { 'content-length': String(8 * 1024 * 1024) })
-    expect((await call('https://example.com/a')).status).toBe(413)
+    expect((await call('https://example.com/a')).status).toBe(502)
   })
   it('上游 404 → 502 并带上游状态', async () => {
     const res = await call('https://example.com/missing')
@@ -297,8 +302,8 @@ describe('请求约束', () => {
   it('非 JSON 请求体（表单可伪造的简单请求）→ 400', async () => {
     expect((await call(null, { headers: { 'Content-Type': 'text/plain' }, raw: '{"url":"https://example.com/a"}' })).status).toBe(400)
   })
-  it('超大请求体 → 400，不读完', async () => {
-    expect((await call(null, { raw: JSON.stringify({ url: 'https://example.com/a', pad: 'x'.repeat(10_000) }) })).status).toBe(400)
+  it('超大请求体 → 413，不读完', async () => {
+    expect((await call(null, { raw: JSON.stringify({ url: 'https://example.com/a', pad: 'x'.repeat(10_000) }) })).status).toBe(413)
   })
   it('Origin: null（沙箱 iframe）→ 403', async () => {
     expect((await call('https://example.com/a', { headers: { Origin: 'null' } })).status).toBe(403)

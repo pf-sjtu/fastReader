@@ -10,6 +10,7 @@ import {
   passwordMatches,
 } from '../../_lib/session.js'
 import { getAllowedOrigins, isAllowedOrigin, isSameOriginRequest, corsHeaders } from '../../_lib/origin.js'
+import { BODY_LIMITS, BodyBudgetError, readBoundedJson } from '../../_lib/bodyBudget.js'
 
 // 登录失败限速：仅失败时写 KV（免费额度下 1000 写/天，不能每次请求都写）
 const FAIL_LIMIT = 10
@@ -153,9 +154,10 @@ export async function onRequest(context) {
 
   let password = ''
   try {
-    const body = await request.json()
+    const body = await readBoundedJson(request, BODY_LIMITS.auth)
     password = typeof body?.password === 'string' ? body.password : ''
-  } catch {
+  } catch (error) {
+    if (error instanceof BodyBudgetError) return json({ error: error.code }, error.status, cors)
     password = ''
   }
 

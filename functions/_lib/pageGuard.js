@@ -5,6 +5,7 @@
 // 3) 经 DNS-over-HTTPS 解析 A/AAAA，任一结果落在禁用网段就拒绝（挡解析到私网的公网域名）。
 // DoH 与 fetch 的连接解析彼此独立，低 TTL 记录可在两者之间改变。
 import { isBlockedUpstreamHostname } from '../../src/services/webdavProxyUtils'
+import { BODY_LIMITS, cancelBody, raceWithAbort, readBoundedJson } from './bodyBudget.js'
 
 const DOH_ENDPOINT = 'https://cloudflare-dns.com/dns-query'
 
@@ -122,22 +123,22 @@ export async function resolvesToPublic(hostname, fetchImpl = fetch, signal = Abo
   if (isBlockedPageHost(hostname)) return false
   if (isIpLiteral(hostname)) return true
   const lookups = ['A', 'AAAA'].map(async (type) => {
-    const res = await fetchImpl(`${DOH_ENDPOINT}?name=${encodeURIComponent(hostname)}&type=${type}`, {
+    const res = await raceWithAbort(fetchImpl(`${DOH_ENDPOINT}?name=${encodeURIComponent(hostname)}&type=${type}`, {
       headers: { accept: 'application/dns-json' },
       // wrangler.toml 默认兼容日期未启用 fetch_redirect_error，使用 manual 并手动拒绝对重定向的跟随。
       redirect: 'manual',
       cache: 'no-store',
       signal,
-    })
+    }), signal)
     if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel().catch(() => {})
+      cancelBody(res.body)
       throw new Error('dns_failed')
     }
     if (!res.ok) {
-      await res.body?.cancel().catch(() => {})
+      cancelBody(res.body)
       throw new Error('dns_failed')
     }
-    const body = await res.json()
+    const body = await readBoundedJson(res, BODY_LIMITS.dnsResponse, { upstream: true, signal, timeoutMs: DNS_TIMEOUT_MS })
     if (body.Status !== 0 && body.Status !== 3) throw new Error('dns_failed')
     if (body.TC || (body.Answer !== undefined && !Array.isArray(body.Answer))) throw new Error('dns_failed')
     return { status: body.Status, answers: body.Answer ?? [] }

@@ -5,12 +5,12 @@ import { getAllowedOrigins, isAllowedOrigin, isSameOriginRequest, corsHeaders, w
 import { checkProxyRate } from '../_lib/rateLimit.js'
 import { guardPublicUrl } from '../_lib/pageGuard.js'
 import { isolateProxyResponse } from '../_lib/proxyResponse.js'
+import { BODY_LIMITS, BodyBudgetError, bodyTimeout, cancelBody, raceWithAbort, readBoundedBytes, readBoundedJson } from '../_lib/bodyBudget.js'
 
-export const MAX_PAGE_BYTES = 5 * 1024 * 1024
+export const MAX_PAGE_BYTES = BODY_LIMITS.pageResponse
 export const MAX_REDIRECTS = 3
 export const TIMEOUT_MS = 15_000
 export const DEFAULT_FETCH_LIMIT_PER_MIN = 60
-const MAX_REQUEST_BYTES = 4096
 const USER_AGENT = 'Mozilla/5.0 (compatible; JuhuaReader/1.0; +article-import)'
 const HTML_TYPES = ['text/html', 'application/xhtml+xml']
 const GUARD_STATUS = { dns_failed: 502, timeout: 504 }
@@ -26,41 +26,8 @@ function fail(error, status, cors, extra = {}) {
 async function readTargetUrl(request) {
   const type = (request.headers.get('content-type') || '').toLowerCase()
   if (!type.startsWith('application/json')) return null
-  // 按字节流式读、超限即停：不把客户端发来的大请求体整个读进内存
-  if (Number(request.headers.get('content-length') || 0) > MAX_REQUEST_BYTES) return null
-  const bytes = await readLimited(request, MAX_REQUEST_BYTES)
-  if (!bytes) return null
-  try {
-    const body = JSON.parse(new TextDecoder().decode(bytes))
-    return typeof body?.url === 'string' ? body.url : null
-  } catch {
-    return null
-  }
-}
-
-/** 流式读取，超过上限即中止；返回 null 表示超限 */
-async function readLimited(response, limit) {
-  if (!response.body) return new Uint8Array(0)
-  const reader = response.body.getReader()
-  const chunks = []
-  let total = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    total += value.byteLength
-    if (total > limit) {
-      await reader.cancel().catch(() => {})
-      return null
-    }
-    chunks.push(value)
-  }
-  const out = new Uint8Array(total)
-  let offset = 0
-  for (const c of chunks) {
-    out.set(c, offset)
-    offset += c.byteLength
-  }
-  return out
+  const body = await readBoundedJson(request, BODY_LIMITS.pageRequest)
+  return typeof body?.url === 'string' ? body.url : null
 }
 
 async function fetchPage(startUrl, signal, cors) {
@@ -72,20 +39,19 @@ async function fetchPage(startUrl, signal, cors) {
     let response
     try {
       // 新建 Headers：不转发客户端的任何头（Cookie / Authorization / 自定义头）
-      response = await fetch(current, {
+      response = await raceWithAbort(fetch(current, {
         method: 'GET',
         redirect: 'manual',
         signal,
         headers: { 'User-Agent': USER_AGENT, Accept: 'text/html,application/xhtml+xml;q=0.9' },
-      })
-    } catch (error) {
+      }), signal)
+    } catch {
       if (signal.aborted) return fail('timeout', 504, cors)
-      void error
       return fail('upstream_unreachable', 502, cors)
     }
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location')
-      await response.body?.cancel().catch(() => {})
+      cancelBody(response.body)
       if (!location) return fail('bad_redirect', 502, cors)
       if (hop >= MAX_REDIRECTS) return fail('too_many_redirects', 502, cors)
       // URL 会抹掉空的 userinfo，例如 https://@host/。
@@ -99,27 +65,22 @@ async function fetchPage(startUrl, signal, cors) {
       continue // 下一轮检验重定向地址及其解析结果
     }
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {})
+      cancelBody(response.body)
       return fail('upstream_status', 502, cors, { status: response.status })
     }
     const contentType = response.headers.get('content-type') || ''
     const mime = contentType.split(';')[0].trim().toLowerCase()
     if (!HTML_TYPES.includes(mime)) {
-      await response.body?.cancel().catch(() => {})
+      cancelBody(response.body)
       return fail('not_html', 415, cors, { contentType: mime })
-    }
-    const declared = Number(response.headers.get('content-length') || 0)
-    if (declared > MAX_PAGE_BYTES) {
-      await response.body?.cancel().catch(() => {})
-      return fail('too_large', 413, cors)
     }
     let bytes
     try {
-      bytes = await readLimited(response, MAX_PAGE_BYTES)
-    } catch {
+      bytes = await readBoundedBytes(response, MAX_PAGE_BYTES, { upstream: true, signal, timeoutMs: TIMEOUT_MS })
+    } catch (error) {
+      if (error instanceof BodyBudgetError) return fail(error.code, error.status, cors)
       return fail(signal.aborted ? 'timeout' : 'upstream_unreachable', signal.aborted ? 504 : 502, cors)
     }
-    if (!bytes) return fail('too_large', 413, cors)
     return new Response(bytes, {
       status: 200,
       headers: {
@@ -151,11 +112,17 @@ async function handleRequest(context) {
   const limited = checkProxyRate(request, { RATE_LIMIT_FETCH_PER_MIN: fetchLimit }, 'fetch-page', 'RATE_LIMIT_FETCH_PER_MIN', cors)
   if (limited) return limited
 
-  const target = await readTargetUrl(request)
+  let target
+  try {
+    target = await readTargetUrl(request)
+  } catch (error) {
+    if (error instanceof BodyBudgetError) return fail(error.code, error.status, cors)
+    return fail('invalid_request', 400, cors)
+  }
   if (!target) return fail('invalid_request', 400, cors)
 
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(bodyTimeout(true)), TIMEOUT_MS)
   try {
     return await fetchPage(target, controller.signal, cors)
   } finally {

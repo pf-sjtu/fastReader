@@ -17,9 +17,13 @@ import { resolveWebdav } from '../../_lib/upstream.js'
 import { normalizeCredentialBase } from '../../../src/services/shared/credentialScope'
 import { checkEgressUrl, guardPublicUrl } from '../../_lib/pageGuard.js'
 import { isFetchRedirect, isolateProxyResponse, proxyDataResponse } from '../../_lib/proxyResponse.js'
+import {
+  BODY_LIMITS, BodyBudgetError, bodyTimeout, cancelBody, checkDeclaredLength,
+  createByteCountingTransform, raceWithAbort, readBoundedBytes,
+} from '../../_lib/bodyBudget.js'
 
-// 请求体上限（字节），超限返回 413，防止 Worker 内存被打满
-const MAX_BODY_BYTES = 50 * 1024 * 1024
+const DAV_HEADERS_MS = 60_000
+const DAV_UPLOAD_MS = 10 * 60_000
 
 // 应用调用点见 src/services/webdav{Service.ts,/}，HEAD 和 MOVE 用于文档所列 DAV 兼容入口。
 // POST、COPY 没有一方调用或专门的兼容约定。OPTIONS 由代理本地处理。
@@ -65,6 +69,90 @@ function destinationError(code, cors) {
 
 function scopedLocation(base, requestUrl, response) {
   return resolveScopedDavReference(base, requestUrl, response.headers.get('location') || '', { allowQuery: true, allowComma: true })
+}
+
+async function fetchDav(target, method, headers, body, putLength) {
+  const upstream = new AbortController()
+  const streaming = method === 'PUT' && body !== null
+  const upload = new AbortController()
+  let uploadComplete = !streaming
+  let uploadDone
+  let stopUpload
+  let failure
+  const abortUpstream = (error) => {
+    failure ??= error
+    upstream.abort()
+  }
+  if (streaming) {
+    const { signal } = upload
+    const source = body.getReader()
+    const counter = createByteCountingTransform(BODY_LIMITS.davPut, putLength, (error) => {
+      cancelBody(source, error)
+      abortUpstream(error)
+    })
+    const writer = counter.writable.getWriter()
+    stopUpload = (reason) => {
+      cancelBody(source, reason)
+      void writer.abort(reason).catch(() => {})
+      upload.abort(reason)
+    }
+    const pipes = [pumpUpload(source, writer)]
+    body = counter.readable
+    // Workers 通过原生字节流发送上传，避免 fetch 中止 JS 流时产生未处理的拒绝。
+    // 已知长度时 FixedLengthStream 同时生成出站 Content-Length。
+    if (typeof globalThis.IdentityTransformStream === 'function') {
+      const transport = putLength > 0
+        ? new globalThis.FixedLengthStream(putLength)
+        : new globalThis.IdentityTransformStream()
+      pipes.push(body.pipeTo(transport.writable, { signal }))
+      body = transport.readable
+    }
+    uploadDone = Promise.all(pipes).then(() => { uploadComplete = true })
+    void uploadDone.catch((error) => {
+      if (!signal.aborted) abortUpstream(error)
+    })
+  }
+
+  const timer = setTimeout(() => abortUpstream(bodyTimeout(uploadComplete)), streaming ? DAV_UPLOAD_MS : DAV_HEADERS_MS)
+  let response
+  try {
+    const { signal } = upstream
+    const outbound = new Request(target, { method, headers, body, duplex: 'half', redirect: 'manual', cache: 'no-store', signal })
+    response = await raceWithAbort(fetch(outbound), signal)
+    // 上游可能先回响应头。只有完整处理过请求流才能向客户端确认上传成功。
+    if (streaming && response.ok) await raceWithAbort(uploadDone, signal)
+    signal.throwIfAborted()
+    return response
+  } catch (error) {
+    cancelBody(response?.body, error)
+    throw failure ?? error
+  } finally {
+    clearTimeout(timer)
+    if (!uploadComplete) stopUpload?.(upstream.signal.reason)
+  }
+}
+
+async function pumpUpload(source, writer) {
+  try {
+    for (;;) {
+      const { done, value } = await source.read()
+      if (done) break
+      await writer.write(value)
+    }
+    await writer.close()
+  } catch (error) {
+    cancelBody(source, error)
+    void writer.abort(error).catch(() => {})
+    throw error
+  } finally {
+    source.releaseLock()
+    writer.releaseLock()
+  }
+}
+
+function transportError(error, cors) {
+  if (error instanceof BodyBudgetError) return proxyError(error.code, error.status, cors)
+  return proxyError('Upstream unreachable', 502, cors)
 }
 
 async function handleRequest(context) {
@@ -136,64 +224,59 @@ async function handleRequest(context) {
   }
   upstreamHeaders.set('Authorization', dav.basicAuth)
 
-  const declaredLength = Number(request.headers.get('Content-Length'))
-  if (declaredLength > MAX_BODY_BYTES) {
-    return proxyError('Payload too large', 413, cors)
-  }
-
-  if (request.body && !['PUT', 'PROPFIND'].includes(request.method)) {
-    return proxyError('dav_body_not_supported', 400, cors)
-  }
-
-  const checked = await guardPublicUrl(upstreamUrl)
-  if (checked.error) return destinationError(checked.error, cors)
-
-  // 已知长度的 PUT 保持流式转发。PROPFIND 可在目录补尾斜杠后重发。
-  const streamingPut = request.method === 'PUT' && Number.isSafeInteger(declaredLength) && declaredLength > 0
   let body = request.body
-  if (body && !streamingPut) {
-    const buffer = await request.arrayBuffer()
-    if (buffer.byteLength > MAX_BODY_BYTES) return proxyError('Payload too large', 413, cors)
-    body = buffer
+  let putLength = null
+  try {
+    if (request.method === 'PROPFIND') {
+      const bytes = await readBoundedBytes(request, BODY_LIMITS.davPropfind)
+      body = bytes.byteLength ? bytes : null
+    } else {
+      const declaredLength = checkDeclaredLength(request, BODY_LIMITS.davPut)
+      if (request.method === 'PUT') {
+        putLength = declaredLength
+        if (!body && putLength > 0) return proxyError('invalid_content_length', 400, cors)
+      } else if (body) {
+        cancelBody(body)
+        return proxyError('dav_body_not_supported', 400, cors)
+      }
+    }
+  } catch (error) {
+    if (error instanceof BodyBudgetError) return transportError(error, cors)
+    return proxyError('invalid_body', 400, cors)
   }
-
-  const buildRequest = (target) =>
-    new Request(target, {
-      method: request.method,
-      headers: upstreamHeaders,
-      body,
-      duplex: 'half',
-      redirect: 'manual',
-      cache: 'no-store',
-    })
+  const checked = await guardPublicUrl(upstreamUrl)
+  if (checked.error) {
+    cancelBody(request.method === 'PUT' ? request.body : null)
+    return destinationError(checked.error, cors)
+  }
 
   let currentUrl = checked.url
   let response
   try {
-    response = await fetch(buildRequest(currentUrl))
-  } catch {
-    return proxyError('Upstream unreachable', 502, cors)
+    response = await fetchDav(currentUrl, request.method, upstreamHeaders, body, putLength)
+  } catch (error) {
+    return transportError(error, cors)
   }
 
   // 只跟随一次；同一个域名也要在下一次 fetch 之前重新做公网预检。
   if (isFetchRedirect(response.status)) {
     const redirectUrl = scopedLocation(serverUrl, currentUrl, response)
-    await response.body?.cancel().catch(() => {})
+    cancelBody(response.body)
     if (!redirectUrl) return proxyError('upstream_redirect_not_allowed', 502, cors)
     const redirect = await guardPublicUrl(redirectUrl)
     if (redirect.error) return destinationError(redirect.error, cors)
-    if (body && streamingPut) return proxyError('upstream_redirect_body_not_replayable', 502, cors)
+    if (body && request.method === 'PUT') return proxyError('upstream_redirect_body_not_replayable', 502, cors)
     if (response.status === 303 && !['GET', 'HEAD'].includes(request.method)) {
       return proxyError('upstream_redirect_not_allowed', 502, cors)
     }
     try {
       currentUrl = redirect.url
-      response = await fetch(buildRequest(currentUrl))
-    } catch {
-      return proxyError('Upstream unreachable', 502, cors)
+      response = await fetchDav(currentUrl, request.method, upstreamHeaders, body, putLength)
+    } catch (error) {
+      return transportError(error, cors)
     }
     if (isFetchRedirect(response.status)) {
-      await response.body?.cancel().catch(() => {})
+      cancelBody(response.body)
       return proxyError('upstream_redirect_not_allowed', 502, cors)
     }
   }

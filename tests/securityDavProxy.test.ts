@@ -72,7 +72,10 @@ function calledUrls(): string[] {
 }
 
 beforeEach(() => {
-  fetchMock = vi.fn(async () => new Response('ok', { status: 200, headers: { 'content-type': 'text/plain' } }))
+  fetchMock = vi.fn(async (request: Request) => {
+    if (request.method === 'PUT') await request.arrayBuffer()
+    return new Response('ok', { status: 200, headers: { 'content-type': 'text/plain' } })
+  })
   vi.stubGlobal('fetch', (input: RequestInfo | URL) => offlineProxyDns(input) ?? fetchMock(input))
 })
 afterEach(() => {
@@ -270,11 +273,17 @@ describe('DAV 代理：响应头白名单', () => {
   it('非 3xx 的 location 仅在同源作用域内保留', async () => {
     const env = createEnv()
     await seedWebdav(env)
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 201, headers: { location: '/dav/Books/a.md' } }))
+    fetchMock.mockImplementationOnce(async (request: Request) => {
+      await request.text()
+      return new Response(null, { status: 201, headers: { location: '/dav/Books/a.md' } })
+    })
     let res = await davRequest({ method: 'PUT', body: 'x', env })
     expect(res.headers.get('location')).toBe('https://dav.example.com/dav/Books/a.md')
 
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 201, headers: { location: 'https://evil.com/a' } }))
+    fetchMock.mockImplementationOnce(async (request: Request) => {
+      await request.text()
+      return new Response(null, { status: 201, headers: { location: 'https://evil.com/a' } })
+    })
     res = await davRequest({ method: 'PUT', body: 'x', env })
     expect(res.headers.get('location')).toBeNull()
   })
@@ -313,16 +322,21 @@ describe('DAV 代理：请求体上限', () => {
     })
     const res = await davRequest({ method: 'PUT', body: stream, env })
     expect(res.status).toBe(413)
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(await res.text()).toBe('payload_too_large')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('正常大小 body 原样透传', async () => {
     const env = createEnv()
     await seedWebdav(env)
+    let sent
+    fetchMock.mockImplementationOnce(async (request: Request) => {
+      sent = await request.text()
+      return new Response('ok')
+    })
     const res = await davRequest({ method: 'PUT', body: 'hello', env })
     expect(res.status).toBe(200)
-    const req = fetchMock.mock.calls[0][0] as Request
-    expect(await req.text()).toBe('hello')
+    expect(sent).toBe('hello')
   })
 })
 
