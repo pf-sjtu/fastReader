@@ -124,7 +124,7 @@ export function WorkspaceLayout({
         </Sheet>
 
         <Sheet open={dockSheetOpen} onOpenChange={setDockSheetOpen}>
-          <SheetContent side="bottom" className="h-[80dvh] gap-0 rounded-t-xl p-3">
+          <SheetContent side="bottom" className="h-[80dvh] gap-0 rounded-t-lg p-3">
             <SheetHeader className="sr-only">
               <SheetTitle>{t('workspace.mobile.dock')}</SheetTitle>
               <SheetDescription>{t('workspace.mobile.dockDescription')}</SheetDescription>

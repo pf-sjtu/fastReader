@@ -467,12 +467,49 @@ describe('DAV 流式预算', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('小体积已知长度条件 PUT 先缓冲再发送，提前 412 稳定返回完整正文', async () => {
+  it('AI SSE 首帧后收到半行再静默，有界缓冲保持行边界并照常发出心跳探测，补齐后完整交付', async () => {
+    vi.useFakeTimers()
+    const env = await envWithProxy()
+    const encoder = new TextEncoder()
+    let pushUpstream!: (chunk: string) => void
+    let closeUpstream!: () => void
+    forward.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"首"}}]}\n\n'))
+        pushUpstream = (chunk) => controller.enqueue(encoder.encode(chunk))
+        closeUpstream = () => controller.close()
+      },
+    }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
+    const res = await ai({
+      env,
+      request: new Request(`${host}/api/ai/?path=chat/completions`, {
+        method: 'POST',
+        headers: { 'X-Provider-Id': 'test', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'm', stream: true }),
+      }),
+    })
+    const reader = res.body!.getReader()
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('首')
+    // 发送半行（无换行）后静默，下游流仍停在行边界并收到心跳
+    pushUpstream('data: {"choices":[{"delta":')
+    const hbRead = reader.read()
+    await vi.advanceTimersByTimeAsync(2_001)
+    expect(new TextDecoder().decode((await hbRead).value)).toBe(': keepalive\n')
+    // 补齐剩余半行并结束，验证不丢字节
+    pushUpstream('{"content":"尾"}}]}\n\ndata: [DONE]\n\n')
+    closeUpstream()
+    const tail = new TextDecoder().decode((await reader.read()).value)
+    expect(tail).toBe('data: {"choices":[{"delta":{"content":"尾"}}]}\n\ndata: [DONE]\n\n')
+    expect((await reader.read()).done).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('小体积已知长度条件 PUT 先缓冲再发送，提前 412 稳定返回完整正文；响应体断流返结构化 502', async () => {
     forward.mockImplementationOnce(async (outbound: Request) => {
       expect(await outbound.text()).toBe('conditional-body')
       return new Response('etag mismatch', { status: 412, headers: { 'Content-Type': 'text/plain' } })
     })
-    const req = new Request(`${host}/api/dav/`, {
+    const makeConditionalReq = () => new Request(`${host}/api/dav/`, {
       method: 'PUT',
       headers: {
         'X-WebDAV-Path': '/dav/Books/summary.md',
@@ -481,10 +518,19 @@ describe('DAV 流式预算', () => {
       },
       body: 'conditional-body',
     })
-    const response = await dav({ env: await envWithProxy(), request: req })
+    const response = await dav({ env: await envWithProxy(), request: makeConditionalReq() })
     expect(response.status).toBe(412)
     expect(await response.text()).toBe('etag mismatch')
     isolation(response)
+
+    forward.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+      pull(controller) { controller.error(new Error('socket hang up')) },
+    }), { status: 412, headers: { 'Content-Type': 'text/plain' } }))
+    const broken = await dav({ env: await envWithProxy(), request: makeConditionalReq() })
+    expect(broken.status).toBe(502)
+    expect(broken.headers.get('X-Proxy-Error')).toBe('1')
+    expect(await broken.text()).toBe('Upstream unreachable')
+    isolation(broken)
   })
 
   it('SSE 客户端断开（request.signal abort）后立即中止上游，无需等待空闲超时', async () => {

@@ -174,4 +174,26 @@ describe('共享状态写入约束', () => {
     expect(await corrupt.json()).toMatchObject({ error: 'storage_readonly', reason: 'legacy_kv_corrupt' })
     expect(db.__all('SELECT section FROM shared_state')).toEqual([])
   })
+
+  it('KV list 首页为空且 list_complete:false 时继续翻页，命中或未扫描完均拒绝 If-Match: 0 覆盖', async () => {
+    const db = createSqliteD1()
+    const env = createEnv({ FASTREADER_DB: db })
+    env.FASTREADER_KV.get = async () => null
+    env.FASTREADER_KV.list = async (opts?: { cursor?: string }) => (
+      opts?.cursor
+        ? { keys: [{ name: 'state:ai' }], list_complete: true }
+        : { keys: [], list_complete: false, cursor: 'page-2' }
+    )
+    const paged = await request(env, '/ai', 'PUT', { data: { providers: [] } }, '0')
+    expect(paged.status).toBe(503)
+    expect(await paged.json()).toMatchObject({ error: 'storage_readonly', reason: 'legacy_kv_negative_cache' })
+    expect(db.__all('SELECT section FROM shared_state')).toEqual([])
+
+    // 超过翻页预算仍 list_complete:false：结果不确定，保守拒绝
+    env.FASTREADER_KV.list = async () => ({ keys: [], list_complete: false, cursor: 'next' })
+    const uncertain = await request(env, '/processing', 'PUT', { data: {} }, '0')
+    expect(uncertain.status).toBe(503)
+    expect(await uncertain.json()).toMatchObject({ error: 'storage_readonly', reason: 'legacy_kv_negative_cache' })
+    expect(db.__all('SELECT section FROM shared_state')).toEqual([])
+  })
 })

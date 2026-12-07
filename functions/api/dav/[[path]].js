@@ -124,20 +124,15 @@ async function fetchDav(target, method, headers, body, putLength) {
     // 上游可能先回响应头。只有完整处理过请求流才能向客户端确认上传成功。
     if (streaming && response.ok) await raceWithAbort(uploadDone, signal)
     signal.throwIfAborted()
-    // 流式上传收到提前非 2xx 响应时，先读完有界错误正文（或取消 3xx 正文），再停止上传流，
-    // 避免在 workerd 中提前中止双向连接导致 412 正文丢失或提前 307 连接重置。
-    if (streaming && !response.ok) {
+    // PUT 收到提前非 2xx 响应时，在代理内先按有界预算读完错误正文（或取消 3xx 正文），再停止上传流，
+    // 避免转发流式 response 时因上游写完即销毁套接字引发客户端 socket hang up；传输失败抛给外层返结构化 502。
+    if (method === 'PUT' && !response.ok) {
       if (isFetchRedirect(response.status)) {
         cancelBody(response.body)
         if (!uploadComplete) stopUpload?.()
         return new Response(null, { status: response.status, headers: response.headers })
       }
-      let errBytes = new Uint8Array(0)
-      try {
-        errBytes = await readBoundedBytes(response, BODY_LIMITS.davPropfind, { timeoutMs: DAV_EARLY_ERROR_BODY_MS, upstream: true })
-      } catch {
-        cancelBody(response.body)
-      }
+      const errBytes = await readBoundedBytes(response, BODY_LIMITS.davPropfind, { timeoutMs: DAV_EARLY_ERROR_BODY_MS, upstream: true })
       if (!uploadComplete) stopUpload?.()
       const errHeaders = new Headers(response.headers)
       errHeaders.delete('content-encoding')

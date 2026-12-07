@@ -449,12 +449,18 @@
     font-weight: 600;
   }
 
-  /* 特别优化2级标题 */
-  /* 标题 / 段落 / 列表的正文色统一走 --foreground（换主题只改变量，不需要 .dark 副本） */
+  /* 总结正文内各层级标题不超过正文字号的 1.2 倍（避免 prose 默认把 h1/h3 拉得比 h2 更大） */
+  .markdown-card-content h1,
   .markdown-card-content h2 {
     font-size: 1.2em;
     margin-top: 1.4em;
     margin-bottom: 0.6em;
+  }
+
+  .markdown-card-content h3 {
+    font-size: 1.08em;
+    margin-top: 1.2em;
+    margin-bottom: 0.5em;
   }
 
   

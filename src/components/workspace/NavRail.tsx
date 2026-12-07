@@ -45,6 +45,13 @@ export function NavRail({
 
   return (
     <div className="relative h-full w-3.5 shrink-0 py-2" data-processing={processing || undefined}>
+      <button
+        type="button"
+        onClick={onExpand}
+        aria-label={t('workspace.nav.expand')}
+        title={t('workspace.nav.expand')}
+        className="absolute inset-0 z-0 cursor-pointer rounded-md outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring"
+      />
       <div
         role="progressbar"
         aria-label={processing ? t('nav.processingProgress') : t('workspace.nav.progress')}
@@ -52,7 +59,7 @@ export function NavRail({
         aria-valuemax={total}
         aria-valuenow={processing ? done : current}
         aria-valuetext={`${processing ? done : current}/${total}`}
-        className="relative mx-auto h-full w-full"
+        className="pointer-events-none relative z-10 mx-auto h-full w-full"
       >
         {/* 轨道与已完成填充（处理中 = 已跑完的章，阅读中 = 当前阅读位置） */}
         <span className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 rounded-full bg-border" />
@@ -70,7 +77,7 @@ export function NavRail({
           />
         )}
         {showDots && (
-          <ol className="absolute inset-0 flex flex-col justify-between">
+          <ol className="pointer-events-none absolute inset-0 flex flex-col justify-between">
             {chapters.map((c, i) => {
               const state = processing
                 ? i + 1 <= done
@@ -84,7 +91,13 @@ export function NavRail({
                     ? 'read'
                     : 'todo'
               return (
-                <li key={c.id} title={c.title} data-state={state} className="flex justify-center">
+                <li
+                  key={c.id}
+                  title={c.title}
+                  data-state={state}
+                  onClick={onExpand}
+                  className="pointer-events-auto flex cursor-pointer justify-center"
+                >
                   <span
                     className={cn(
                       'block rounded-full transition-all',
@@ -101,13 +114,6 @@ export function NavRail({
           </ol>
         )}
       </div>
-      <button
-        type="button"
-        onClick={onExpand}
-        aria-label={t('workspace.nav.expand')}
-        title={t('workspace.nav.expand')}
-        className="absolute inset-0 cursor-pointer rounded-md outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring"
-      />
     </div>
   )
 }

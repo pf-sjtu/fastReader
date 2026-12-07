@@ -68,9 +68,10 @@ async function processAllChapters(page: Page, epub: string) {
 }
 
 async function selectText(paragraph: Locator) {
-  await paragraph.scrollIntoViewIfNeeded()
-  // 用真实 DOM 选区触发界面自己的事件处理，不依赖字体宽度或拖选距离。
-  await paragraph.evaluate((element) => {
+  // 滚到容器居中并等两帧让异步 scroll 事件落定，避免迟到的 scroll 事件清掉刚弹出的划线工具条。
+  await paragraph.evaluate(async (element) => {
+    element.scrollIntoView({ block: 'center', inline: 'nearest' })
+    await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
     const range = document.createRange()
     range.selectNodeContents(element)
     const selection = window.getSelection()!

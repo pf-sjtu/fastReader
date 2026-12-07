@@ -72,17 +72,33 @@ export function isSection(value) {
   return typeof value === 'string' && SECTIONS.includes(value)
 }
 
+const MAX_KV_LIST_PAGES = 10
+
+/**
+ * Cloudflare Workers KV 的 list() 可能返回空 keys 且 list_complete:false（需翻页）。
+ * 仅在预算内确认扫描完成且全程未命中时返回 false；命中或结果不确定时保守返回 true。
+ */
+async function legacyKeyMayExist(kv, key) {
+  if (typeof kv.list !== 'function') return false
+  let cursor
+  for (let page = 0; page < MAX_KV_LIST_PAGES; page++) {
+    const listed = await kv.list(cursor ? { prefix: key, cursor } : { prefix: key })
+    if (Array.isArray(listed?.keys) && listed.keys.some((entry) => entry?.name === key)) return true
+    if (listed?.list_complete !== false) return false
+    if (!listed?.cursor) return true
+    cursor = listed.cursor
+  }
+  return true
+}
+
 /** 读取单节；不存在时返回 null。strict=true（写路径）时若检出 KV 负缓存或损坏数据则拒绝视为未初始化。 */
 async function readLegacySection(env, section, { strict = false } = {}) {
   const kv = getKv(env)
   const key = stateKey(section)
   const raw = await kv.get(key)
   if (!raw) {
-    if (strict && typeof kv.list === 'function') {
-      const listed = await kv.list({ prefix: key, limit: 1 })
-      if (Array.isArray(listed?.keys) && listed.keys.some((entry) => entry?.name === key)) {
-        throw new StateStorageError('storage_readonly', { ...stateStorage(env), reason: 'legacy_kv_negative_cache' })
-      }
+    if (strict && await legacyKeyMayExist(kv, key)) {
+      throw new StateStorageError('storage_readonly', { ...stateStorage(env), reason: 'legacy_kv_negative_cache' })
     }
     return null
   }

@@ -54,18 +54,20 @@ export function SelectionToolbar({ bodyEl, chapters, onOpenNotes }: Props) {
     // mouseup / keyup / touchend 之后选区才稳定
     const onUp = () => window.setTimeout(refresh, 0)
     const clear = () => setPending(null)
+    const onSelectionChange = () => {
+      if (window.getSelection()?.isCollapsed) clear()
+    }
     bodyEl.addEventListener('mouseup', onUp)
     bodyEl.addEventListener('keyup', onUp)
     bodyEl.addEventListener('touchend', onUp)
     bodyEl.addEventListener('scroll', clear, { passive: true })
-    document.addEventListener('selectionchange', () => {
-      if (window.getSelection()?.isCollapsed) clear()
-    })
+    document.addEventListener('selectionchange', onSelectionChange)
     return () => {
       bodyEl.removeEventListener('mouseup', onUp)
       bodyEl.removeEventListener('keyup', onUp)
       bodyEl.removeEventListener('touchend', onUp)
       bodyEl.removeEventListener('scroll', clear)
+      document.removeEventListener('selectionchange', onSelectionChange)
     }
   }, [bodyEl])
 
@@ -97,8 +99,9 @@ export function SelectionToolbar({ bodyEl, chapters, onOpenNotes }: Props) {
       aria-label={t('notes.toolbar')}
       className="fixed z-50 flex gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
       style={{ left: pending.left, top: pending.top }}
-      // 点按钮不能让选区丢失
+      // 点按钮不能让选区丢失（同时拦截 pointerdown 兼容触摸/移动端）
       onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={(e) => e.preventDefault()}
     >
       <Button size="xs" variant="ghost" onClick={() => commit(false)}>
         <Highlighter className="size-3.5" />

@@ -151,6 +151,17 @@ export function createByteCountingTransform(limit, expectedLength, onError) {
 const PROXY_TIMEOUT_SSE = new TextEncoder().encode('\n\nevent: juhua_proxy_error\ndata: {"error":"upstream_timeout"}\n\n')
 const SSE_HEARTBEAT = new TextEncoder().encode(': keepalive\n')
 const SSE_HEARTBEAT_MS = 2_000
+const SSE_LINE_BUFFER_LIMIT = 64 * KiB
+const EMPTY_BYTES = new Uint8Array(0)
+
+function concatBytes(a, b) {
+  if (!a.byteLength) return b
+  if (!b.byteLength) return a
+  const out = new Uint8Array(a.byteLength + b.byteLength)
+  out.set(a, 0)
+  out.set(b, a.byteLength)
+  return out
+}
 
 /** 下游逐块拉取，只有等待上游数据时才计算空闲时间；客户端断开或 SSE 心跳探测断连后立即中止上游。 */
 export function streamWithReadTimeout(body, upstream, {
@@ -163,6 +174,7 @@ export function streamWithReadTimeout(body, upstream, {
   let heartbeatTimer
   let finished = false
   let atLineStart = true
+  let pendingLine = EMPTY_BYTES
   let streamController = null
 
   function finish(reason, cancel = false) {
@@ -171,6 +183,7 @@ export function streamWithReadTimeout(body, upstream, {
     clearTimeout(idleTimer)
     clearTimeout(totalTimer)
     clearInterval(heartbeatTimer)
+    pendingLine = EMPTY_BYTES
     clientSignal?.removeEventListener?.('abort', onClientAbort)
     if (cancel) {
       cancelBody(reader, reason)
@@ -227,37 +240,64 @@ export function streamWithReadTimeout(body, upstream, {
       totalTimer = setTimeout(() => failTimeout(controller), totalMs)
     },
     async pull(controller) {
-      if (finished) return
-      idleTimer = setTimeout(() => failTimeout(controller), idleMs)
-      // workerd 在请求体读完后等待静默上游期间不会仅凭 TCP FIN 立刻取消流；
-      // 行首周期性写入 SSE 注释探测下游写端，既不重置上游空闲计时，也能在客户端断开后迅速触发 cancel 并中止上游。
-      if (sse && heartbeatMs > 0) {
-        heartbeatTimer = setInterval(() => {
-          if (finished || !atLineStart) return
-          try {
-            controller.enqueue(SSE_HEARTBEAT)
-          } catch (error) {
-            finish(error, true)
-          }
-        }, heartbeatMs)
-      }
-      try {
-        const { done, value } = await reader.read()
-        if (finished) return
-        if (done) {
-          controller.close()
-          finish()
-        } else {
-          if (value?.byteLength) atLineStart = value[value.byteLength - 1] === 0x0a
-          controller.enqueue(value)
+      while (!finished) {
+        idleTimer = setTimeout(() => failTimeout(controller), idleMs)
+        // workerd 在请求体读完后等待静默上游期间不会仅凭 TCP FIN 立刻取消流；
+        // SSE 下有界缓存未完成行，确保已转发下游停在行边界，使心跳探测在半行静默时也能触发 cancel 并中止上游。
+        if (sse && heartbeatMs > 0) {
+          heartbeatTimer = setInterval(() => {
+            if (finished || !atLineStart) return
+            try {
+              controller.enqueue(SSE_HEARTBEAT)
+            } catch (error) {
+              finish(error, true)
+            }
+          }, heartbeatMs)
         }
-      } catch (error) {
-        if (finished) return
-        controller.error(error)
-        finish(error, true)
-      } finally {
-        clearTimeout(idleTimer)
-        clearInterval(heartbeatTimer)
+        try {
+          const { done, value } = await reader.read()
+          if (finished) return
+          if (done) {
+            if (pendingLine.byteLength > 0) {
+              const tail = pendingLine
+              pendingLine = EMPTY_BYTES
+              controller.enqueue(tail)
+            }
+            controller.close()
+            finish()
+            return
+          }
+          if (!sse) {
+            controller.enqueue(value)
+            return
+          }
+          if (!value?.byteLength) continue
+          const lastNl = value.lastIndexOf(0x0a)
+          if (lastNl !== -1) {
+            const complete = concatBytes(pendingLine, value.subarray(0, lastNl + 1))
+            pendingLine = value.slice(lastNl + 1)
+            atLineStart = true
+            controller.enqueue(complete)
+            return
+          }
+          if (pendingLine.byteLength + value.byteLength <= SSE_LINE_BUFFER_LIMIT) {
+            pendingLine = concatBytes(pendingLine, value)
+            continue
+          }
+          const flush = concatBytes(pendingLine, value)
+          pendingLine = EMPTY_BYTES
+          atLineStart = false
+          controller.enqueue(flush)
+          return
+        } catch (error) {
+          if (finished) return
+          controller.error(error)
+          finish(error, true)
+          return
+        } finally {
+          clearTimeout(idleTimer)
+          clearInterval(heartbeatTimer)
+        }
       }
     },
     cancel(reason) {
