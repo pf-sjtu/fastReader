@@ -35,16 +35,17 @@ export function extractLegacySecrets(
   migratedSecrets: Record<string, string>,
   isPlaceholder: (value: string) => boolean,
 ): Record<string, string | null> {
-  const out: Record<string, string | null> = Object.fromEntries(
-    Object.entries(migratedSecrets).filter(([, key]) => !isPlaceholder(key)),
-  )
+  const out: Record<string, string | null> = Object.create(null)
+  for (const [id, key] of Object.entries(migratedSecrets)) {
+    if (!isPlaceholder(key)) out[id] = key
+  }
   const entries = Array.isArray(legacy?.providers) ? legacy.providers : []
   for (const entry of entries as Array<{ provider?: string; apiUrl?: string; apiKey?: unknown }>) {
     if (entry?.apiKey !== null) continue
     const protocol = toProtocol(entry.provider)
     const baseUrl = resolveLegacyBaseUrl(entry.provider, entry.apiUrl)
     const id = providerIdFor(protocol, baseUrl, '')
-    if (!(id in out)) out[id] = null
+    if (!Object.hasOwn(out, id)) out[id] = null
   }
   return out
 }
@@ -63,7 +64,8 @@ function sameEndpointAndProtocol(
 export function bindImportCredentials(plan: ImportPlan, previousAI: AIState, previousDav: WebDAVConfig) {
   const ids = new Set<string>()
   const legacyIds = new Set(plan.legacyProviderIds ?? [])
-  const providerSecrets: Record<string, string | null> = { ...plan.providerSecrets }
+  const providerSecrets: Record<string, string | null> = Object.create(null)
+  for (const [key, value] of Object.entries(plan.providerSecrets)) providerSecrets[key] = value
   const remappedIds = new Map<string, string>()
   const providers: ProviderEntry[] = []
 
@@ -73,18 +75,20 @@ export function bindImportCredentials(plan: ImportPlan, previousAI: AIState, pre
       return { code: 'invalid_credential_scope' } as const
     }
     let old = previousAI.providers?.find((candidate) => candidate.id === provider.id)
-    if (!old && legacyIds.has(provider.id)) {
+    if (legacyIds.has(provider.id)) {
       const scopeMatches = (previousAI.providers ?? []).filter((candidate) => sameEndpointAndProtocol(candidate, provider))
-      if (scopeMatches.length === 1 && !ids.has(scopeMatches[0].id)) {
+      if (scopeMatches.length > 1 && providerSecrets[provider.id] === undefined) {
+        return { code: 'credential_reentry_required' } as const
+      }
+      if (!old && scopeMatches.length === 1 && !ids.has(scopeMatches[0].id)) {
         old = scopeMatches[0]
         if (Object.hasOwn(providerSecrets, provider.id)) {
-          providerSecrets[old.id] = providerSecrets[provider.id]
+          const carried = providerSecrets[provider.id]
           delete providerSecrets[provider.id]
+          providerSecrets[old.id] = carried
         }
         remappedIds.set(provider.id, old.id)
         provider = { ...provider, id: old.id }
-      } else if (scopeMatches.length > 1 && providerSecrets[provider.id] === undefined) {
-        return { code: 'credential_reentry_required' } as const
       }
     }
     if (ids.has(provider.id)) return { code: 'duplicate_provider_id' } as const

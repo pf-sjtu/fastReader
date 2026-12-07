@@ -20,7 +20,7 @@ import {
 import type { ProviderEntry, ProviderModel } from '../../../types/ai'
 import { restoreAIState, snapshotAIState, useAIConfigStore } from '../../../stores/ai-config'
 import { sameProviderScope } from '../../../services/shared/credentialScope'
-import { flushSection, useSyncStatusStore } from '../../../services/shared/sharedState'
+import { flushSection, getSavedSection, useSyncStatusStore } from '../../../services/shared/sharedState'
 import type { CatalogState } from './useCatalog'
 import { WizardPresetStep, type PresetChoice } from './WizardPresetStep'
 import { WizardCredentialsStep, type FetchState, type WizardDraft } from './WizardCredentialsStep'
@@ -188,6 +188,7 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
     }
 
     const before = snapshotAIState()
+    const savedBefore = getSavedSection('ai')
     let id: string
     if (savedId && store.getProvider(savedId)) {
       id = savedId
@@ -206,7 +207,13 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
     setSaving(false)
     setSaveFailed(!saved)
     if (!saved) {
-      restoreAIState(before)
+      // 仅当服务端快照未因并发 409 前进时才回滚到保存前快照；若 409 已合入远端新值，则恢复最新已保存快照，避免旧值覆写远端。
+      const savedAfter = getSavedSection('ai')
+      if (savedAfter && savedAfter !== savedBefore) {
+        restoreAIState({ ai: structuredClone(savedAfter as typeof before.ai), pending: new Map() })
+      } else {
+        restoreAIState(before)
+      }
       return
     }
     setSavedId(id)

@@ -73,6 +73,7 @@ describe.each(['KV', 'D1'])('%s 凭据条件写入', (backend) => {
     for (const [status, code, entries] of [
       [422, 'duplicate_provider_id', [PROVIDER, PROVIDER]],
       [422, 'invalid_provider_id', [{ ...PROVIDER, id: 'one ' }]],
+      [422, 'invalid_provider_id', [{ ...PROVIDER, id: 'one\u0085' }]],
       [422, 'invalid_credential_scope', [{ ...PROVIDER, baseUrl: `https://${NEW}@provider.example/` }]],
       [422, 'invalid_credential_scope', [{ ...PROVIDER, baseUrl: 'https://provider.example/v1//' }]],
       ...[undefined, '', { hasSecret: false }].map((apiKey) => [422, 'credential_reentry_required', [{ ...PROVIDER, type: 'Gemini', apiKey }]]),

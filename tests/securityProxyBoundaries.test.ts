@@ -267,7 +267,7 @@ describe('DAV 方法、资源与协议元数据', () => {
       const client = createClient(`http://127.0.0.1:${address.port}/dav/`)
       const listing = await client.getDirectoryContents('/Books/')
       expect(listing).toMatchObject([{ basename: '新书.epub', size: 42, type: 'file', mime: 'application/epub+zip', etag: 'v2' }])
-      expect(proxyHeaders?.get('content-type')).toBe('text/xml')
+      expect(proxyHeaders?.get('content-type')).toBe('text/xml; charset=utf-8')
       expect(proxyHeaders?.get('content-disposition')).toBe('attachment')
       const req = upstream.mock.calls[0][0] as Request
       expect(req.method).toBe('PROPFIND')
@@ -377,15 +377,23 @@ describe('AI、DAV 与模型列表的公网目的地', () => {
   })
 
   it('DAV 多段 206 保留校验后的 multipart/byteranges boundary，文本保留合法 charset，Location 允许合法逗号', async () => {
-    upstream.mockResolvedValueOnce(new Response('--d\r\nContent-Range: bytes 0-0/10\r\n\r\na\r\n--d--', {
+    upstream.mockResolvedValueOnce(new Response('--part 1\r\nContent-Range: bytes 0-0/10\r\n\r\na\r\n--part 1--', {
       status: 206,
-      headers: { 'Content-Type': 'multipart/byteranges; boundary=d' },
+      headers: { 'Content-Type': 'multipart/byteranges; boundary="part 1"' },
     }))
     const multi = await handle('dav', { headers: { Range: 'bytes=0-0,9-9' } })
     expect(multi.status).toBe(206)
     expectIsolation(multi)
-    expect(multi.headers.get('content-type')).toBe('multipart/byteranges; boundary="d"')
+    expect(multi.headers.get('content-type')).toBe('multipart/byteranges; boundary="part 1"')
     expect(multi.headers.get('content-disposition')).toBe('attachment')
+
+    upstream.mockResolvedValueOnce(new Response('<d:multistatus/>', {
+      status: 207,
+      headers: { 'Content-Type': 'text/xml; charset=iso-8859-1' },
+    }))
+    const xmlCharset = await handle('dav', { method: 'PROPFIND' })
+    expect(xmlCharset.status).toBe(207)
+    expect(xmlCharset.headers.get('content-type')).toBe('text/xml; charset=iso-8859-1')
 
     upstream.mockResolvedValueOnce(new Response(new Uint8Array([0xff, 0xfe, 0x41, 0x00]), {
       status: 200,
@@ -404,7 +412,7 @@ describe('AI、DAV 与模型列表的公网目的地', () => {
     expect(created.headers.get('location')).toBe('https://data.example.com:8443/dav/Books/report,final.md')
   })
 
-  it('代理路径下未捕获异常仍由中间件返回带五个隔离头的 500 JSON', async () => {
+  it('代理路径下未捕获异常（含 OPTIONS 与鉴权分支）均由中间件返回带五个隔离头的 500 JSON', async () => {
     const token = await createSessionToken(env)
     const crashing = vi.fn(async () => { throw new Error('kv boom') })
     for (const path of ['/api/ai/', '/api/dav', '/api/providers/models', '/api/fetch-page']) {
@@ -416,6 +424,14 @@ describe('AI、DAV 与模型列表的公网目的地', () => {
       expect(res.status).toBe(500)
       expectIsolation(res)
       expect(await res.json()).toEqual({ error: 'internal_error' })
+
+      const opt = await middleware({
+        request: new Request(app + path, { method: 'OPTIONS' }),
+        env,
+        next: crashing,
+      })
+      expect(opt.status).toBe(500)
+      expectIsolation(opt)
     }
   })
 

@@ -259,4 +259,42 @@ describe('AI 向导 422 失败回滚', () => {
       intercept = undefined
     }
   })
+
+  it('并发 409 合并更新服务端快照后若写回失败，不将旧快照盖回远端新值', async () => {
+    const onOpenChange = vi.fn()
+    // 远端先把服务商改成新端点与新密钥（rev 2）
+    const remote = await route(new Request('https://app.example/api/state/ai', {
+      method: 'PUT',
+      headers: { 'If-Match': '1' },
+      body: JSON.stringify({ data: {
+        providers: [{ ...provider, name: 'Remote Updated', baseUrl: 'https://remote.example/v2', apiKey: NEXT }],
+        active: { providerId: provider.id, modelId: 'm' },
+        defaultTemperature: 0.7,
+      } }),
+    }))
+    expect(remote.status).toBe(200)
+    // 第二次重试（合并后）也失败返回 500，迫使 flushSection 返回 false
+    let puts = 0
+    intercept = (request) => {
+      if (request.method === 'PUT' && request.url.endsWith('/ai')) {
+        puts++
+        if (puts >= 2) return Promise.resolve(Response.json({ error: 'internal_error' }, { status: 500 }))
+      }
+      return undefined
+    }
+    app = mount(<ProviderWizard open onOpenChange={onOpenChange} provider={useAIConfigStore.getState().ai.providers[0]}
+      catalog={{ status: 'ready', presets: [], degraded: false }} />)
+    typeInto(input('wizard-name'), 'Local Edit')
+    const logs = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      click(button('common.save'))
+      await waitFor(() => expect(document.body.textContent).toContain(t('credentials.unsaved')))
+      // 本地 store 应保持远端最新快照，而不是旧的 Saved / provider.example
+      expect(useAIConfigStore.getState().ai.providers[0].name).toBe('Remote Updated')
+      expect(useAIConfigStore.getState().ai.providers[0].baseUrl).toBe('https://remote.example/v2')
+    } finally {
+      logs.mockRestore()
+      intercept = undefined
+    }
+  })
 })
