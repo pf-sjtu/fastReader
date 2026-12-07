@@ -504,6 +504,33 @@ describe('DAV 流式预算', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('AI SSE 单行超过 2 MiB 上限时在行边界发错误帧并中止上游，不提交半行停用心跳', async () => {
+    const env = await envWithProxy()
+    const upstreamCancel = vi.fn()
+    const encoder = new TextEncoder()
+    forward.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"首"}}]}\n\n'))
+        controller.enqueue(new Uint8Array(2 * MiB + 1024).fill(0x61))
+      },
+      cancel: upstreamCancel,
+    }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
+    const res = await ai({
+      env,
+      request: new Request(`${host}/api/ai/?path=chat/completions`, {
+        method: 'POST',
+        headers: { 'X-Provider-Id': 'test', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'm', stream: true }),
+      }),
+    })
+    const err = await parseOpenAIStream(res).catch((e) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toContain('upstream_line_too_long')
+    expect(classifyError(err)).toBe('fatal')
+    expect((forward.mock.calls[0][0] as Request).signal.aborted).toBe(true)
+    expect(upstreamCancel).toHaveBeenCalledTimes(1)
+  })
+
   it('小体积已知长度条件 PUT 先缓冲再发送，提前 412 稳定返回完整正文；响应体断流返结构化 502', async () => {
     forward.mockImplementationOnce(async (outbound: Request) => {
       expect(await outbound.text()).toBe('conditional-body')

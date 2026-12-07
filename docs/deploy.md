@@ -50,7 +50,20 @@ pnpm dlx wrangler d1 create fastreader-index
    ORDER BY section;
    ```
 
-3. 应用行预算为 1,800,000 字节，距 D1 单行限制留 200,000 字节。超预算的 KV 分区仍可读但不会被 `GET` 自动迁入 D1；在 `FASTREADER_STATE_READONLY=1` 停写期间，应先基于受控备份离线裁剪内容至预算内、按原版本号经 `wrangler d1 execute` 直接写入 `shared_state`（含 `section`、`rev`、`updated_at`、`data`、`operations`）并用上方 SQL 核对行数与字节数，再移除只读开关开放客户端写入（若在开放写入后再裁剪，也可按原版本发带 `If-Match` 的条件 PUT 缩减迁入）。配置分区可移除确认闲置的模型、提示词覆盖或配置项。批量队列先停跑并归档已完成项。历史和用量先备份归档后，再制定分区裁剪方案，保留累计口径与用量幂等记录。书单和标签需保留有效引用与删除墓碑，模型经验优先归档确认闲置的条目。预检和验收应覆盖部署中的每个分区。
+3. 应用行预算为 1,800,000 字节，距 D1 单行限制留 200,000 字节。超预算的 KV 分区仍可读但不会被 `GET` 自动迁入 D1；注意 Cloudflare D1 单条 SQL 语句上限为 **100,000 字节**，单条字面量 `INSERT` 无法直接导入大分区。在 `FASTREADER_STATE_READONLY=1` 停写期间，应基于受控备份离线裁剪内容至预算内，并将 `data` / `operations` 按 ≤ 64 KiB 分段，通过 `wrangler d1 execute --file` 先写入暂存表再按序聚合原子插入 `shared_state`（或通过 D1 REST 参数绑定导入），用上方 SQL 核对行数、版本与字节数后删除暂存表，再移除只读开关开放写入（开放写入后亦可按原版本发带 `If-Match` 的条件 PUT 缩减迁入）：
+
+   ```sql
+   CREATE TABLE IF NOT EXISTS _state_stage (section TEXT NOT NULL, field TEXT NOT NULL, seq INTEGER NOT NULL, chunk TEXT NOT NULL, PRIMARY KEY (section, field, seq));
+   -- 每段 chunk <= 64 KiB，按 seq = 0, 1, 2... 逐条 INSERT INTO _state_stage VALUES ('history', 'data', 0, '...');
+   INSERT INTO shared_state (section, rev, updated_at, data, operations)
+   SELECT 'history', 7, '2026-12-07T00:00:00.000Z',
+          (SELECT group_concat(chunk, '') FROM (SELECT chunk FROM _state_stage WHERE section = 'history' AND field = 'data' ORDER BY seq)),
+          COALESCE((SELECT group_concat(chunk, '') FROM (SELECT chunk FROM _state_stage WHERE section = 'history' AND field = 'operations' ORDER BY seq)), '[]')
+   ON CONFLICT(section) DO NOTHING;
+   DROP TABLE _state_stage;
+   ```
+
+   配置分区可移除确认闲置的模型、提示词覆盖或配置项。批量队列先停跑并归档已完成项。历史和用量先备份归档后，再制定分区裁剪方案，保留累计口径与用量幂等记录。书单和标签需保留有效引用与删除墓碑，模型经验优先归档确认闲置的条目。预检和验收应覆盖部署中的每个分区。
 
 #### 停写与回滚
 

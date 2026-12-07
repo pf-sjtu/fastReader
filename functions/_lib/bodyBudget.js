@@ -149,9 +149,10 @@ export function createByteCountingTransform(limit, expectedLength, onError) {
 }
 
 const PROXY_TIMEOUT_SSE = new TextEncoder().encode('\n\nevent: juhua_proxy_error\ndata: {"error":"upstream_timeout"}\n\n')
+const PROXY_LINE_TOO_LONG_SSE = new TextEncoder().encode('\n\nevent: juhua_proxy_error\ndata: {"error":"upstream_line_too_long"}\n\n')
 const SSE_HEARTBEAT = new TextEncoder().encode(': keepalive\n')
 const SSE_HEARTBEAT_MS = 2_000
-const SSE_LINE_BUFFER_LIMIT = 64 * KiB
+const SSE_LINE_BUFFER_LIMIT = 2 * MiB
 const EMPTY_BYTES = new Uint8Array(0)
 
 function concatBytes(a, b) {
@@ -173,7 +174,6 @@ export function streamWithReadTimeout(body, upstream, {
   let totalTimer
   let heartbeatTimer
   let finished = false
-  let atLineStart = true
   let pendingLine = EMPTY_BYTES
   let streamController = null
 
@@ -246,7 +246,7 @@ export function streamWithReadTimeout(body, upstream, {
         // SSE 下有界缓存未完成行，确保已转发下游停在行边界，使心跳探测在半行静默时也能触发 cancel 并中止上游。
         if (sse && heartbeatMs > 0) {
           heartbeatTimer = setInterval(() => {
-            if (finished || !atLineStart) return
+            if (finished) return
             try {
               controller.enqueue(SSE_HEARTBEAT)
             } catch (error) {
@@ -274,9 +274,28 @@ export function streamWithReadTimeout(body, upstream, {
           if (!value?.byteLength) continue
           const lastNl = value.lastIndexOf(0x0a)
           if (lastNl !== -1) {
+            if (pendingLine.byteLength + lastNl + 1 > SSE_LINE_BUFFER_LIMIT) {
+              const error = new BodyBudgetError('upstream_line_too_long', 502)
+              try {
+                controller.enqueue(PROXY_LINE_TOO_LONG_SSE)
+                controller.close()
+              } catch { /* 下游已关闭 */ }
+              finish(error, true)
+              return
+            }
             const complete = concatBytes(pendingLine, value.subarray(0, lastNl + 1))
-            pendingLine = value.slice(lastNl + 1)
-            atLineStart = true
+            const trailing = value.slice(lastNl + 1)
+            if (trailing.byteLength > SSE_LINE_BUFFER_LIMIT) {
+              controller.enqueue(complete)
+              const error = new BodyBudgetError('upstream_line_too_long', 502)
+              try {
+                controller.enqueue(PROXY_LINE_TOO_LONG_SSE)
+                controller.close()
+              } catch { /* 下游已关闭 */ }
+              finish(error, true)
+              return
+            }
+            pendingLine = trailing
             controller.enqueue(complete)
             return
           }
@@ -284,10 +303,13 @@ export function streamWithReadTimeout(body, upstream, {
             pendingLine = concatBytes(pendingLine, value)
             continue
           }
-          const flush = concatBytes(pendingLine, value)
-          pendingLine = EMPTY_BYTES
-          atLineStart = false
-          controller.enqueue(flush)
+          // 超出单行协议上限：在最后一个完整行边界写入显式错误帧并中止上游，绝不提交半行停用心跳。
+          const error = new BodyBudgetError('upstream_line_too_long', 502)
+          try {
+            controller.enqueue(PROXY_LINE_TOO_LONG_SSE)
+            controller.close()
+          } catch { /* 下游已关闭 */ }
+          finish(error, true)
           return
         } catch (error) {
           if (finished) return

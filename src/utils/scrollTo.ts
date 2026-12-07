@@ -122,6 +122,7 @@ export function waitForElement(
   return new Promise((resolve) => {
     const start = Date.now()
     const tick = () => {
+      if (typeof document === 'undefined') return resolve(null)
       const el = find()
       if (el) return resolve(el)
       if (Date.now() - start >= timeoutMs) return resolve(null)
