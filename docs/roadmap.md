@@ -77,6 +77,8 @@
 | P1 | `update-epub-source-navigation` | 脚注弹窗、内链跳转；定义 `source-reader` | source-locator |
 | P1 | `update-quality-gates` | 覆盖率棘轮、行数守卫与超限文件拆分、孤儿检测 | 无（拆分见下方串行说明） |
 | P1 | `add-usage-insights` 的用量记账部分 | 每次调用记录真实的输入 / 输出 token 与费用 | 无 |
+| P1 | [绑定服务端凭据与上游身份](../openspec/changes/update-upstream-credential-binding/proposal.md) | 更换服务商端点或 WebDAV 身份时重新核定凭据，统一模型探测 | 无 |
+| P1 | [收紧代理目标与响应的信任边界](../openspec/changes/update-proxy-trust-boundaries/proposal.md) | 隔离上游响应，约束 DAV 资源引用与出站目的地 | 出站平台能力待核实 |
 | P2 | `add-usage-insights` 的面板部分 | 按书、模型、天查看用量与费用 | 记账部分 |
 | P2 | `add-selection-ask` | 划词问 AI、解释 | ask-book-grounding、source-locator |
 | P2 | `add-cross-book-search` | 跨书检索总结、笔记、实体；全部笔记视图 | in-book-search 的匹配函数 |
@@ -90,6 +92,8 @@
 | P2 | `add-document-import` | 网页文章、HTML、DOCX 导入 | source-locator（三态） |
 | P2 | `add-e2e-smoke` | 真实浏览器的关键路径冒烟 | 无 |
 | P2 | `update-security-hardening` | 已登录接口限速、安全响应头（第 1 组会话修复已完成） | 无 |
+| P2 | [为 Functions 设置资源预算](../openspec/changes/update-functions-resource-budgets/proposal.md) | 限制请求及缓冲响应的实际读取字节数 | 与持久化预算联合验收 |
+| P2 | [统一共享状态写入约束](../openspec/changes/update-shared-state-write-integrity/proposal.md) | 原子版本检查和容量控制，收紧 KV 兼容写入 | 部署能力与历史数据体积待核实 |
 | P3 | `add-scanned-pdf-ocr` | 扫描版 PDF 按页识别 | pdf-extraction-quality；指纹改用 cache-identity |
 | 待拍板 | `add-review-scheduling` | 复习卡片与间隔调度（学习闭环未被选为优先方向，未承诺） | 无 |
 
@@ -101,7 +105,8 @@
 - **提取版本**：`update-pdf-extraction-quality` 与 `update-extraction-fidelity` 共用「提取版本 + 沿用原提取的确认框」，先落地的实现、后者复用。原文阅读、核验、单章重生成都应按该书记录的提取版本取原文；两个 change 都需要「旧版提取输出快照」回归测试，防止依赖升级悄悄改变旧版输出。
 - **原文选区**：`add-selection-ask` 与 `add-source-highlights` 都要读 Shadow DOM 里的选区并改造选区工具条，前者先做。
 - **搜索匹配**：`add-in-book-search` 定义唯一的规范化与匹配函数及夹具，`add-cross-book-search` 引用它（实施时把两边的夹具路径统一）。
-- **同一条既有需求只允许一个 change 改写**：`study-tools`「问书」归 `update-ask-book-grounding`；`notes`「划线与批注」归 `add-source-highlights`；`artifact-store`「产物信封」（种类可扩展、`inputsFp` 按种类定义）归 `add-chapter-regeneration`。其余 change 对既有 capability 一律新增需求。
+- **同一条既有需求只允许一个 change 改写**：`study-tools`「问书」归 `update-ask-book-grounding`；`notes`「划线与批注」归 `add-source-highlights`；`artifact-store`「产物信封」（种类可扩展、`inputsFp` 按种类定义）归 `add-chapter-regeneration`。
+- **共享状态安全整改**：`shared-state`「秘密字段不离开服务端」归 `update-upstream-credential-binding`，「分节乐观锁与冲突处理」归 `update-shared-state-write-integrity`。端到端验收用同一套共享状态、代理和设置夹具；先落地凭据与响应隔离，再验收出站约束、资源预算和存储迁移。
 - **新的产物种类**各自在 `artifact-store` 下登记：`revisions`、`compare`、`ocr`、`review`。在 `add-chapter-regeneration` 归档之前，基线里的种类仍是封闭的三种，其余三个须排在它之后归档。
 - 多个 change 向同一个新 capability 新增需求时，定义方先归档：`source-reader`（EPUB 导航先于 PDF 文本层）、`pdf-extraction`（提取质量先于扫描件识别）。
 
