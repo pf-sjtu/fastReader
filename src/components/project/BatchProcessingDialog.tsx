@@ -131,7 +131,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
               <Button variant="outline" onClick={() => setIsOpen(false)}>
                 {t('common.cancel')}
               </Button>
-              <Button onClick={() => void handleStartBatch()} disabled={selectedFiles.length === 0 || isProcessing}>
+              <Button onClick={() => void handleStartBatch()} disabled={selectedFiles.length === 0 || isProcessing || controls.starting} aria-busy={controls.starting}>
                 <Play className="h-4 w-4 mr-2" />
                 {t('batch.startBatch', { count: selectedCount })}
               </Button>
@@ -154,9 +154,9 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
                   </Button>
                 </>
               ) : (
-                <Button onClick={() => void controls.start()} disabled={!hasPending}>
+                <Button onClick={() => void controls.start()} disabled={!hasPending || controls.starting} aria-busy={controls.starting}>
                   <Play className="h-4 w-4 mr-2" />
-                  {t('batch.startProcessing')}
+                  {t(controls.starting ? 'batch.confirmingRunner' : 'batch.startProcessing')}
                 </Button>
               )}
             </>

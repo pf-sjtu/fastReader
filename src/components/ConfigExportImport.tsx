@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { stateWriteIssue } from '@/services/shared/syncStatus'
 import { toast } from 'sonner'
 import {
   Download,
@@ -114,7 +115,8 @@ export function ConfigExportImport() {
         setImportPreview(null)
         if (fileInputRef.current) fileInputRef.current.value = ''
       } else {
-        const message = applied.code ? t(`credentials.importErrors.${applied.code}`) : applied.error ?? t('configIO.importFailed')
+        const issue = stateWriteIssue(applied.code)
+        const message = issue ? t(issue) : applied.code ? t(`credentials.importErrors.${applied.code}`) : applied.error ?? t('configIO.importFailed')
         setImportResult({ success: false, message })
         toast.error(message)
       }

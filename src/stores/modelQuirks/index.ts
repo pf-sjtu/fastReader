@@ -5,7 +5,7 @@
  * - 启动 / 同步时把后端 state:modelQuirks 导入学习表 → 所有用户、CLI 共享同一份经验，不必各自再踩一次 400
  * - 学到新值时经 append 接口上报（服务端单调合并：上限只降、旗标只开，并发上报互不覆盖）
  */
-import { appendToSection, registerSection } from '../../services/shared/sharedState'
+import { appendToSection, registerSection, useSyncStatusStore } from '../../services/shared/sharedState'
 import {
   loadLearnedParams,
   setLearnedParamsPersister,
@@ -23,17 +23,26 @@ export interface ModelQuirksSnapshot {
 const FLUSH_DELAY_MS = 500
 let pending: Record<string, LearnedParams> = {}
 let timer: ReturnType<typeof setTimeout> | undefined
+let flushing = false
 
 async function flush(): Promise<void> {
   timer = undefined
+  if (flushing || Object.keys(pending).length === 0) return
   const entries = pending
   pending = {}
-  if (Object.keys(entries).length === 0) return
+  flushing = true
+  let saved = false
   try {
-    await appendToSection<ModelQuirksSnapshot>(MODEL_QUIRKS_SECTION, { entries })
+    saved = Boolean(await appendToSection<ModelQuirksSnapshot>(MODEL_QUIRKS_SECTION, { entries }))
   } catch (error) {
-    // 未登录等情况：本会话内学习表仍生效，只是没存档；下次学到时再上报
-    logger.warn('[model-quirks] 上报失败，仅本会话生效:', error)
+    logger.warn('[model-quirks] 上报失败，保留待提交记录:', error)
+  } finally {
+    flushing = false
+    if (!saved) {
+      for (const [key, patch] of Object.entries(entries)) pending[key] = { ...patch, ...pending[key] }
+    } else if (!timer && Object.keys(pending).length > 0) {
+      timer = setTimeout(() => void flush(), FLUSH_DELAY_MS)
+    }
   }
 }
 
@@ -42,6 +51,10 @@ setLearnedParamsPersister((entries) => {
     pending[key] = { ...pending[key], ...patch }
   }
   if (!timer) timer = setTimeout(() => void flush(), FLUSH_DELAY_MS)
+})
+
+useSyncStatusStore.subscribe((state, previous) => {
+  if (state.writable && !previous.writable && !timer) timer = setTimeout(() => void flush(), FLUSH_DELAY_MS)
 })
 
 registerSection<ModelQuirksSnapshot>(

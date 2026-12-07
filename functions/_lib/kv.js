@@ -1,4 +1,4 @@
-// 共享状态的 KV 存取：分节 + 版本号（rev）实现乐观锁
+// 共享状态：D1 原子条件写入，KV 仅提供历史读取与迁移。
 
 /** 受支持的共享分区 */
 export const SECTIONS = ['ai', 'processing', 'webdav', 'prompts', 'history', 'batch', 'usage', 'modelQuirks', 'collections']
@@ -9,6 +9,31 @@ export const APPEND_SECTIONS = ['history', 'usage', 'modelQuirks']
 const stateKey = (section) => `state:${section}`
 const ready = new WeakMap()
 const MAX_ATTEMPTS = 8
+export const MAX_STATE_ROW_BYTES = 1_800_000
+// 预留 SQLite 记录头、整型版本、行键等元数据空间，距 D1 的 2 MB 另留 200 KB。
+const ROW_METADATA_BYTES = 128
+const encoder = new TextEncoder()
+
+export function stateStorage(env) {
+  const writable = Boolean(env?.FASTREADER_DB)
+  return { writable, storageMode: writable ? 'd1' : 'kv_readonly' }
+}
+
+export class StateStorageError extends Error {
+  constructor(code, details) {
+    super(code)
+    this.code = code
+    this.details = details
+  }
+}
+
+function encodeRow(section, value, operations) {
+  const dataJson = JSON.stringify(value.data)
+  const operationsJson = JSON.stringify(operations)
+  const actualBytes = [section, value.updatedAt, dataJson, operationsJson]
+    .reduce((bytes, text) => bytes + encoder.encode(text).byteLength, ROW_METADATA_BYTES)
+  return { dataJson, operationsJson, actualBytes }
+}
 
 async function stateDb(env) {
   const db = env?.FASTREADER_DB
@@ -61,19 +86,29 @@ async function readLegacySection(env, section) {
 
 const empty = () => ({ rev: 0, updatedAt: new Date(0).toISOString(), data: {} })
 
-async function readDbSection(db, env, section) {
-  const select = () => db.prepare(
+async function selectDbSection(db, section) {
+  const row = await db.prepare(
     'SELECT rev, updated_at AS updatedAt, data, operations FROM shared_state WHERE section = ?',
   ).bind(section).first()
-  let row = await select()
-  if (!row) {
-    const legacy = await readLegacySection(env, section)
-    const initial = legacy ?? empty()
-    await db.prepare('INSERT OR IGNORE INTO shared_state (section, rev, updated_at, data, operations) VALUES (?, ?, ?, ?, ?)')
-      .bind(section, initial.rev, initial.updatedAt, JSON.stringify(initial.data), JSON.stringify(initial.operations ?? [])).run()
-    row = await select()
-  }
-  return { rev: row.rev, updatedAt: row.updatedAt, data: JSON.parse(row.data), operations: JSON.parse(row.operations) }
+  return row && { rev: row.rev, updatedAt: row.updatedAt, data: JSON.parse(row.data), operations: JSON.parse(row.operations) }
+}
+
+function insertDbSection(db, section, value, { dataJson, operationsJson }) {
+  return db.prepare(
+    'INSERT INTO shared_state (section, rev, updated_at, data, operations) VALUES (?, ?, ?, ?, ?) ON CONFLICT(section) DO NOTHING',
+  ).bind(section, value.rev, value.updatedAt, dataJson, operationsJson).run()
+}
+
+async function readDbSection(db, env, section) {
+  const row = await selectDbSection(db, section)
+  if (row || !env.FASTREADER_KV) return row
+  const legacy = await readLegacySection(env, section)
+  if (!legacy) return null
+  const encoded = encodeRow(section, legacy, legacy.operations)
+  // 超预算的历史记录仍可读；显式的条件写入可将其缩减后原子迁入 D1。
+  if (encoded.actualBytes > MAX_STATE_ROW_BYTES) return legacy
+  const result = await insertDbSection(db, section, legacy, encoded)
+  return result.meta.changes === 1 ? legacy : selectDbSection(db, section)
 }
 
 export async function readSection(env, section) {
@@ -97,37 +132,44 @@ export async function readAllSections(env) {
 /**
  * 带乐观锁的写入。
  * update 基于通过版本检查的当前快照计算新数据，可以抛出校验错误中止写入。
- * D1 比较并交换失败时，强写重试会对最新快照重新调用 update。
- * 兼容 KV 的路径使用当前读取快照，没有跨实例的原子比较并交换。
+ * 首次写入通过分区唯一键竞争，其余写入用版本条件更新。
  *
- * @param expectedRev `If-Match` 的值；null 表示「不校验」（强写，仅用于迁移/初始化）
+ * @param expectedRev `If-Match` 的值；0 表示初始化空分区
  * @returns `{ok:true, rev}` 或 `{ok:false, conflict:{rev, updatedAt, data}}`
  */
-export async function writeSection(env, section, update, expectedRev, operationId) {
+export function writeSection(env, section, update, expectedRev) {
+  if (!Number.isSafeInteger(expectedRev) || expectedRev < 0) throw new TypeError('Invalid shared state revision')
+  return mutateSection(env, section, update, expectedRev)
+}
+
+async function mutateSection(env, section, update, expectedRev, operationId) {
   const db = await stateDb(env)
-  let current
+  if (!db) throw new StateStorageError('storage_readonly', stateStorage(env))
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    current = db ? await readDbSection(db, env, section) : (await readLegacySection(env, section)) ?? empty()
+    const stored = await selectDbSection(db, section)
+    const legacy = !stored && env.FASTREADER_KV ? await readLegacySection(env, section) : null
+    const current = stored ?? legacy ?? empty()
     const { operations = [], ...snapshot } = current
-    if (expectedRev != null && Number(expectedRev) !== current.rev) return { ok: false, conflict: snapshot }
+    if (expectedRev !== null && expectedRev !== current.rev) return { ok: false, conflict: snapshot }
     if (operationId && operations.includes(operationId)) return { ok: true, ...snapshot }
 
     const next = { rev: current.rev + 1, updatedAt: new Date().toISOString(), data: update(current.data) }
     const ids = operationId ? [...operations, operationId].slice(-1024) : operations
-    if (!db) {
-      await getKv(env).put(stateKey(section), JSON.stringify({ ...next, operations: ids }))
-      return { ok: true, ...next }
+    const encoded = encodeRow(section, next, ids)
+    if (encoded.actualBytes > MAX_STATE_ROW_BYTES) {
+      throw new StateStorageError('state_row_too_large', { actualBytes: encoded.actualBytes, limitBytes: MAX_STATE_ROW_BYTES })
     }
-    const result = await db.prepare(
+    const result = stored ? await db.prepare(
       'UPDATE shared_state SET rev = ?, updated_at = ?, data = ?, operations = ? WHERE section = ? AND rev = ?',
-    ).bind(next.rev, next.updatedAt, JSON.stringify(next.data), JSON.stringify(ids), section, current.rev).run()
+    ).bind(next.rev, next.updatedAt, encoded.dataJson, encoded.operationsJson, section, current.rev).run()
+      : await insertDbSection(db, section, next, encoded)
     if (result.meta.changes === 1) return { ok: true, ...next }
   }
-  const { rev, updatedAt, data } = await readDbSection(db, env, section)
+  const { rev, updatedAt, data } = (await selectDbSection(db, section)) ?? empty()
   return { ok: false, conflict: { rev, updatedAt, data } }
 }
 
 /** 追加型写入：由调用方提供 merge(currentData, patch) */
 export function appendSection(env, section, patch, merge, operationId) {
-  return writeSection(env, section, (data) => merge(data, patch), null, operationId)
+  return mutateSection(env, section, (data) => merge(data, patch), null, operationId)
 }

@@ -1558,6 +1558,8 @@
     "queueTitle": "Queue ({{count}} items)",
     "chapterCount": "{{count}} chapters",
     "runnerBusy": "A batch run is already in progress in another browser",
+    "confirmingRunner": "Confirming execution lease…",
+    "runnerSaveFailed": "The server has yet to confirm the execution lease. Check sync status and retry to start the batch.",
     "runnerTakenOver": "Another browser took over the batch run; stopped locally"
   },
   "credentials": {
@@ -1664,7 +1666,9 @@
     "conflict": "Some fields were changed by someone else",
     "offline": "Offline: changes kept locally",
     "error": "Sync failed",
-    "conflictDescription": "These fields were changed by someone else; the latest server value was kept: {{fields}}"
+    "conflictDescription": "These fields were changed by someone else; the latest server value was kept: {{fields}}",
+    "storageReadonly": "Shared storage is read-only. Pending changes are kept in this browser and can be retried when writes resume.",
+    "storageFull": "This section exceeds the shared storage limit. Pending changes are kept. Reduce the amount of data in this section and retry."
   },
   "init": {
     "title": "Set up shared configuration",

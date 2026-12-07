@@ -64,3 +64,13 @@ export function mergeWebdavState(base: unknown, local: unknown, remote: unknown)
   const [serverUrl, username, password] = identity
   return { ...merged, value: { ...rest, serverUrl, username, password } }
 }
+
+// 租约的所有字段必须来自同一次申请或续约。用单元素数组让原有合并器将其视为一个值。
+export function mergeBatchState(base: unknown, local: unknown, remote: unknown): MergeResult<unknown> {
+  const groupRunner = (data: unknown) => {
+    const { runner, ...rest } = (data ?? {}) as Record<string, unknown>
+    return { ...rest, runner: [runner] }
+  }
+  const merged = mergeThreeWay<ReturnType<typeof groupRunner>>(groupRunner(base), groupRunner(local), groupRunner(remote))
+  return { ...merged, value: { ...merged.value, runner: merged.value.runner[0] } }
+}

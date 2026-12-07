@@ -1,7 +1,7 @@
 // /api/state            GET  一次返回全部节（秘密字段脱敏）
 // /api/state/:section   PUT  乐观锁写入（If-Match: rev）
 // /api/state/:section/append  POST 追加型合并（历史 / 用量）
-import { appendSection, isSection, readAllSections, readSection, writeSection } from '../../_lib/kv.js'
+import { appendSection, isSection, readAllSections, readSection, stateStorage, StateStorageError, writeSection } from '../../_lib/kv.js'
 import { CredentialBindingError, maskSecrets, mergeSectionSecrets } from '../../_lib/secrets.js'
 import { jsonResponse } from '../../_lib/origin.js'
 import { mergeUsage } from '../../_lib/usageMerge.js'
@@ -84,6 +84,7 @@ export async function onRequest(context) {
   const { request, env } = context
   const url = new URL(request.url)
   const { section, append } = parsePath(url)
+  const storage = stateStorage(env)
 
   try {
     if (request.method === 'GET' || request.method === 'HEAD') {
@@ -91,7 +92,7 @@ export async function onRequest(context) {
       if (section) {
         const value = await readSection(env, section)
         return jsonResponse(
-          { section, value: value ? { rev: value.rev, updatedAt: value.updatedAt, data: maskSecrets(value.data) } : null },
+          { section, value: value ? { rev: value.rev, updatedAt: value.updatedAt, data: maskSecrets(value.data) } : null, ...storage },
           200,
           { 'Cache-Control': 'no-store' }
         )
@@ -103,7 +104,7 @@ export async function onRequest(context) {
       }
       return jsonResponse(
         // modelQuirks 是运行中自动学到的数据、collections 是书库里的标签与书单，都不代表「已完成初始化」：只看用户配置类分区
-        { initialized: Object.keys(sections).some((name) => name !== 'modelQuirks' && name !== 'collections'), sections: masked, missing },
+        { initialized: Object.keys(sections).some((name) => name !== 'modelQuirks' && name !== 'collections'), sections: masked, missing, ...storage },
         200,
         { 'Cache-Control': 'no-store' }
       )
@@ -111,6 +112,14 @@ export async function onRequest(context) {
 
     if (request.method === 'PUT') {
       if (!isSection(section)) return jsonResponse({ error: 'unknown_section' }, 404)
+
+      const ifMatch = request.headers.get('If-Match')
+      if (ifMatch === null) return jsonResponse({ error: 'precondition_required' }, 428, { 'Cache-Control': 'no-store' })
+      const expectedRev = Number(ifMatch)
+      if (!/^\d+$/.test(ifMatch) || !Number.isSafeInteger(expectedRev)) {
+        return jsonResponse({ error: 'invalid_if_match' }, 400)
+      }
+      if (!storage.writable) throw new StateStorageError('storage_readonly', storage)
 
       const declaredLength = Number(request.headers.get('content-length') || 0)
       if (declaredLength > MAX_BODY_BYTES) return jsonResponse({ error: 'payload_too_large' }, 413)
@@ -126,12 +135,6 @@ export async function onRequest(context) {
       }
       if (!body || typeof body !== 'object' || !('data' in body)) {
         return jsonResponse({ error: 'invalid_body' }, 400)
-      }
-
-      const ifMatch = request.headers.get('If-Match')
-      const expectedRev = ifMatch === null || ifMatch === '*' ? null : Number(ifMatch)
-      if (expectedRev !== null && !Number.isFinite(expectedRev)) {
-        return jsonResponse({ error: 'invalid_if_match' }, 400)
       }
 
       const result = await writeSection(env, section, (data) => mergeSectionSecrets(section, body.data, data), expectedRev)
@@ -158,6 +161,7 @@ export async function onRequest(context) {
       if (!isSection(section)) return jsonResponse({ error: 'unknown_section' }, 404)
       const merger = APPEND_MERGERS[section]
       if (!merger) return jsonResponse({ error: 'append_not_supported' }, 400)
+      if (!storage.writable) throw new StateStorageError('storage_readonly', storage)
 
       let body
       try {
@@ -185,6 +189,10 @@ export async function onRequest(context) {
   } catch (error) {
     if (error instanceof CredentialBindingError) {
       return jsonResponse({ error: error.code, section, items: error.items }, 422, { 'Cache-Control': 'no-store' })
+    }
+    if (error instanceof StateStorageError) {
+      const status = error.code === 'storage_readonly' ? 503 : 413
+      return jsonResponse({ error: error.code, section, ...error.details }, status, { 'Cache-Control': 'no-store' })
     }
     if (error?.code === 'kv_missing') {
       return jsonResponse({ error: 'kv_not_configured' }, 500)

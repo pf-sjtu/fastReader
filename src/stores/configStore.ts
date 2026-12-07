@@ -27,7 +27,7 @@ import { useWebDAVStore, getPendingWebDAVPassword } from './webdav'
 import { usePromptStore } from './prompts'
 import { useUsageStore } from './usage'
 import { useProcessingHistoryStore } from './processingHistory'
-import { flushAllSections, flushSection, getSavedSection, loadAll, useSyncStatusStore } from '../services/shared/sharedState'
+import { flushSection, getSavedSection, initializeSections, loadAll, useSyncStatusStore } from '../services/shared/sharedState'
 import { bindImportCredentials, type ImportSaveError } from '../services/configImportCredentials'
 
 export type { PromptConfig, WebDAVConfig }
@@ -112,7 +112,7 @@ export interface ConfigState {
    * 初始化向导必须用 force：本地值此时恰好等于默认值，普通 flush 会短路，服务端仍是空的，
    * 向导会一直循环。
    */
-  initializeSharedState: () => Promise<void>
+  initializeSharedState: () => Promise<boolean>
 }
 
 const getAggregatedState = () => {
@@ -282,7 +282,11 @@ export const useConfigStore = create<ConfigState>()((_set, get) => ({
     if (!result.success) return result
     const synced = await Promise.all(IMPORT_SECTIONS.map((section) => flushSection(section).catch(() => false)))
     if (synced.every(Boolean)) return result
-    const { writeErrors } = useSyncStatusStore.getState()
+    const { writable, writeErrors } = useSyncStatusStore.getState()
+    if (!writable) return { success: false, code: 'storage_readonly' }
+    if (IMPORT_SECTIONS.some((section) => ['state_row_too_large', 'payload_too_large'].includes(writeErrors[section] ?? ''))) {
+      return { success: false, code: 'state_row_too_large' }
+    }
     if (writeErrors.ai === 'credential_reentry_required' || writeErrors.webdav === 'credential_reentry_required') {
       return { success: false, code: 'credential_reentry_required' }
     }
@@ -308,9 +312,7 @@ export const useConfigStore = create<ConfigState>()((_set, get) => ({
     await loadAll()
   },
 
-  initializeSharedState: async () => {
-    await flushAllSections({ force: true })
-  },
+  initializeSharedState: () => initializeSections(IMPORT_SECTIONS),
 }))
 
 // 子store → 兼容壳 单向同步（任何途径改子store，壳都跟着变）

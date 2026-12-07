@@ -115,6 +115,7 @@ git push -u origin HEAD
 - `useBookProcessing` 只做组合，逻辑在 `useBookFile` / `useProcessingRun` / `useKeyCharts` / `useReaderPanel`
 - **共享状态**：每类数据对应一个分区（`ai|processing|webdav|prompts|history|batch|usage|collections`），子 store 用 `registerSection()` 绑定；
   写入经 `markDirty()` 防抖、`POST /api/state/:section/append` 处理追加型数据（历史/用量）。子 store **不再使用** zustand `persist`。
+  共享写入需要 `FASTREADER_DB`，PUT 必须携带具体版本（0 为原子创建）。KV 仅供历史读取与迁移，最终 D1 行按 UTF-8 执行容量预算。批量启动等待服务端确认租约。
 - **秘密字段**（`apiKey`/`password`）只存在于服务端：客户端状态是 `{ hasSecret: true }`，新输入经 `setProviderSecret` /
   `setWebDAVPassword` 暂存于内存 pending，随写回提交后被清掉。服务端 `functions/_lib/secrets.js` 负责脱敏与合并。
   条件写入时，AI 凭据绑定服务商 id、基址和鉴权协议，WebDAV 凭据绑定基址和用户名（目录可独立修改）。改身份必须同次提交新凭据或显式 `null`。迁移失败返回 `credential_reentry_required`，旧配置与版本保留。已保存模型探测按服务端的身份和凭据发请求。

@@ -66,9 +66,9 @@ export async function startSmokeServer(options?: { webdav?: Record<string, unkno
   const rules = parsePagesHeaders(await readFile(resolve('public/_headers'), 'utf8'))
   const db = createSqliteD1()
   const env = createEnv({ APP_PASSWORD: TEST_PASSWORD, FASTREADER_DB: db })
-  await writeSection(env, 'ai', () => ai, null, undefined)
-  await writeSection(env, 'processing', () => ({ processingOptions: { chapterDetectionMode: 'epub-toc' } }), null, undefined)
-  if (options?.webdav) await writeSection(env, 'webdav', () => options.webdav, null, undefined)
+  await writeSection(env, 'ai', () => ai, 0)
+  await writeSection(env, 'processing', () => ({ processingOptions: { chapterDetectionMode: 'epub-toc' } }), 0)
+  if (options?.webdav) await writeSection(env, 'webdav', () => options.webdav, 0)
 
   const server = createServer(async (req, res) => {
     try {

@@ -32,10 +32,31 @@ kv_namespaces = [
 pnpm dlx wrangler d1 create fastreader-index
 ```
 
-把输出里的 `database_id` 填进 `wrangler.toml` 的 `[[d1_databases]]`（`binding = "FASTREADER_DB"`）。**不需要手动建表**：首次请求会自动建表，
-并把 KV 里已有的 `covers:index` 和各个 `state:*` 分区导入 D1。首次访问分区时保留版本号和内容，导入成功后 D1 是权威来源，KV 原件保留。已有旧索引时可用 `python scripts/covers_d1.py migrate` 提前迁移并核对。
+把输出里的 `database_id` 填进 `wrangler.toml` 的 `[[d1_databases]]`，绑定名为 `FASTREADER_DB`。生产、预览及需要写入共享状态的本地实例都需要该绑定。
+首次读取会建表，并按需迁移旧 KV 的 `state:*` 分区，保留版本、更新时间、完整数据及幂等记录。迁移成功的分区以 D1 为准，KV 原件保留。封面索引可用 `python scripts/covers_d1.py migrate` 单独迁移并核对。
 
-未绑定 D1 的实例仍能沿用 KV，但只有绑定 D1 才有原子条件写入。迁移后回滚部署应保留 D1 读写。早期版本只识别 KV，切回这类版本前要先暂停写入并核对回迁数据。
+仅绑定旧 KV 时，`GET /api/state` 和 `GET /api/state/:section` 仍返回脱敏历史数据，并标明 `writable: false`、`storageMode: "kv_readonly"`。普通保存、追加及批量租约均返回 `503 storage_readonly`。
+
+#### 核对迁移与容量
+
+1. 切换前暂停共享状态写入，保留 KV 与现有 D1 的受控备份。对 KV 的每个 `state:*` 用同一 JSON 序列化口径计算 `data`、`operations`（缺省 `[]`）、分区名和 `updatedAt`（缺省 epoch ISO 字符串）的 UTF-8 字节总和，再加 128 字节。只记录分区、版本、行字节数和核对结果，备份及原始内容仅限受控环境。
+2. 配置绑定后，登录访问 `GET /api/state` 触发迁移，核对 `storageMode: "d1"`、`writable: true`、每个分区的版本及脱敏内容。再用 D1 只读查询核对迁移行，原始 `data` 与 `operations` 在受控环境内逐分区比对，记录内容哈希与差异结果。
+
+   ```sql
+   SELECT section, rev, updated_at,
+          128 + length(CAST(section AS BLOB)) + length(CAST(updated_at AS BLOB))
+              + length(CAST(data AS BLOB)) + length(CAST(operations AS BLOB)) AS row_bytes
+   FROM shared_state
+   ORDER BY section;
+   ```
+
+3. 应用行预算为 1,800,000 字节，距 D1 单行限制留 200,000 字节。超预算的 KV 分区仍可读，需备份核对后用当前版本有条件地提交缩减后的数据。配置分区可移除确认闲置的模型、提示词覆盖或配置项。批量队列先停跑并归档已完成项。历史和用量先备份归档后，再制定分区裁剪方案，保留累计口径与用量幂等记录。书单和标签需保留有效引用与删除墓碑，模型经验优先归档确认闲置的条目。预检和验收应覆盖部署中的每个分区。
+
+#### 停写与回滚
+
+1. 停止批量队列和续约，暂停浏览器、CLI 及旧部署的共享状态入口。备份 D1 和 KV 后核对两边每个分区的版本、内容和幂等记录，确认最新权威副本。
+2. 优先回滚到支持 D1 的版本并保留数据库绑定。若必须切到仅识别 KV 的版本，在停写期间把当前权威记录按原信封格式逐分区回迁至备用 KV，保留原命名空间。逐节验证版本、时间、完整内容和幂等记录，再切换读取；需要恢复写入时使用支持 D1 的部署。
+3. 复查 `GET /api/state` 的能力状态、分区版本和脱敏值，确认通过后恢复对应客户端。保留切换前备份。
 
 ### 1.2 配置环境变量
 
@@ -80,7 +101,7 @@ pnpm dlx wrangler pages dev dist --kv FASTREADER_KV --d1 FASTREADER_DB --binding
 ```
 
 - 本地 KV 和 D1 持久化到 `.wrangler/state`，不需要真账号。
-- 改前端代码时用两个终端：`pnpm build:pages --watch` 之类不方便，推荐直接 `pnpm dlx wrangler pages dev dist --kv FASTREADER_KV` + 需要时手动 build；或者用 `vite build --watch` 配合 `pages dev`。
+- 改前端代码时可用 `vite build --watch` 配合上面的 `pages dev`。
 - 本地默认密码也是 `123456a`；想验证「改密码使会话失效」，重启 dev server 时换 `--binding APP_PASSWORD=xxx`。
 
 ## 3. 首次访问（初始化向导）
@@ -97,7 +118,9 @@ pnpm dlx wrangler pages dev dist --kv FASTREADER_KV --d1 FASTREADER_DB --binding
 
 - 配置写入 **800ms 防抖**，只有数据真的变化才写。
 - 批量队列 **15s 防抖**；Token 用量 **30s 或一本书结束**时合并提交。
-- 处理历史 / 用量走 `POST /api/state/:section/append`。D1 冲突后重读再合并，用量保留最近 1024 个操作 ID 供客户端重试去重。
+- 普通 `PUT /api/state/:section` 必须带数字 `If-Match`。`0` 原子创建空分区，正整数更新相同版本。缺失返回 `428 precondition_required`，通配符或非法版本返回 `400 invalid_if_match`，版本不符返回 `409 conflict` 和脱敏最新值。
+- 处理历史、用量和模型经验走 `POST /api/state/:section/append`。D1 冲突后重读再合并，用量保留最近 1024 个操作 ID 供客户端重试去重。
+- D1 最终行超预算返回 `413 state_row_too_large`，只报告分区和实际、预算字节数。浏览器保留待提交改动；批量队列在服务端确认租约后才启动。
 - 窗口重新聚焦 + 每 60s 轮询一次远端（只读）。
 - 顶栏图标指示同步状态：已同步 / 同步中 / 冲突 / 离线。冲突时按字段三方合并，同字段双改则远端胜出并提示。
 

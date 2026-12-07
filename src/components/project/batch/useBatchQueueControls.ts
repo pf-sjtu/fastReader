@@ -1,15 +1,21 @@
 // 批量队列的开始 / 暂停 / 停止 / 清空：BatchQueuePanel 与 BatchProcessingDialog 共用（含提示文案）
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { canRetryBatchItem, useBatchQueueStore } from '../../../stores/batchQueueStore'
+import { canRetryBatchItem, useBatchQueueStore, type BatchSectionData } from '../../../stores/batchQueueStore'
 import { useConfigStore } from '../../../stores/configStore'
 import { batchProcessingEngine, assertBatchModeSupported } from '../../../services/batchProcessingEngine'
 import { getBatchItemConfig } from '../batchQueueRunner'
 import type { CostLimit } from '../../../services/batch/costGuard'
+import { flushSection, getSavedSection } from '../../../services/shared/sharedState'
+import { stateWriteIssue, useSyncStatusStore } from '../../../services/shared/syncStatus'
+
+let acquiringRunner = false
 
 export function useBatchQueueControls() {
   const { t } = useTranslation()
   const store = useBatchQueueStore.getState
+  const [starting, setStarting] = useState(false)
 
   /** 检查模式是否支持批量；不支持时提示并返回 false */
   const checkMode = (mode = useConfigStore.getState().processingOptions.processingMode): boolean => {
@@ -25,7 +31,7 @@ export function useBatchQueueControls() {
   /** 开始处理待处理项；执行器按每项的模式和跳过选项确认云端缓存。 */
   const start = async (): Promise<boolean> => {
     const { queue, config, isProcessing } = store()
-    if (isProcessing) return false
+    if (isProcessing || acquiringRunner) return false
     const pending = queue.filter((i) => i.status === 'pending')
     if (pending.length === 0) {
       toast.info(t('batch.noPending'))
@@ -39,10 +45,31 @@ export function useBatchQueueControls() {
       return false
     }
 
-    batchProcessingEngine.resetStopFlag()
-    store().startProcessing()
-    toast(t('batch.toast.started'), { description: t('batch.toast.startedDesc', { count: pending.length }) })
-    return true
+    const proposed = store().runner
+    acquiringRunner = true
+    setStarting(true)
+    try {
+      const saved = await flushSection('batch').catch(() => false)
+      const current = store()
+      if (!saved || current.runner?.clientId !== current.clientId || !current.getNextPendingItem()) {
+        current.stopHeartbeat()
+        if (current.runner === proposed) {
+          const confirmed = getSavedSection('batch') as BatchSectionData | undefined
+          useBatchQueueStore.setState({ runner: confirmed?.runner ?? null })
+        }
+        const { writable, writeErrors } = useSyncStatusStore.getState()
+        const issue = !writable ? 'sync.storageReadonly' : stateWriteIssue(writeErrors.batch)
+        toast.error(issue ? t(issue) : saved ? t('batch.runnerBusy') : t('batch.runnerSaveFailed'))
+        return false
+      }
+      batchProcessingEngine.resetStopFlag()
+      current.startProcessing()
+      toast(t('batch.toast.started'), { description: t('batch.toast.startedDesc', { count: pending.length }) })
+      return true
+    } finally {
+      acquiringRunner = false
+      setStarting(false)
+    }
   }
 
   const togglePause = () => {
@@ -102,5 +129,5 @@ export function useBatchQueueControls() {
     if (!state.isProcessing && !state.isPaused) void start()
   }
 
-  return { checkMode, start, togglePause, raiseCostLimit, stop, clear, retry }
+  return { checkMode, start, starting, togglePause, raiseCostLimit, stop, clear, retry }
 }

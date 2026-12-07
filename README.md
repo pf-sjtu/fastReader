@@ -109,7 +109,7 @@ pnpm build:pages
 pnpm dlx wrangler pages dev dist --kv FASTREADER_KV --d1 FASTREADER_DB --binding APP_PASSWORD=123456a
 ```
 
-首次部署需要创建 KV namespace 和 D1 数据库，并配置 `APP_PASSWORD` 等环境变量。详见 [部署文档](docs/deploy.md)。
+首次部署需要创建 KV namespace 和 D1 数据库，并配置 `APP_PASSWORD` 等环境变量。共享状态写入需要 `FASTREADER_DB`，仅绑定 KV 时共享状态只读。详见 [部署文档](docs/deploy.md)。
 
 默认密码 `123456a`，正式环境务必在 Cloudflare Dashboard 修改；改密码会让所有已登录浏览器立即失效。
 

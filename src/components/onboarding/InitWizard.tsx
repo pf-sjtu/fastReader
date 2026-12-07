@@ -14,6 +14,7 @@ import {
   readLocalLegacyConfig,
 } from '@/stores/legacyMigration'
 import { ConfigExportService, type ImportPlan, type ImportPreview } from '@/services/configExportService'
+import { stateWriteIssue, useSyncStatusStore } from '@/services/shared/syncStatus'
 
 type Step = 'choose' | 'file' | 'preview'
 
@@ -26,8 +27,8 @@ export function InitWizard({ onDone }: InitWizardProps) {
   const { t } = useTranslation()
   const previewImport = useConfigStore((s) => s.previewImport)
   const saveImportPlan = useConfigStore((s) => s.saveImportPlan)
-  const reloadSharedState = useConfigStore((s) => s.reloadSharedState)
   const initializeSharedState = useConfigStore((s) => s.initializeSharedState)
+  const writable = useSyncStatusStore((s) => s.writable)
 
   const [step, setStep] = useState<Step>('choose')
   const [plan, setPlan] = useState<ImportPlan | null>(null)
@@ -38,7 +39,7 @@ export function InitWizard({ onDone }: InitWizardProps) {
   const localAvailable = useMemo(() => hasLocalLegacyConfig(), [])
 
   /**
-   * 写入基线 → 重新拉取 → 交给 App。
+   * 确认配置基线已写入后交给 App。
    *
    * 必须先写：服务端为空时 `loadAll()` 会报告 `initialized:false`，App 会把用户又送回向导。
    * `force: true` 是必需的：此时本地值恰好等于默认值（与 base 相同），普通 flush 会短路。
@@ -47,8 +48,12 @@ export function InitWizard({ onDone }: InitWizardProps) {
     setBusy(true)
     setError(null)
     try {
-      await initializeSharedState()
-      await reloadSharedState()
+      if (!await initializeSharedState()) {
+        const { writable, writeErrors } = useSyncStatusStore.getState()
+        const issue = !writable ? 'sync.storageReadonly' : Object.values(writeErrors).map(stateWriteIssue).find(Boolean)
+        setError(issue ? t(issue) : t('credentials.importErrors.write_failed'))
+        return
+      }
       await onDone()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -93,7 +98,8 @@ export function InitWizard({ onDone }: InitWizardProps) {
     try {
       const result = await saveImportPlan(plan)
       if (!result.success) {
-        setError(result.code ? t(`credentials.importErrors.${result.code}`) : result.error ?? t('init.applyFailed'))
+        const issue = stateWriteIssue(result.code)
+        setError(issue ? t(issue) : result.code ? t(`credentials.importErrors.${result.code}`) : result.error ?? t('init.applyFailed'))
         return
       }
       await finish()
@@ -113,10 +119,10 @@ export function InitWizard({ onDone }: InitWizardProps) {
           <CardDescription>{t('init.description')}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {error && (
-            <div className="flex items-start gap-2 rounded-md border border-destructive-border bg-destructive-muted p-3 text-sm text-destructive">
+          {(error || !writable) && (
+            <div role="alert" className="flex items-start gap-2 rounded-md border border-destructive-border bg-destructive-muted p-3 text-sm text-destructive">
               <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
-              <span>{error}</span>
+              <span>{error ?? t('sync.storageReadonly')}</span>
             </div>
           )}
 

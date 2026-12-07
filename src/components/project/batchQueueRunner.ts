@@ -113,6 +113,13 @@ function stopQueueOnFatal(reason: string) {
 export async function processNextPendingItem(cachedNames: CachedNamesRef): Promise<boolean> {
   const store = useBatchQueueStore.getState()
 
+  const { writable, writeErrors } = useSyncStatusStore.getState()
+  const storageIssue = !writable ? 'sync.storageReadonly' : stateWriteIssue(writeErrors.batch)
+  if (storageIssue) {
+    stopQueueOnFatal(i18n.t(storageIssue))
+    return false
+  }
+
   // 共享队列的执行租约：租约已被他人接管时本机必须停手，避免两边同时写结果
   if (store.runner && store.runner.clientId !== store.clientId) {
     batchProcessingEngine.stop()
@@ -246,3 +253,4 @@ export async function runBatchQueue(cachedNames: CachedNamesRef): Promise<void> 
   }
 }
 
+import { stateWriteIssue, useSyncStatusStore } from '../../services/shared/syncStatus'

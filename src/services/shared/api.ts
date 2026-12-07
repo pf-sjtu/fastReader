@@ -1,7 +1,7 @@
 /**
  * 共享状态的 HTTP 客户端。
  *
- * 所有配置/状态都在服务端（Cloudflare KV），凭据由服务端注入，
+ * 共享状态由服务端持久化，凭据由服务端注入，
  * 浏览器只拿得到 `{ hasSecret: true }` 这类脱敏视图。
  */
 
@@ -47,6 +47,7 @@ export class ConflictError extends Error {
 
 export interface StateResponse {
   initialized: boolean
+  writable?: boolean
   sections: Record<string, SectionSnapshot>
   missing: string[]
 }

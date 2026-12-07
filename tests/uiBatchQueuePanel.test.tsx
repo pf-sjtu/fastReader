@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../src/i18n'
 import { mount, click, findButton, waitFor, type Mounted } from './uiTestUtils'
+import { onRequest as stateHandler } from '../functions/api/state/[[section]].js'
+import { createEnv } from './__mocks__/memoryKv'
+import { createSqliteD1 } from './__mocks__/sqliteD1'
 
 const { processItem, fetchStatus, toastFn } = vi.hoisted(() => ({
   processItem: vi.fn(),
@@ -21,20 +24,28 @@ vi.mock('../src/services/cloudCacheService', () => ({
 import { BatchQueuePanel } from '../src/components/project/BatchQueuePanel'
 import { useBatchQueueStore } from '../src/stores/batchQueueStore'
 import { useConfigStore } from '../src/stores/configStore'
+import { loadAll } from '../src/services/shared/sharedState'
 
 let m: Mounted | null = null
+let env: ReturnType<typeof createEnv>
 
 describe('BatchQueuePanel', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks()
+    env = createEnv({ FASTREADER_DB: createSqliteD1() })
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+      stateHandler({ env, request: new Request(new URL(input, 'https://app.example'), init) }),
+    )
     useBatchQueueStore.setState({
       queue: [],
       config: null,
       isProcessing: false,
       isPaused: false,
       currentItemIndex: -1,
+      runner: null,
       stats: { total: 0, completed: 0, partial: 0, failed: 0, skipped: 0, totalCostUSD: 0, totalCostRMB: 0 },
     })
+    await loadAll()
     useBatchQueueStore.getState().addToQueue([
       { fileName: 'a.epub', filePath: '/a.epub' },
       { fileName: 'b.epub', filePath: '/b.epub' },
@@ -42,9 +53,11 @@ describe('BatchQueuePanel', () => {
     useConfigStore.getState().setProcessingMode('summary')
   })
   afterEach(() => {
+    useBatchQueueStore.getState().stopHeartbeat()
     m?.unmount()
     m = null
     document.body.innerHTML = ''
+    vi.unstubAllGlobals()
   })
 
   it('折叠触发器是可聚焦的 button', () => {
@@ -61,6 +74,37 @@ describe('BatchQueuePanel', () => {
     click(findButton(i18n.t('batch.startProcessing')))
     await waitFor(() => expect(toastFn.error).toHaveBeenCalled())
     expect(useBatchQueueStore.getState().isProcessing).toBe(false)
+    expect(fetchStatus).toHaveBeenCalled()
+    expect(processItem).not.toHaveBeenCalled()
+  })
+
+  it('批量租约遇到 KV 只读时保留队列，未经确认不会开始', async () => {
+    env = createEnv()
+    m = mount(<BatchQueuePanel />)
+    click(m.container.querySelector('button[aria-expanded]'))
+    click(findButton(i18n.t('batch.startProcessing')))
+    await waitFor(() => expect(toastFn.error).toHaveBeenCalledWith(i18n.t('sync.storageReadonly')))
+    expect(useBatchQueueStore.getState()).toMatchObject({
+      isProcessing: false, runner: null, queue: [{ status: 'pending' }, { status: 'pending' }],
+    })
+    expect(await env.FASTREADER_KV.get('state:batch')).toBeNull()
+    expect(fetchStatus).not.toHaveBeenCalled()
+    expect(processItem).not.toHaveBeenCalled()
+  })
+
+  it('已被另一客户端取得租约时只保留获胜的完整租约', async () => {
+    const now = new Date().toISOString()
+    const runner = { clientId: 'another-browser', startedAt: now, heartbeatAt: now }
+    const remote = await fetch('/api/state/batch', {
+      method: 'PUT', headers: { 'If-Match': '0' },
+      body: JSON.stringify({ data: { runner, queue: [], config: null, isPaused: false } }),
+    })
+    expect(remote.ok).toBe(true)
+    m = mount(<BatchQueuePanel />)
+    click(m.container.querySelector('button[aria-expanded]'))
+    click(findButton(i18n.t('batch.startProcessing')))
+    await waitFor(() => expect(toastFn.error).toHaveBeenCalledWith(i18n.t('batch.runnerBusy')))
+    expect(useBatchQueueStore.getState()).toMatchObject({ isProcessing: false, runner })
     expect(processItem).not.toHaveBeenCalled()
   })
 

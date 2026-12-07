@@ -7,10 +7,14 @@ import {
   __resetSharedState,
   deepEqual,
   flushSection,
+  getSavedSection,
+  initializeSections,
+  installAutoFlush,
   loadAll,
   markDirty,
   mergeThreeWay,
   registerSection,
+  resync,
   useSyncStatusStore,
 } from '../src/services/shared/sharedState'
 
@@ -100,6 +104,8 @@ describe('写入节流与冲突重试', () => {
   let remote: Record<string, MockState>
   let puts: Array<{ section: string; data: unknown; rev: string | null }>
   let fetchMock: ReturnType<typeof vi.fn>
+  let writable: boolean
+  let tooLarge: boolean
 
   beforeEach(() => {
     __resetSharedState()
@@ -111,6 +117,8 @@ describe('写入节流与冲突重试', () => {
       },
     }
     puts = []
+    writable = true
+    tooLarge = false
 
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
@@ -121,6 +129,8 @@ describe('写入节流与冲突重试', () => {
         const body = JSON.parse(String(init?.body))
         const ifMatch = new Headers(init?.headers).get('If-Match')
         puts.push({ section, data: body.data, rev: ifMatch })
+        if (!writable) return jsonResponse({ error: 'storage_readonly' }, 503)
+        if (tooLarge) return jsonResponse({ error: 'state_row_too_large', section, actualBytes: 1800001, limitBytes: 1800000 }, 413)
         const current = remote[section] ?? { rev: 0, updatedAt: 't0', data: {} }
         if (Number(ifMatch) !== current.rev) {
           return jsonResponse(
@@ -136,6 +146,7 @@ describe('写入节流与冲突重试', () => {
       if (url.endsWith('/api/state')) {
         return jsonResponse({
           initialized: true,
+          writable,
           sections: remote,
           missing: [],
         })
@@ -213,6 +224,83 @@ describe('写入节流与冲突重试', () => {
     await loadAll()
     await flushSection('processing')
     expect(puts).toHaveLength(0)
+  })
+
+  it('保存返回只读时保留本地值，恢复可写时按原基线自动提交', async () => {
+    let data: unknown
+    registerSection('processing', { getData: () => data, setData: (next) => { data = next }, debounceMs: 0 })
+    await loadAll()
+    const base = getSavedSection('processing')
+    const lastSyncedAt = useSyncStatusStore.getState().lastSyncedAt
+    data = { processingOptions: { processingMode: 'summary', chapterConcurrency: 5 } }
+    writable = false
+    expect(await flushSection('processing')).toBe(false)
+    expect(useSyncStatusStore.getState()).toMatchObject({
+      writable: false, writeErrors: { processing: 'storage_readonly' }, lastSyncedAt,
+    })
+    expect(getSavedSection('processing')).toEqual(base)
+    await resync()
+    expect(data).toEqual({ processingOptions: { processingMode: 'summary', chapterConcurrency: 5 } })
+    writable = true
+    await resync()
+    expect(puts.map((put) => put.rev)).toEqual(['1', '1'])
+    expect(remote.processing.rev).toBe(2)
+    expect(useSyncStatusStore.getState().writeErrors.processing).toBeUndefined()
+  })
+
+  it('容量错误保留本地修改和版本，调整后仍从原版本写入', async () => {
+    let data: unknown
+    registerSection('processing', { getData: () => data, setData: (next) => { data = next }, debounceMs: 0 })
+    await loadAll()
+    const base = getSavedSection('processing')
+    data = { note: '需要缩减的内容' }
+    tooLarge = true
+    expect(await flushSection('processing')).toBe(false)
+    await resync()
+    expect(data).toEqual({ note: '需要缩减的内容' })
+    expect(getSavedSection('processing')).toEqual(base)
+    expect(useSyncStatusStore.getState().writeErrors.processing).toBe('state_row_too_large')
+    data = { note: '缩减' }
+    tooLarge = false
+    expect(await flushSection('processing')).toBe(true)
+    expect(puts.map((put) => put.rev)).toEqual(['1', '1'])
+    expect(remote.processing.data).toEqual(data)
+  })
+
+  it('初始化只创建缺失配置，失败后重试仍使用 rev 0', async () => {
+    let processing: unknown
+    registerSection('processing', {
+      getData: () => processing,
+      setData: (data) => { processing = data },
+      debounceMs: 0,
+    })
+    registerSection('prompts', { getData: () => ({ overrides: {} }), setData: vi.fn(), debounceMs: 0 })
+    await loadAll()
+    tooLarge = true
+    expect(await initializeSections(['processing', 'prompts'])).toBe(false)
+    expect(remote.prompts).toBeUndefined()
+    tooLarge = false
+    expect(await initializeSections(['processing', 'prompts'])).toBe(true)
+    expect(puts.map(({ section, rev }) => [section, rev])).toEqual([['prompts', '0'], ['prompts', '0']])
+    expect(remote.processing.rev).toBe(1)
+    expect(remote.prompts.rev).toBe(1)
+  })
+
+  it('页面隐藏时只提交待写分区并携带已确认版本', async () => {
+    let data: unknown
+    registerSection('processing', { getData: () => data, setData: (next) => { data = next }, debounceMs: 5_000 })
+    await loadAll()
+    const uninstall = installAutoFlush()
+    try {
+      data = { note: '页面隐藏前的编辑' }
+      markDirty('processing')
+      window.dispatchEvent(new Event('pagehide'))
+      await vi.waitFor(() => expect(remote.processing.data).toEqual(data))
+      expect(puts.map(({ section, rev }) => [section, rev])).toEqual([['processing', '1']])
+      expect(fetchMock.mock.calls.at(-1)?.[1]).toMatchObject({ keepalive: true })
+    } finally {
+      uninstall()
+    }
   })
 
   it('409 时按三方合并重试，本地未冲突字段保留', async () => {

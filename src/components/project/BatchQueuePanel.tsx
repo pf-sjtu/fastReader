@@ -222,10 +222,11 @@ export function BatchQueuePanel() {
                 size="sm"
                 className="flex-1"
                 onClick={() => void controls.start()}
-                disabled={!hasPending}
+                disabled={!hasPending || controls.starting}
+                aria-busy={controls.starting}
               >
                 <Play className="h-3.5 w-3.5 mr-1" />
-                {t('batch.startProcessing')}
+                {t(controls.starting ? 'batch.confirmingRunner' : 'batch.startProcessing')}
               </Button>
             )}
             <Button

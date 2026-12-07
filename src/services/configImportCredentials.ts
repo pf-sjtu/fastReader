@@ -18,7 +18,8 @@ import {
   type LegacyAIConfigManager,
 } from '../stores/aiMigration'
 
-export type ImportSaveError = 'credential_reentry_required' | 'invalid_credential_scope' | 'duplicate_provider_id' | 'write_failed'
+export type ImportSaveError = 'credential_reentry_required' | 'invalid_credential_scope' | 'duplicate_provider_id' |
+  'write_failed' | 'storage_readonly' | 'state_row_too_large'
 
 function resolveLegacyBaseUrl(provider: string | undefined, apiUrl: string | undefined): string {
   const raw = (apiUrl || '').trim()

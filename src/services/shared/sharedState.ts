@@ -1,5 +1,4 @@
 /** 共享状态按节防抖写回，基于上次同步快照处理三方合并。 */
-import { create } from 'zustand'
 import {
   ConflictError,
   SharedApiError,
@@ -8,34 +7,11 @@ import {
   type SectionSnapshot,
 } from './api'
 import { logger } from '../../lib/logger'
-import { deepEqual, mergeThreeWay, mergeWebdavState } from './mergeThreeWay'
+import { deepEqual, mergeBatchState, mergeThreeWay, mergeWebdavState } from './mergeThreeWay'
+import { setWriteError, stateWriteIssue, useSyncStatusStore, type SectionName } from './syncStatus'
 
 export { deepEqual, mergeThreeWay, type MergeResult } from './mergeThreeWay'
-
-export type SyncStatus = 'idle' | 'loading' | 'syncing' | 'conflict' | 'offline' | 'error'
-
-export interface SyncState {
-  status: SyncStatus
-  initialized: boolean
-  lastSyncedAt: string | null
-  /** 最近一次冲突涉及的字段路径（用于 UI 提示） */
-  conflicts: string[]
-  error: string | null
-  writeErrors: Partial<Record<SectionName, string>>
-  setStatus: (status: SyncStatus, patch?: Partial<Omit<SyncState, 'setStatus'>>) => void
-}
-
-export const useSyncStatusStore = create<SyncState>()((set) => ({
-  status: 'idle',
-  initialized: true,
-  lastSyncedAt: null,
-  conflicts: [],
-  error: null,
-  writeErrors: {},
-  setStatus: (status, patch) => set({ status, ...(patch ?? {}) }),
-}))
-
-export type SectionName = 'ai' | 'processing' | 'webdav' | 'prompts' | 'history' | 'batch' | 'usage' | 'modelQuirks' | 'collections'
+export { useSyncStatusStore, type SectionName, type SyncState, type SyncStatus } from './syncStatus'
 
 interface SectionBinding<T = unknown> {
   /** 从 store 读当前可写数据 */
@@ -61,10 +37,6 @@ const remoteBase = new Map<SectionName, unknown>()
 const revs = new Map<SectionName, number>()
 const timers = new Map<SectionName, ReturnType<typeof setTimeout>>()
 const inFlight = new Map<SectionName, Promise<boolean>>()
-
-function setWriteError(section: SectionName, code?: string) {
-  useSyncStatusStore.setState(({ writeErrors }) => ({ writeErrors: { ...writeErrors, [section]: code } }))
-}
 
 export function registerSection<T>(
   section: SectionName,
@@ -148,6 +120,10 @@ async function writeSection(section: SectionName, binding: SectionBinding, optio
     return true
   }
   if (base !== undefined && binding.isReadOnlyData?.(base)) return false
+  if (!useSyncStatusStore.getState().writable) {
+    setWriteError(section, 'storage_readonly')
+    return false
+  }
 
   useSyncStatusStore.getState().setStatus('syncing')
   try {
@@ -169,7 +145,7 @@ async function writeSection(section: SectionName, binding: SectionBinding, optio
     } else if (error instanceof UnauthorizedError) {
       useSyncStatusStore.getState().setStatus('error', { error: 'unauthorized' })
       throw error
-    } else if (error instanceof SharedApiError && (error.status === 0 || error.status >= 500)) {
+    } else if (error instanceof SharedApiError && !stateWriteIssue(error.code) && (error.status === 0 || error.status >= 500)) {
       // 网络/服务端故障：保留本地改动，稍后重试
       setWriteError(section, 'write_failed')
       useSyncStatusStore.getState().setStatus('offline', { error: error.message })
@@ -189,6 +165,7 @@ function recordWriteFailure(section: SectionName, error: unknown) {
 }
 
 function mergeSection(section: SectionName, base: unknown, local: unknown, remote: unknown) {
+  if (section === 'batch') return mergeBatchState(base, local, remote)
   return section === 'webdav' ? mergeWebdavState(base, local, remote) : mergeThreeWay(base, local, remote)
 }
 
@@ -255,6 +232,7 @@ export async function loadAll(): Promise<LoadResult> {
 
   useSyncStatusStore.getState().setStatus('idle', {
     initialized: state.initialized,
+    writable: state.writable !== false,
     lastSyncedAt: new Date().toISOString(),
     conflicts: [],
     error: null,
@@ -280,6 +258,7 @@ export async function resync(): Promise<void> {
     return
   }
 
+  useSyncStatusStore.setState({ writable: remote.writable !== false })
   const hadConflicts: string[] = []
 
   for (const section of SECTIONS) {
@@ -311,22 +290,29 @@ export async function resync(): Promise<void> {
     revs.set(section, snapshot.rev)
   }
 
+  if (!state.writable && remote.writable !== false) {
+    for (const section of SECTIONS) {
+      if (state.writeErrors[section] === 'storage_readonly' && !appendSections.has(section)) {
+        await flushSection(section)
+      }
+    }
+  }
+
   useSyncStatusStore.getState().setStatus(hadConflicts.length > 0 ? 'conflict' : 'idle', {
     lastSyncedAt: new Date().toISOString(),
     ...(hadConflicts.length > 0 ? { conflicts: hadConflicts } : {}),
   })
 }
 
-/** 把当前各分区强制写入服务端（初始化向导用：给服务端一个「已初始化」的基线） */
-export async function flushAllSections(options: { force?: boolean } = {}): Promise<void> {
-  await Promise.all(
-    [...bindings.entries()].map(([section, binding]) =>
-      flushSection(section, binding, options).catch((error) => {
-        logger.error(`[shared-state] 写入 ${section} 失败:`, error)
-      })
-    )
-  )
+/** 初始化向导仅创建配置基线。已创建的分区走常规变更检查。 */
+export async function initializeSections(sections: readonly SectionName[]): Promise<boolean> {
+  const saved = await Promise.all(sections.map((section) =>
+    flushSection(section, undefined, { force: !revs.get(section) }).catch(() => false),
+  ))
+  return saved.every(Boolean)
 }
+
+const appendSections = new Set<SectionName>(['history', 'usage', 'modelQuirks'])
 
 /** 追加型数据（历史 / 用量）直接走 append 接口 */
 export async function appendToSection<T>(
@@ -335,15 +321,20 @@ export async function appendToSection<T>(
   operationId?: string,
   opts?: { keepalive?: boolean }
 ): Promise<T | null> {
+  if (!useSyncStatusStore.getState().writable) {
+    setWriteError(section, 'storage_readonly')
+    return null
+  }
   try {
     const snapshot = await sharedApi.appendSection<T>(section, patch, operationId, opts)
     revs.set(section, snapshot.rev)
     remoteBase.set(section, snapshot.data)
     bindings.get(section)?.setData(snapshot.data)
+    setWriteError(section)
     return snapshot.data
   } catch (error) {
     if (error instanceof UnauthorizedError) throw error
-    logger.error(`[shared-state] 追加 ${section} 失败:`, error)
+    recordWriteFailure(section, error)
     return null
   }
 }
@@ -356,7 +347,8 @@ export function __resetSharedState(): void {
   for (const timer of timers.values()) clearTimeout(timer)
   timers.clear()
   inFlight.clear()
-  useSyncStatusStore.setState({ writeErrors: {} })
+  firstDirtyAt.clear()
+  useSyncStatusStore.setState({ writable: true, writeErrors: {} })
 }
 
 export function __getRevs(): Map<SectionName, number> {

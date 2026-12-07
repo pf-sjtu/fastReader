@@ -302,7 +302,7 @@ describe('共享状态读写', () => {
   let cookie: string
 
   beforeEach(async () => {
-    env = createEnv()
+    env = createEnv({ FASTREADER_DB: createSqliteD1() })
     cookie = await tokenFor(env)
   })
 
@@ -328,6 +328,7 @@ describe('共享状态读写', () => {
     const first = await call(stateHandler, '/api/state/processing', env, {
       method: 'PUT',
       cookie,
+      headers: { 'If-Match': '0' },
       body: { data: { processingOptions: { chapterConcurrency: 5 } } },
     })
     expect(first.status).toBe(200)
@@ -352,6 +353,7 @@ describe('共享状态读写', () => {
     await call(stateHandler, '/api/state/processing', env, {
       method: 'PUT',
       cookie,
+      headers: { 'If-Match': '0' },
       body: { data: { v: 1 } },
     })
     await call(stateHandler, '/api/state/processing', env, {
@@ -387,7 +389,7 @@ describe('共享状态读写', () => {
     const res = await call(stateHandler, '/api/state/ai', env, {
       method: 'PUT',
       cookie,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'If-Match': '0' },
     })
     expect(res.status).toBe(400)
   })
@@ -441,7 +443,7 @@ describe('秘密字段脱敏与合并', () => {
   })
 
   it('显式 null 能真正清除密钥（字段缺席才是「保留原值」）', async () => {
-    const env = createEnv()
+    const env = createEnv({ FASTREADER_DB: createSqliteD1() })
     const cookie = await tokenFor(env)
     const put = (data: unknown, rev: string) =>
       call(stateHandler, '/api/state/ai', env, {
@@ -467,11 +469,12 @@ describe('秘密字段脱敏与合并', () => {
   })
 
   it('通过 HTTP 写入时密钥不出现在响应里', async () => {
-    const env = createEnv()
+    const env = createEnv({ FASTREADER_DB: createSqliteD1() })
     const cookie = await tokenFor(env)
     await call(stateHandler, '/api/state/ai', env, {
       method: 'PUT',
       cookie,
+      headers: { 'If-Match': '0' },
       body: { data: { providers: [{ id: 'p1', baseUrl: 'https://provider.example/v1', apiKey: 'sk-real' }] } },
     })
     const read = await call(stateHandler, '/api/state', env, { cookie })
@@ -486,7 +489,7 @@ describe('追加型数据', () => {
   let cookie: string
 
   beforeEach(async () => {
-    env = createEnv()
+    env = createEnv({ FASTREADER_DB: createSqliteD1() })
     cookie = await tokenFor(env)
   })
 

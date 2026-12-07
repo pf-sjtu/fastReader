@@ -46,8 +46,8 @@ describe('凭据作用域', () => {
   })
 })
 
-describe.each(['KV', 'D1'])('%s 凭据条件写入', (backend) => {
-  const makeEnv = () => createEnv(backend === 'D1' ? { FASTREADER_DB: createSqliteD1() } : {})
+describe('D1 凭据条件写入', () => {
+  const makeEnv = () => createEnv({ FASTREADER_DB: createSqliteD1() })
 
   it('旧记录改名、换模型、重排和等价端点后继续使用对应凭据', async () => {
     const env = makeEnv()
@@ -123,7 +123,7 @@ describe('模型列表身份契约', () => {
     (input: RequestInfo | URL, init?: RequestInit) => offlineProxyDns(input) ?? fetcher(input, init)
 
   it('用保存的 Gemini 协议与密钥，拒绝不匹配的协议提示', async () => {
-    const env = createEnv()
+    const env = createEnv({ FASTREADER_DB: createSqliteD1() })
     expect((await write(env, 'ai', 0, { providers: [{ ...PROVIDER, type: 'gemini', apiKey: OLD }] })).status).toBe(200)
     const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ models: [{ name: 'models/example' }] }))
     vi.stubGlobal('fetch', withDns(fetcher))
@@ -153,7 +153,7 @@ describe('模型列表身份契约', () => {
   })
 
   it('已保存 Ollama 由浏览器直连，上游错误和日志不包含凭据', async () => {
-    const env = createEnv()
+    const env = createEnv({ FASTREADER_DB: createSqliteD1() })
     const fetcher = vi.fn().mockResolvedValueOnce(new Response(OLD, { status: 401 })).mockRejectedValueOnce(new Error(NEW))
     const logs = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     vi.stubGlobal('fetch', withDns(fetcher))

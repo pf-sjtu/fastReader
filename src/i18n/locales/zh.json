@@ -1558,6 +1558,8 @@
     "queueTitle": "处理队列 ({{count}} 项)",
     "chapterCount": "{{count}} 章节",
     "runnerBusy": "正在由其他浏览器执行批量任务",
+    "confirmingRunner": "正在确认执行租约…",
+    "runnerSaveFailed": "服务器尚未确认执行租约，批量任务未启动。请查看同步状态后重试。",
     "runnerTakenOver": "批量任务已被其他浏览器接管，本机已停止"
   },
   "credentials": {
@@ -1664,7 +1666,9 @@
     "conflict": "有字段被其他人修改",
     "offline": "离线：改动暂存本地",
     "error": "同步失败",
-    "conflictDescription": "这些字段已被其他用户修改，已采用服务端最新值：{{fields}}"
+    "conflictDescription": "这些字段已被其他用户修改，已采用服务端最新值：{{fields}}",
+    "storageReadonly": "共享状态存储只读。待提交改动保留在当前浏览器，恢复写入后可重试。",
+    "storageFull": "共享状态超过存储容量。待提交改动已保留，减少该分区的数据后重试。"
   },
   "init": {
     "title": "初始化共享配置",
