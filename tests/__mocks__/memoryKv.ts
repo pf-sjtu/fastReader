@@ -6,6 +6,7 @@ export interface MemoryKV {
   get(key: string): Promise<string | null>
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>
   delete(key: string): Promise<void>
+  list(options?: { prefix?: string; limit?: number }): Promise<{ keys: Array<{ name: string }>; list_complete: boolean }>
   /** 测试用：当前所有键 */
   __keys(): string[]
 }
@@ -21,6 +22,13 @@ export function createMemoryKV(): MemoryKV {
     },
     async delete(key) {
       store.delete(key)
+    },
+    async list(options) {
+      const prefix = options?.prefix ?? ''
+      const matched = [...store.keys()].filter((name) => name.startsWith(prefix)).sort()
+      const limit = options?.limit
+      const sliced = typeof limit === 'number' ? matched.slice(0, limit) : matched
+      return { keys: sliced.map((name) => ({ name })), list_complete: sliced.length === matched.length }
     },
     __keys() {
       return [...store.keys()]

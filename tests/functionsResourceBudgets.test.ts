@@ -15,6 +15,7 @@ import { onRequest as dav } from '../functions/api/dav/[[path]].js'
 import { createEnv } from './__mocks__/memoryKv'
 import { offlineProxyDns } from './__mocks__/proxyDns'
 import { parseAnthropicStream, parseGeminiStream, parseOpenAIStream } from '../src/services/ai/streamParse'
+import { classifyError } from '../src/services/ai/retry'
 
 const MiB = 1024 * 1024
 const host = 'https://fast-read.pages.dev'
@@ -419,10 +420,71 @@ describe('DAV 流式预算', () => {
       })
       expect(res.status).toBe(200)
       const parsing = parse(res)
-      const assertion = expect(parsing).rejects.toThrow('upstream_timeout')
+      const caught = parsing.catch((err) => err)
       await vi.advanceTimersByTimeAsync(180_000 + 1)
-      await assertion
+      const err = await caught
+      expect(err).toBeInstanceOf(Error)
+      expect((err as Error).message).toContain('upstream_timeout')
+      expect((err as { status?: number }).status).toBe(504)
+      expect(classifyError(err)).toBe('retryable')
     }
+  })
+
+  it('AI SSE 静默等待期间定期发出合法注释心跳以探测下游断开，客户端取消后立即中止上游', async () => {
+    vi.useFakeTimers()
+    const env = await envWithProxy()
+    const upstreamCancel = vi.fn()
+    let sent = false
+    forward.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!sent) {
+          sent = true
+          controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"首块"}}]}\n\n'))
+        }
+      },
+      cancel: upstreamCancel,
+    }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
+    const res = await ai({
+      env,
+      request: new Request(`${host}/api/ai/?path=chat/completions`, {
+        method: 'POST',
+        headers: { 'X-Provider-Id': 'test', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'm', stream: true }),
+      }),
+    })
+    const reader = res.body!.getReader()
+    const first = await reader.read()
+    expect(new TextDecoder().decode(first.value)).toContain('首块')
+    const secondPromise = reader.read()
+    await vi.advanceTimersByTimeAsync(2_001)
+    const heartbeat = await secondPromise
+    expect(new TextDecoder().decode(heartbeat.value)).toBe(': keepalive\n')
+    const outboundSignal = (forward.mock.calls[0][0] as Request).signal
+    expect(outboundSignal.aborted).toBe(false)
+    await reader.cancel(new Error('client closed'))
+    expect(outboundSignal.aborted).toBe(true)
+    expect(upstreamCancel).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('小体积已知长度条件 PUT 先缓冲再发送，提前 412 稳定返回完整正文', async () => {
+    forward.mockImplementationOnce(async (outbound: Request) => {
+      expect(await outbound.text()).toBe('conditional-body')
+      return new Response('etag mismatch', { status: 412, headers: { 'Content-Type': 'text/plain' } })
+    })
+    const req = new Request(`${host}/api/dav/`, {
+      method: 'PUT',
+      headers: {
+        'X-WebDAV-Path': '/dav/Books/summary.md',
+        'If-Match': '"old-etag"',
+        'Content-Length': String(Buffer.byteLength('conditional-body')),
+      },
+      body: 'conditional-body',
+    })
+    const response = await dav({ env: await envWithProxy(), request: req })
+    expect(response.status).toBe(412)
+    expect(await response.text()).toBe('etag mismatch')
+    isolation(response)
   })
 
   it('SSE 客户端断开（request.signal abort）后立即中止上游，无需等待空闲超时', async () => {

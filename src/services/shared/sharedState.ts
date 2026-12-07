@@ -115,10 +115,10 @@ async function writeSection(section: SectionName, binding: SectionBinding, optio
   }
 
   if (options.force) pendingForce.add(section)
+  const effectiveForce = Boolean(options.force || pendingForce.has(section))
   const local = binding.getData()
   const base = remoteBase.get(section)
-  if (!options.force && base !== undefined && deepEqual(local, base)) {
-    pendingForce.delete(section)
+  if (!effectiveForce && base !== undefined && deepEqual(local, base)) {
     setWriteError(section)
     return true
   }
@@ -182,8 +182,8 @@ async function resolveConflict(
   local: unknown,
   conflict: ConflictError
 ): Promise<boolean> {
+  if (conflict.rev > 0) pendingForce.delete(section)
   if (binding.isReadOnlyData?.(conflict.data)) {
-    // 别的设备已升到更新版本：采纳远端，不合并也不写回
     revs.set(section, conflict.rev)
     binding.setData(conflict.data)
     remoteBase.set(section, conflict.data)
@@ -347,11 +347,11 @@ export async function appendToSection<T>(
   }
 }
 
-/** 测试用：清空模块内状态 */
 export function __resetSharedState(): void {
   bindings.clear()
   remoteBase.clear()
   revs.clear()
+  pendingForce.clear()
   for (const timer of timers.values()) clearTimeout(timer)
   timers.clear()
   inFlight.clear()

@@ -51,15 +51,23 @@ export function useBatchQueueControls() {
     try {
       const saved = await flushSection('batch').catch(() => false)
       const current = store()
-      if (!saved || current.runner?.clientId !== current.clientId || !current.getNextPendingItem()) {
+      const holdsLease = current.runner?.clientId === current.clientId && current.runner.startedAt === proposed?.startedAt
+      if (!saved || current.runner?.clientId !== current.clientId) {
         current.stopHeartbeat()
-        if (current.runner?.clientId === current.clientId && current.runner.startedAt === proposed?.startedAt) {
+        if (holdsLease) {
           const confirmed = getSavedSection('batch') as BatchSectionData | undefined
           useBatchQueueStore.setState({ runner: confirmed?.runner ?? null })
         }
         const { writable, writeErrors } = useSyncStatusStore.getState()
         const issue = !writable ? 'sync.storageReadonly' : stateWriteIssue(writeErrors.batch)
         toast.error(issue ? t(issue) : saved ? t('batch.runnerBusy') : t('batch.runnerSaveFailed'))
+        return false
+      }
+      if (!current.getNextPendingItem()) {
+        // 租约确认期间待处理项被清空：立即释放服务端租约，避免阻塞其他客户端
+        current.releaseRunner()
+        await flushSection('batch').catch(() => false)
+        toast.info(t('batch.noPending'))
         return false
       }
       current.startHeartbeat()

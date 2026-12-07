@@ -58,7 +58,7 @@ async function serveStatic(path: string, dist: string, rules: ReturnType<typeof 
   })
 }
 
-export async function startSmokeServer(options?: { webdav?: Record<string, unknown> }) {
+export async function startSmokeServer(options?: { webdav?: Record<string, unknown>; processing?: Record<string, unknown> }) {
   const dist = resolve('dist')
   await stat(resolve(dist, 'index.html')).catch((error) => {
     throw new Error('缺少生产构建，请先运行 pnpm build', { cause: error })
@@ -67,7 +67,7 @@ export async function startSmokeServer(options?: { webdav?: Record<string, unkno
   const db = createSqliteD1()
   const env = createEnv({ APP_PASSWORD: TEST_PASSWORD, FASTREADER_DB: db })
   await writeSection(env, 'ai', () => ai, 0)
-  await writeSection(env, 'processing', () => ({ processingOptions: { chapterDetectionMode: 'epub-toc' } }), 0)
+  await writeSection(env, 'processing', () => ({ processingOptions: { chapterDetectionMode: 'epub-toc', ...options?.processing } }), 0)
   if (options?.webdav) await writeSection(env, 'webdav', () => options.webdav, 0)
 
   const server = createServer(async (req, res) => {

@@ -100,7 +100,10 @@ async function readSseData(
     if (!data) return
     if (currentEvent === 'juhua_proxy_error') {
       const payload = safeJson<{ error?: string }>(data)
-      throw new Error(`AI 流式响应中断 (${payload?.error || 'upstream_timeout'})`)
+      const code = payload?.error || 'upstream_timeout'
+      const error = new Error(`AI 流式响应中断 (${code})`) as Error & { status?: number }
+      if (code === 'upstream_timeout') error.status = 504
+      throw error
     }
     onData(data)
   })

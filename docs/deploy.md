@@ -39,8 +39,8 @@ pnpm dlx wrangler d1 create fastreader-index
 
 #### 核对迁移与容量
 
-1. 切换前暂停共享状态写入（含关闭已打开浏览器的轮询页签与 CLI 写入），保留 KV 与现有 D1 的受控备份。Cloudflare KV 会缓存未命中（negative caching），首次迁移前须先基于受控快照核对哪些分区非空、哪些分区确实为空，并确认全部非空分区已迁入 D1，再开放客户端的 `If-Match: 0` 初始化写入，防止负缓存窗口内把已有分区误当成空分区覆盖。对 KV 的每个 `state:*` 用同一 JSON 序列化口径计算 `data`、`operations`（缺省 `[]`）、分区名和 `updatedAt`（缺省 epoch ISO 字符串）的 UTF-8 字节总和，再加 128 字节。只记录分区、版本、行字节数和核对结果，备份及原始内容仅限受控环境。
-2. 配置绑定后，登录访问 `GET /api/state` 触发迁移，核对 `storageMode: "d1"`、`writable: true`、每个分区的版本及脱敏内容。再用 D1 只读查询核对迁移行，原始 `data` 与 `operations` 在受控环境内逐分区比对，记录内容哈希与差异结果。
+1. 切换前**先在 Pages 环境变量中配置 `FASTREADER_STATE_READONLY=1`** 并暂停客户端写入（含关闭已打开浏览器的轮询页签与 CLI 写入），保留 KV 与现有 D1 的受控备份。开启该开关后，即使已绑定 `FASTREADER_DB`，服务端也会返回 `writable: false`、`storageMode: "d1_readonly"` 并以 `503 storage_readonly` 硬拒一切 `PUT` / `append` / 租约写入（同时 `GET` 仍可读取并把可见的非空 KV 分区按需迁入 D1）；此外写路径若检测到 KV 存在该键但 `.get()` 命中负缓存或内容损坏也会返回 `503 storage_readonly`。首次迁移前须先基于受控快照核对哪些分区非空、哪些分区确实为空，并确认全部非空分区已迁入 D1，再移除 `FASTREADER_STATE_READONLY` 开放客户端的 `If-Match: 0` 初始化写入，防止负缓存窗口内把已有分区误当成空分区覆盖。对 KV 的每个 `state:*` 用同一 JSON 序列化口径计算 `data`、`operations`（缺省 `[]`）、分区名和 `updatedAt`（缺省 epoch ISO 字符串）的 UTF-8 字节总和，再加 128 字节。只记录分区、版本、行字节数和核对结果，备份及原始内容仅限受控环境。
+2. 配置绑定后（仍保持 `FASTREADER_STATE_READONLY=1`），登录访问 `GET /api/state` 触发可见分区迁移，核对 `storageMode: "d1_readonly"`、`writable: false`、每个分区的版本及脱敏内容；再用 D1 只读查询核对迁移行，原始 `data` 与 `operations` 在受控环境内逐分区比对，记录内容哈希与差异结果；全部非空分区核对落库后再移除 `FASTREADER_STATE_READONLY`，复查 `storageMode: "d1"`、`writable: true`。
 
    ```sql
    SELECT section, rev, updated_at,
@@ -54,7 +54,7 @@ pnpm dlx wrangler d1 create fastreader-index
 
 #### 停写与回滚
 
-1. 停止批量队列和续约，暂停浏览器（含可能触发三方合并回写与只读恢复补写的定时轮询页签）、CLI 及旧部署的共享状态入口。备份 D1 和 KV 后核对两边每个分区的版本、内容和幂等记录，确认最新权威副本。
+1. 先设置 `FASTREADER_STATE_READONLY=1` 使服务端硬拒写入，并停止批量队列和续约，暂停浏览器（含可能触发三方合并回写与只读恢复补写的定时轮询页签）、CLI 及旧部署的共享状态入口。备份 D1 和 KV 后核对两边每个分区的版本、内容和幂等记录，确认最新权威副本。
 2. 优先回滚到支持 D1 的版本并保留数据库绑定。若必须切到仅识别 KV 的版本，在停写期间把当前权威记录按原信封格式逐分区回迁至备用 KV，保留原命名空间。逐节验证版本、时间、完整内容和幂等记录，再切换读取；需要恢复写入时使用支持 D1 的部署。
 3. 复查 `GET /api/state` 的能力状态、分区版本和脱敏值，确认通过后恢复对应客户端。保留切换前备份。
 
@@ -69,6 +69,7 @@ Cloudflare Dashboard → **Workers & Pages** → 项目 → **Settings** → **V
 | `RATE_LIMIT_AI_PER_MIN` / `RATE_LIMIT_DAV_PER_MIN` | 可选 | `/api/ai`、`/api/dav` 每 IP 每分钟请求上限，缺省 3000（约合法批量峰值的 2 倍），`0` 关闭。见下方「请求限速」 |
 | `RATE_LIMIT_FETCH_PER_MIN` | 可选 | `/api/fetch-page`（网页导入的服务端抓取）每 IP 每分钟请求上限，缺省 **60**（抓网页是低频操作，不按批量峰值放宽）、`0` 关闭；计数规则同上 |
 | `ALLOWED_ORIGINS` | 可选 | 额外的 CORS 白名单，逗号分隔（默认已含 `fast-read.pages.dev`、`read-app.navira.blog`、本机开发端口） |
+| `FASTREADER_STATE_READONLY` | 可选 | 设为 `1` / `true` 时在绑定 D1 期间强制切入只读迁移/停写模式（`storageMode: "d1_readonly"`，`PUT`/`append`/租约返 `503 storage_readonly`）；核对完全部非空 KV 分区已迁入 D1 后移除以开放写入 |
 
 **改密码 = 让所有已登录浏览器立刻失效**（会话签名里带密码指纹），无需额外操作。
 

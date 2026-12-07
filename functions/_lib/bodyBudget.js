@@ -145,18 +145,24 @@ export function createByteCountingTransform(limit, expectedLength, onError) {
     flush(controller) {
       if (expectedLength !== null && total !== expectedLength) fail(controller, invalidLength(false))
     },
-  })
+  }, { highWaterMark: 0 }, { highWaterMark: 0 })
 }
 
 const PROXY_TIMEOUT_SSE = new TextEncoder().encode('\n\nevent: juhua_proxy_error\ndata: {"error":"upstream_timeout"}\n\n')
+const SSE_HEARTBEAT = new TextEncoder().encode(': keepalive\n')
+const SSE_HEARTBEAT_MS = 2_000
 
-/** 下游逐块拉取，只有等待上游数据时才计算空闲时间；客户端断开立即中止上游并清理定时器。 */
-export function streamWithReadTimeout(body, upstream, { idleMs, totalMs, sse = false, clientSignal } = {}) {
+/** 下游逐块拉取，只有等待上游数据时才计算空闲时间；客户端断开或 SSE 心跳探测断连后立即中止上游。 */
+export function streamWithReadTimeout(body, upstream, {
+  idleMs, totalMs, sse = false, clientSignal, heartbeatMs = SSE_HEARTBEAT_MS,
+} = {}) {
   if (!body) return null
   const reader = body.getReader()
   let idleTimer
   let totalTimer
+  let heartbeatTimer
   let finished = false
+  let atLineStart = true
   let streamController = null
 
   function finish(reason, cancel = false) {
@@ -164,6 +170,7 @@ export function streamWithReadTimeout(body, upstream, { idleMs, totalMs, sse = f
     finished = true
     clearTimeout(idleTimer)
     clearTimeout(totalTimer)
+    clearInterval(heartbeatTimer)
     clientSignal?.removeEventListener?.('abort', onClientAbort)
     if (cancel) {
       cancelBody(reader, reason)
@@ -222,6 +229,18 @@ export function streamWithReadTimeout(body, upstream, { idleMs, totalMs, sse = f
     async pull(controller) {
       if (finished) return
       idleTimer = setTimeout(() => failTimeout(controller), idleMs)
+      // workerd 在请求体读完后等待静默上游期间不会仅凭 TCP FIN 立刻取消流；
+      // 行首周期性写入 SSE 注释探测下游写端，既不重置上游空闲计时，也能在客户端断开后迅速触发 cancel 并中止上游。
+      if (sse && heartbeatMs > 0) {
+        heartbeatTimer = setInterval(() => {
+          if (finished || !atLineStart) return
+          try {
+            controller.enqueue(SSE_HEARTBEAT)
+          } catch (error) {
+            finish(error, true)
+          }
+        }, heartbeatMs)
+      }
       try {
         const { done, value } = await reader.read()
         if (finished) return
@@ -229,6 +248,7 @@ export function streamWithReadTimeout(body, upstream, { idleMs, totalMs, sse = f
           controller.close()
           finish()
         } else {
+          if (value?.byteLength) atLineStart = value[value.byteLength - 1] === 0x0a
           controller.enqueue(value)
         }
       } catch (error) {
@@ -237,6 +257,7 @@ export function streamWithReadTimeout(body, upstream, { idleMs, totalMs, sse = f
         finish(error, true)
       } finally {
         clearTimeout(idleTimer)
+        clearInterval(heartbeatTimer)
       }
     },
     cancel(reason) {

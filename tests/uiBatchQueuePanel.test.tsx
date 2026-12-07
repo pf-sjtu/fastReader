@@ -1,3 +1,4 @@
+import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../src/i18n'
 import { mount, click, findButton, waitFor, type Mounted } from './uiTestUtils'
@@ -130,5 +131,51 @@ describe('BatchQueuePanel', () => {
     await waitFor(() => expect(toastFn).toHaveBeenCalledWith(i18n.t('batch.toast.finished'), expect.anything()))
     expect(processItem).toHaveBeenCalledTimes(2)
     expect(useBatchQueueStore.getState().queue.every((i) => i.status === 'completed')).toBe(true)
+  })
+
+  it('租约确认期间若待处理项被清空，自动向服务端释放租约以免阻塞第二客户端', async () => {
+    let releasePut!: () => void
+    const firstPutPaused = new Promise<void>((resolve) => { releasePut = resolve })
+    let sawFirstPut = false
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const url = new URL(input, 'https://app.example')
+      if (url.pathname === '/api/state/batch' && init?.method === 'PUT' && !sawFirstPut) {
+        sawFirstPut = true
+        await firstPutPaused
+      }
+      return stateHandler({ env, request: new Request(url, init) })
+    })
+
+    m = mount(<BatchQueuePanel />)
+    click(m.container.querySelector('button[aria-expanded]'))
+    click(findButton(i18n.t('batch.startProcessing')))
+    await waitFor(() => expect(sawFirstPut).toBe(true))
+
+    // 确认期间移除所有待处理项
+    act(() => {
+      for (const item of [...useBatchQueueStore.getState().queue]) {
+        useBatchQueueStore.getState().removeFromQueue(item.id)
+      }
+    })
+    releasePut()
+
+    await waitFor(() => expect(toastFn.info).toHaveBeenCalledWith(i18n.t('batch.noPending')))
+    expect(useBatchQueueStore.getState().isProcessing).toBe(false)
+    expect(useBatchQueueStore.getState().runner).toBeNull()
+
+    // 验证服务端租约已被清空，第二客户端可以立即取得
+    const serverState = await (await stateHandler({
+      env, request: new Request('https://app.example/api/state/batch'),
+    })).json()
+    expect(serverState.value?.data?.runner).toBeNull()
+    const secondClient = await stateHandler({
+      env,
+      request: new Request('https://app.example/api/state/batch', {
+        method: 'PUT',
+        headers: { 'If-Match': String(serverState.value.rev) },
+        body: JSON.stringify({ data: { ...serverState.value.data, runner: { clientId: 'client-2', startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString() } } }),
+      }),
+    })
+    expect(secondClient.status).toBe(200)
   })
 })

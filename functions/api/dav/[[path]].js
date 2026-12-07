@@ -23,7 +23,9 @@ import {
 } from '../../_lib/bodyBudget.js'
 
 const DAV_HEADERS_MS = 60_000
+const DAV_EARLY_ERROR_BODY_MS = 5_000
 const DAV_UPLOAD_MS = 10 * 60_000
+const DAV_CONDITIONAL_BUFFER = 1024 * 1024
 
 // 应用调用点见 src/services/webdav{Service.ts,/}，HEAD 和 MOVE 用于文档所列 DAV 兼容入口。
 // POST、COPY 没有一方调用或专门的兼容约定。OPTIONS 由代理本地处理。
@@ -73,7 +75,7 @@ function scopedLocation(base, requestUrl, response) {
 
 async function fetchDav(target, method, headers, body, putLength) {
   const upstream = new AbortController()
-  const streaming = method === 'PUT' && body !== null
+  const streaming = method === 'PUT' && body !== null && typeof body.getReader === 'function'
   const upload = new AbortController()
   let uploadComplete = !streaming
   let uploadDone
@@ -132,7 +134,7 @@ async function fetchDav(target, method, headers, body, putLength) {
       }
       let errBytes = new Uint8Array(0)
       try {
-        errBytes = await readBoundedBytes(response, BODY_LIMITS.davPropfind, { timeoutMs: DAV_HEADERS_MS, upstream: true })
+        errBytes = await readBoundedBytes(response, BODY_LIMITS.davPropfind, { timeoutMs: DAV_EARLY_ERROR_BODY_MS, upstream: true })
       } catch {
         cancelBody(response.body)
       }
@@ -255,6 +257,14 @@ async function handleRequest(context) {
       if (request.method === 'PUT') {
         putLength = declaredLength
         if (!body && putLength > 0) return proxyError('invalid_content_length', 400, cors)
+        // 小体积已知长度条件 PUT（如摘要/复习/笔记同步写回）先有界缓冲再发送，
+        // 避免 HTTP/1.1 流式写入与上游提前 412 关连接撞出 TCP RST 或旧版 workerd 挂起。
+        const conditional = CONDITIONAL_HEADERS.some((header) => request.headers.has(header))
+        if (conditional && body && putLength !== null && putLength > 0 && putLength <= DAV_CONDITIONAL_BUFFER) {
+          const bytes = await readBoundedBytes(request, Math.min(BODY_LIMITS.davPut, putLength + 1), { timeoutMs: DAV_HEADERS_MS })
+          if (bytes.byteLength !== putLength) return proxyError('invalid_content_length', 400, cors)
+          body = bytes
+        }
       } else if (body) {
         cancelBody(body)
         return proxyError('dav_body_not_supported', 400, cors)

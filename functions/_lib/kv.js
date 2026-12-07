@@ -14,9 +14,15 @@ export const MAX_STATE_ROW_BYTES = 1_800_000
 const ROW_METADATA_BYTES = 128
 const encoder = new TextEncoder()
 
+function isTruthyFlag(value) {
+  return value === true || value === '1' || String(value ?? '').toLowerCase() === 'true'
+}
+
 export function stateStorage(env) {
-  const writable = Boolean(env?.FASTREADER_DB)
-  return { writable, storageMode: writable ? 'd1' : 'kv_readonly' }
+  const hasDb = Boolean(env?.FASTREADER_DB)
+  if (!hasDb) return { writable: false, storageMode: 'kv_readonly' }
+  if (isTruthyFlag(env?.FASTREADER_STATE_READONLY)) return { writable: false, storageMode: 'd1_readonly' }
+  return { writable: true, storageMode: 'd1' }
 }
 
 export class StateStorageError extends Error {
@@ -66,20 +72,35 @@ export function isSection(value) {
   return typeof value === 'string' && SECTIONS.includes(value)
 }
 
-/** 读取单节；不存在时返回 null */
-async function readLegacySection(env, section) {
-  const raw = await getKv(env).get(stateKey(section))
-  if (!raw) return null
+/** 读取单节；不存在时返回 null。strict=true（写路径）时若检出 KV 负缓存或损坏数据则拒绝视为未初始化。 */
+async function readLegacySection(env, section, { strict = false } = {}) {
+  const kv = getKv(env)
+  const key = stateKey(section)
+  const raw = await kv.get(key)
+  if (!raw) {
+    if (strict && typeof kv.list === 'function') {
+      const listed = await kv.list({ prefix: key, limit: 1 })
+      if (Array.isArray(listed?.keys) && listed.keys.some((entry) => entry?.name === key)) {
+        throw new StateStorageError('storage_readonly', { ...stateStorage(env), reason: 'legacy_kv_negative_cache' })
+      }
+    }
+    return null
+  }
   try {
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
-    if (!parsed || typeof parsed !== 'object') return null
+    if (!parsed || typeof parsed !== 'object') {
+      if (strict) throw new StateStorageError('storage_readonly', { ...stateStorage(env), reason: 'legacy_kv_corrupt' })
+      return null
+    }
     return {
       rev: Number(parsed.rev) || 0,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date(0).toISOString(),
       data: parsed.data ?? {},
       operations: Array.isArray(parsed.operations) ? parsed.operations : [],
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof StateStorageError) throw error
+    if (strict) throw new StateStorageError('storage_readonly', { ...stateStorage(env), reason: 'legacy_kv_corrupt' })
     return null
   }
 }
@@ -143,11 +164,12 @@ export function writeSection(env, section, update, expectedRev) {
 }
 
 async function mutateSection(env, section, update, expectedRev, operationId) {
+  const storage = stateStorage(env)
   const db = await stateDb(env)
-  if (!db) throw new StateStorageError('storage_readonly', stateStorage(env))
+  if (!db || !storage.writable) throw new StateStorageError('storage_readonly', storage)
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const stored = await selectDbSection(db, section)
-    const legacy = !stored && env.FASTREADER_KV ? await readLegacySection(env, section) : null
+    const legacy = !stored && env.FASTREADER_KV ? await readLegacySection(env, section, { strict: true }) : null
     const current = stored ?? legacy ?? empty()
     const { operations = [], ...snapshot } = current
     if (expectedRev !== null && expectedRev !== current.rev) return { ok: false, conflict: snapshot }

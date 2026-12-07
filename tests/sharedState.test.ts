@@ -504,4 +504,26 @@ describe('写入节流与冲突重试', () => {
     expect(puts.some((p) => p.section === 'prompts' && p.rev === '0')).toBe(true)
     expect(remote.prompts?.rev).toBe(1)
   })
+
+  it('空分区只读初始化失败后，中间执行普通同值 flush 不会清除 pendingForce', async () => {
+    delete remote.prompts
+    let promptsData = { overrides: {} }
+    registerSection('prompts', {
+      getData: () => promptsData,
+      setData: (next) => { promptsData = next as typeof promptsData },
+      debounceMs: 0,
+    }, { autoWrite: false })
+    writable = false
+    await loadAll()
+    expect(await initializeSections(['prompts'])).toBe(false)
+    // 中间出现值等于基线的普通 flush，不得误判成功并清空 pendingForce / storage_readonly
+    expect(await flushSection('prompts')).toBe(false)
+    expect(useSyncStatusStore.getState().writeErrors.prompts).toBe('storage_readonly')
+    expect(puts).toHaveLength(0)
+
+    writable = true
+    await resync()
+    expect(puts.some((p) => p.section === 'prompts' && p.rev === '0')).toBe(true)
+    expect(remote.prompts?.rev).toBe(1)
+  })
 })

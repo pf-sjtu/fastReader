@@ -126,4 +126,52 @@ describe('共享状态写入约束', () => {
     const after = await (await request(env, '/processing', 'GET')).json()
     expect(after.value).toMatchObject({ rev: Number.MAX_SAFE_INTEGER, data: { x: 1 } })
   })
+
+  it('FASTREADER_STATE_READONLY=1 时绑定 D1 仍硬拒写入，防止 KV 负缓存窗口被 If-Match: 0 覆盖', async () => {
+    const db = createSqliteD1()
+    const env = createEnv({ FASTREADER_DB: db, FASTREADER_STATE_READONLY: '1' })
+    const legacy = JSON.stringify({ rev: 7, data: { providers: [{ id: 'p1', type: 'openai', baseUrl: 'https://api.example/v1' }] } })
+    await env.FASTREADER_KV.put('state:ai', legacy)
+    // 模拟负缓存：get 返回 null
+    const rawGet = env.FASTREADER_KV.get.bind(env.FASTREADER_KV)
+    let hidden = true
+    env.FASTREADER_KV.get = async (k: string) => (hidden && k === 'state:ai' ? null : rawGet(k))
+
+    const read = await (await request(env, '/ai')).json()
+    expect(read).toMatchObject({ writable: false, storageMode: 'd1_readonly', value: null })
+    expect(db.__all('SELECT section FROM shared_state')).toEqual([])
+
+    const init = await request(env, '/ai', 'PUT', { data: { providers: [] } }, '0')
+    expect(init.status).toBe(503)
+    expect(await init.json()).toMatchObject({ error: 'storage_readonly', writable: false, storageMode: 'd1_readonly' })
+    expect(db.__all('SELECT section FROM shared_state')).toEqual([])
+
+    // 负缓存恢复后 GET 迁入 rev=7，关闭只读开关后按 rev=7 正常更新
+    hidden = false
+    const migrated = await (await request(env, '/ai')).json()
+    expect(migrated.value?.rev).toBe(7)
+    delete (env as Record<string, unknown>).FASTREADER_STATE_READONLY
+    const next = await request(env, '/ai', 'PUT', { data: { providers: [{ id: 'p1', type: 'openai', baseUrl: 'https://api.example/v1' }] } }, '7')
+    expect(next.status).toBe(200)
+    expect(await next.json()).toMatchObject({ ok: true, rev: 8 })
+  })
+
+  it('未开只读开关时，若 KV list 检出键存在但 get 命中负缓存或内容损坏，均拒绝 If-Match: 0 覆盖', async () => {
+    const db = createSqliteD1()
+    const env = createEnv({ FASTREADER_DB: db })
+    await env.FASTREADER_KV.put('state:ai', JSON.stringify({ rev: 7, data: { providers: [{ id: 'p1' }] } }))
+    const rawGet = env.FASTREADER_KV.get.bind(env.FASTREADER_KV)
+    env.FASTREADER_KV.get = async (k: string) => (k === 'state:ai' ? null : rawGet(k))
+    const blocked = await request(env, '/ai', 'PUT', { data: { providers: [] } }, '0')
+    expect(blocked.status).toBe(503)
+    expect(await blocked.json()).toMatchObject({ error: 'storage_readonly', reason: 'legacy_kv_negative_cache' })
+    expect(db.__all('SELECT section FROM shared_state')).toEqual([])
+
+    await env.FASTREADER_KV.put('state:prompts', '{broken-json')
+    env.FASTREADER_KV.get = rawGet
+    const corrupt = await request(env, '/prompts', 'PUT', { data: {} }, '0')
+    expect(corrupt.status).toBe(503)
+    expect(await corrupt.json()).toMatchObject({ error: 'storage_readonly', reason: 'legacy_kv_corrupt' })
+    expect(db.__all('SELECT section FROM shared_state')).toEqual([])
+  })
 })
