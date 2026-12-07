@@ -36,5 +36,5 @@
 
 ## 6. 收尾
 
-- [ ] 6.1 `pnpm test`、`uv run pytest -q`、`pnpm build` 通过；CI 全绿
+- [x] 6.1 `pnpm test`、`uv run pytest -q`、`pnpm build` 通过；CI 全绿（2026-12-07 GitHub Actions run `47793945495`：`cli` 18s / `web` 4m21s / `e2e` 1m51s 全部通过）
 - [x] 6.2 更新项目 `AGENTS.md`：列出各守卫与例外登记方式，删除文档中与守卫重复的口头约定
