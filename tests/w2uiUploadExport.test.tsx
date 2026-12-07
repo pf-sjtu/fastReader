@@ -171,7 +171,7 @@ describe('ConfigExportImport', () => {
     click(findButton(t('configIO.resetButton')))
     expect(toastFn.success).not.toHaveBeenCalledWith(t('configIO.resetDone'))
     click(findButton(t('common.confirm')))
-    expect(toastFn.success).toHaveBeenCalledWith(t('configIO.resetDone'))
+    await waitFor(() => expect(toastFn.success).toHaveBeenCalledWith(t('configIO.resetDone')))
     anchorClick.mockRestore()
     vi.unstubAllGlobals()
   })

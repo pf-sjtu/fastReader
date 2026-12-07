@@ -459,4 +459,49 @@ describe('写入节流与冲突重试', () => {
     expect(useSyncStatusStore.getState().status).toBe('offline')
     expect(data).toEqual({ processingOptions: { chapterConcurrency: 6 } })
   })
+
+  it('轮询遇到追加型分区 usage 版本前进时只采纳远端快照，绝不发普通 PUT 抹除明细', async () => {
+    let summary = { totalTokens: 100 }
+    remote.usage = {
+      rev: 1,
+      updatedAt: 't1',
+      data: { totalTokens: 100, byDay: { '2026-12-07': 100 }, byBook: { b1: 100 } },
+    }
+    registerSection('usage', {
+      getData: () => summary,
+      setData: (next) => { summary = { totalTokens: (next as { totalTokens: number }).totalTokens } },
+      debounceMs: 0,
+    }, { autoWrite: false })
+    await loadAll()
+
+    remote.usage = {
+      rev: 2,
+      updatedAt: 't2',
+      data: { totalTokens: 250, byDay: { '2026-12-07': 250 }, byBook: { b1: 250 } },
+    }
+    await resync()
+    expect(puts).toHaveLength(0)
+    expect(remote.usage.rev).toBe(2)
+    expect(remote.usage.data).toEqual({ totalTokens: 250, byDay: { '2026-12-07': 250 }, byBook: { b1: 250 } })
+    expect(summary).toEqual({ totalTokens: 250 })
+  })
+
+  it('空分区初始化遇只读时保留 force，恢复可写后自动以 rev 0 创建', async () => {
+    delete remote.prompts
+    let promptsData = { overrides: {} }
+    registerSection('prompts', {
+      getData: () => promptsData,
+      setData: (next) => { promptsData = next as typeof promptsData },
+      debounceMs: 0,
+    }, { autoWrite: false })
+    writable = false
+    await loadAll()
+    expect(await initializeSections(['prompts'])).toBe(false)
+    expect(puts).toHaveLength(0)
+
+    writable = true
+    await resync()
+    expect(puts.some((p) => p.section === 'prompts' && p.rev === '0')).toBe(true)
+    expect(remote.prompts?.rev).toBe(1)
+  })
 })

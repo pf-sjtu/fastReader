@@ -33,6 +33,20 @@ import { bindImportCredentials, type ImportSaveError } from '../services/configI
 export type { PromptConfig, WebDAVConfig }
 type ImportResult = { success: boolean; error?: string; code?: ImportSaveError }
 const IMPORT_SECTIONS = ['ai', 'webdav', 'processing', 'prompts'] as const
+
+async function flushConfigSections(): Promise<ImportResult> {
+  const synced = await Promise.all(IMPORT_SECTIONS.map((section) => flushSection(section).catch(() => false)))
+  if (synced.every(Boolean)) return { success: true }
+  const { writable, writeErrors } = useSyncStatusStore.getState()
+  if (!writable) return { success: false, code: 'storage_readonly' }
+  if (IMPORT_SECTIONS.some((section) => ['state_row_too_large', 'payload_too_large'].includes(writeErrors[section] ?? ''))) {
+    return { success: false, code: 'state_row_too_large' }
+  }
+  if (writeErrors.ai === 'credential_reentry_required' || writeErrors.webdav === 'credential_reentry_required') {
+    return { success: false, code: 'credential_reentry_required' }
+  }
+  return { success: false, code: 'write_failed' }
+}
 /** @deprecated 使用 AIProviderConfig 替代 */
 export type { AIProviderConfig as AIConfig }
 
@@ -103,6 +117,7 @@ export interface ConfigState {
   saveImportPlan: (plan: ImportPlan) => Promise<ImportResult>
   importConfig: (yamlContent: string) => { success: boolean; error?: string }
   resetAllConfig: () => void
+  resetAllConfigAndSave: () => Promise<{ success: boolean; code?: ImportSaveError }>
 
   /** 重新从服务端拉全量（初始化向导完成后使用） */
   reloadSharedState: () => Promise<void>
@@ -280,17 +295,7 @@ export const useConfigStore = create<ConfigState>()((_set, get) => ({
   saveImportPlan: async (plan) => {
     const result = get().applyImportPlan(plan, true)
     if (!result.success) return result
-    const synced = await Promise.all(IMPORT_SECTIONS.map((section) => flushSection(section).catch(() => false)))
-    if (synced.every(Boolean)) return result
-    const { writable, writeErrors } = useSyncStatusStore.getState()
-    if (!writable) return { success: false, code: 'storage_readonly' }
-    if (IMPORT_SECTIONS.some((section) => ['state_row_too_large', 'payload_too_large'].includes(writeErrors[section] ?? ''))) {
-      return { success: false, code: 'state_row_too_large' }
-    }
-    if (writeErrors.ai === 'credential_reentry_required' || writeErrors.webdav === 'credential_reentry_required') {
-      return { success: false, code: 'credential_reentry_required' }
-    }
-    return { success: false, code: 'write_failed' }
+    return flushConfigSections()
   },
 
   importConfig: (yamlContent) => {
@@ -306,6 +311,11 @@ export const useConfigStore = create<ConfigState>()((_set, get) => ({
     usePromptStore.getState().resetAllPrompts()
     useUsageStore.getState().resetTokenUsage()
     useProcessingHistoryStore.getState().clearLocalView()
+  },
+
+  resetAllConfigAndSave: async () => {
+    get().resetAllConfig()
+    return flushConfigSections()
   },
 
   reloadSharedState: async () => {

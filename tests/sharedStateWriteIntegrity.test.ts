@@ -113,4 +113,17 @@ describe('共享状态写入约束', () => {
     expect(await saved.json()).toMatchObject({ ok: true, rev: 3 })
     expect(await env.FASTREADER_KV.get('state:prompts')).toBe(legacy)
   })
+
+  it('达到最大安全整数版本时拒绝递增并保留当前数据与版本', async () => {
+    const db = createSqliteD1()
+    const env = createEnv({ FASTREADER_DB: db })
+    await request(env, '/processing', 'PUT', { data: { x: 1 } }, '0')
+    await db.prepare('UPDATE shared_state SET rev = ? WHERE section = ?')
+      .bind(Number.MAX_SAFE_INTEGER, 'processing').run()
+    const reply = await request(env, '/processing', 'PUT', { data: { x: 2 } }, String(Number.MAX_SAFE_INTEGER))
+    expect(reply.status).toBe(409)
+    expect(await reply.json()).toMatchObject({ error: 'rev_overflow', rev: Number.MAX_SAFE_INTEGER })
+    const after = await (await request(env, '/processing', 'GET')).json()
+    expect(after.value).toMatchObject({ rev: Number.MAX_SAFE_INTEGER, data: { x: 1 } })
+  })
 })

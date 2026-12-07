@@ -47,7 +47,7 @@ export function ConfigExportImport() {
   const exportConfig = useConfigStore((state) => state.exportConfig)
   const previewImport = useConfigStore((state) => state.previewImport)
   const saveImportPlan = useConfigStore((state) => state.saveImportPlan)
-  const resetAllConfig = useConfigStore((state) => state.resetAllConfig)
+  const resetAllConfigAndSave = useConfigStore((state) => state.resetAllConfigAndSave)
 
   const downloadYaml = (yamlContent: string) => {
     const blob = new Blob([yamlContent], { type: 'text/yaml;charset=utf-8' })
@@ -143,13 +143,18 @@ export function ConfigExportImport() {
     reader.readAsText(file)
   }
 
-  const handleReset = () => {
-    resetAllConfig()
+  const handleReset = async () => {
+    setConfirmResetOpen(false)
+    const result = await resetAllConfigAndSave()
+    if (!result.success) {
+      const message = result.code ? t(`credentials.importErrors.${result.code}`) : t('credentials.importErrors.write_failed')
+      toast.error(message)
+      return
+    }
     toast.success(t('configIO.resetDone'))
     setImportResult(null)
     setImportPreview(null)
     setImportYaml('')
-    setConfirmResetOpen(false)
   }
 
   return (

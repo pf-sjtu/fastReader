@@ -53,7 +53,7 @@ export function useBatchQueueControls() {
       const current = store()
       if (!saved || current.runner?.clientId !== current.clientId || !current.getNextPendingItem()) {
         current.stopHeartbeat()
-        if (current.runner === proposed) {
+        if (current.runner?.clientId === current.clientId && current.runner.startedAt === proposed?.startedAt) {
           const confirmed = getSavedSection('batch') as BatchSectionData | undefined
           useBatchQueueStore.setState({ runner: confirmed?.runner ?? null })
         }
@@ -62,6 +62,7 @@ export function useBatchQueueControls() {
         toast.error(issue ? t(issue) : saved ? t('batch.runnerBusy') : t('batch.runnerSaveFailed'))
         return false
       }
+      current.startHeartbeat()
       batchProcessingEngine.resetStopFlag()
       current.startProcessing()
       toast(t('batch.toast.started'), { description: t('batch.toast.startedDesc', { count: pending.length }) })

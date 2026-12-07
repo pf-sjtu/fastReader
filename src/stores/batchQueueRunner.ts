@@ -33,7 +33,6 @@ export function createBatchRunnerActions(
         runner: { clientId: state.clientId, startedAt: runner?.clientId === state.clientId ? runner.startedAt : now, heartbeatAt: now },
       })
       markDirty(BATCH_SECTION, 0)
-      get().startHeartbeat()
       return true
     },
 

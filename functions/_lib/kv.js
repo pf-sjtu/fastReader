@@ -152,6 +152,9 @@ async function mutateSection(env, section, update, expectedRev, operationId) {
     const { operations = [], ...snapshot } = current
     if (expectedRev !== null && expectedRev !== current.rev) return { ok: false, conflict: snapshot }
     if (operationId && operations.includes(operationId)) return { ok: true, ...snapshot }
+    if (current.rev >= Number.MAX_SAFE_INTEGER) {
+      throw new StateStorageError('rev_overflow', { rev: current.rev })
+    }
 
     const next = { rev: current.rev + 1, updatedAt: new Date().toISOString(), data: update(current.data) }
     const ids = operationId ? [...operations, operationId].slice(-1024) : operations

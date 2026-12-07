@@ -186,7 +186,7 @@ export async function onRequest(context) {
       return jsonResponse({ error: error.code, section, items: error.items }, 422, { 'Cache-Control': 'no-store' })
     }
     if (error instanceof StateStorageError) {
-      const status = error.code === 'storage_readonly' ? 503 : 413
+      const status = error.code === 'storage_readonly' ? 503 : error.code === 'rev_overflow' ? 409 : 413
       return jsonResponse({ error: error.code, section, ...error.details }, status, { 'Cache-Control': 'no-store' })
     }
     if (error?.code === 'kv_missing') {

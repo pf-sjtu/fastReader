@@ -37,6 +37,7 @@ const remoteBase = new Map<SectionName, unknown>()
 const revs = new Map<SectionName, number>()
 const timers = new Map<SectionName, ReturnType<typeof setTimeout>>()
 const inFlight = new Map<SectionName, Promise<boolean>>()
+const pendingForce = new Set<SectionName>()
 
 export function registerSection<T>(
   section: SectionName,
@@ -113,13 +114,18 @@ async function writeSection(section: SectionName, binding: SectionBinding, optio
     timers.delete(section)
   }
 
+  if (options.force) pendingForce.add(section)
   const local = binding.getData()
   const base = remoteBase.get(section)
   if (!options.force && base !== undefined && deepEqual(local, base)) {
+    pendingForce.delete(section)
     setWriteError(section)
     return true
   }
-  if (base !== undefined && binding.isReadOnlyData?.(base)) return false
+  if (base !== undefined && binding.isReadOnlyData?.(base)) {
+    pendingForce.delete(section)
+    return false
+  }
   if (!useSyncStatusStore.getState().writable) {
     setWriteError(section, 'storage_readonly')
     return false
@@ -130,6 +136,7 @@ async function writeSection(section: SectionName, binding: SectionBinding, optio
     const rev = revs.get(section) ?? 0
     const result = await sharedApi.putSection(section, local, rev, { keepalive: options.keepalive })
     revs.set(section, result.rev)
+    pendingForce.delete(section)
     // base 只记录这次提交的值，不能回读 await 期间可能已改变的 store。
     remoteBase.set(section, binding.afterFlush?.(local) ?? local)
     setWriteError(section)
@@ -270,7 +277,7 @@ export async function resync(): Promise<void> {
 
     const local = binding.getData()
     const base = remoteBase.get(section)
-    if (base !== undefined && !deepEqual(local, base) && !binding.isReadOnlyData?.(snapshot.data)) {
+    if (!appendSections.has(section) && base !== undefined && !deepEqual(local, base) && !binding.isReadOnlyData?.(snapshot.data)) {
       // 本地有未同步改动：走三方合并，避免静默覆盖
       const merged = mergeSection(section, base, local, snapshot.data)
       binding.setData(merged.value)
@@ -285,6 +292,7 @@ export async function resync(): Promise<void> {
       continue
     }
 
+    pendingForce.delete(section)
     binding.setData(snapshot.data)
     remoteBase.set(section, snapshot.data)
     revs.set(section, snapshot.rev)
@@ -293,7 +301,7 @@ export async function resync(): Promise<void> {
   if (!state.writable && remote.writable !== false) {
     for (const section of SECTIONS) {
       if (state.writeErrors[section] === 'storage_readonly' && !appendSections.has(section)) {
-        await flushSection(section)
+        await flushSection(section, undefined, { force: pendingForce.has(section) })
       }
     }
   }
