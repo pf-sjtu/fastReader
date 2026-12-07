@@ -14,6 +14,7 @@ import { onRequest as ai } from '../functions/api/ai/[[path]].js'
 import { onRequest as dav } from '../functions/api/dav/[[path]].js'
 import { createEnv } from './__mocks__/memoryKv'
 import { offlineProxyDns } from './__mocks__/proxyDns'
+import { parseAnthropicStream, parseGeminiStream, parseOpenAIStream } from '../src/services/ai/streamParse'
 
 const MiB = 1024 * 1024
 const host = 'https://fast-read.pages.dev'
@@ -373,6 +374,84 @@ describe('DAV 流式预算', () => {
     expect(await response.text()).toBe('condition failed')
     expect(cancel).toHaveBeenCalledTimes(1)
     isolation(response)
+  })
+
+  it('上游对流式 PUT 提前返回 307 时稳定返回不可重放 502 并取消客户端流', async () => {
+    const cancel = vi.fn()
+    forward.mockResolvedValueOnce(new Response(null, { status: 307, headers: { Location: '/dav/Books/next.epub' } }))
+    const body = new ReadableStream<Uint8Array>({ cancel })
+    const response = await dav({ env: await envWithProxy(), request: davRequest('PUT', body) })
+    expect(response.status).toBe(502)
+    expect(await response.text()).toBe('upstream_redirect_body_not_replayable')
+    expect(cancel).toHaveBeenCalledTimes(1)
+    isolation(response)
+  })
+
+  it('AI SSE 空闲超时注入 juhua_proxy_error 帧，三条解析器均抛错而不把截断片段当成功', async () => {
+    vi.useFakeTimers()
+    const env = await envWithProxy()
+    const encoder = new TextEncoder()
+    const makeUpstream = (chunk: string) => {
+      let sent = false
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!sent) {
+            sent = true
+            controller.enqueue(encoder.encode(chunk))
+          }
+        },
+      }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    const cases = [
+      ['data: {"choices":[{"delta":{"content":"半截"}}]}\n\n', parseOpenAIStream],
+      ['data: {"type":"content_block_delta","delta":{"text":"半截"}}\n\n', parseAnthropicStream],
+      ['data: {"candidates":[{"content":{"parts":[{"text":"半截"}]}}]}\n\n', parseGeminiStream],
+    ] as const
+    for (const [firstChunk, parse] of cases) {
+      forward.mockResolvedValueOnce(makeUpstream(firstChunk))
+      const res = await ai({
+        env,
+        request: new Request(`${host}/api/ai/?path=chat/completions`, {
+          method: 'POST',
+          headers: { 'X-Provider-Id': 'test', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'm', stream: true }),
+        }),
+      })
+      expect(res.status).toBe(200)
+      const parsing = parse(res)
+      const assertion = expect(parsing).rejects.toThrow('upstream_timeout')
+      await vi.advanceTimersByTimeAsync(180_000 + 1)
+      await assertion
+    }
+  })
+
+  it('SSE 客户端断开（request.signal abort）后立即中止上游，无需等待空闲超时', async () => {
+    const env = await envWithProxy()
+    const client = new AbortController()
+    const upstreamCancel = vi.fn()
+    forward.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'))
+      },
+      cancel: upstreamCancel,
+    }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
+    const res = await ai({
+      env,
+      request: new Request(`${host}/api/ai/?path=chat/completions`, {
+        method: 'POST',
+        headers: { 'X-Provider-Id': 'test', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'm', stream: true }),
+        signal: client.signal,
+      }),
+    })
+    expect(res.status).toBe(200)
+    const reader = res.body!.getReader()
+    expect((await reader.read()).done).toBe(false)
+    const outboundSignal = (forward.mock.calls[0][0] as Request).signal
+    expect(outboundSignal.aborted).toBe(false)
+    client.abort()
+    expect(outboundSignal.aborted).toBe(true)
+    expect(upstreamCancel).toHaveBeenCalledTimes(1)
   })
 
   it('PROPFIND 超限在调用上游之前拦截', async () => {

@@ -108,9 +108,9 @@ async function fetchDav(target, method, headers, body, putLength) {
       body = transport.readable
     }
     uploadDone = Promise.all(pipes).then(() => { uploadComplete = true })
-    void uploadDone.catch((error) => {
-      if (!signal.aborted) abortUpstream(error)
-    })
+    // 上游提前返回 412/307 并关写端时管道会 reject，不应覆盖上游已发出的错误响应；
+    // 只有本地预算/长度错误通过 counter 回调或 response.ok 后等待 uploadDone 才会中止请求。
+    void uploadDone.catch(() => {})
   }
 
   const timer = setTimeout(() => abortUpstream(bodyTimeout(uploadComplete)), streaming ? DAV_UPLOAD_MS : DAV_HEADERS_MS)
@@ -122,6 +122,26 @@ async function fetchDav(target, method, headers, body, putLength) {
     // 上游可能先回响应头。只有完整处理过请求流才能向客户端确认上传成功。
     if (streaming && response.ok) await raceWithAbort(uploadDone, signal)
     signal.throwIfAborted()
+    // 流式上传收到提前非 2xx 响应时，先读完有界错误正文（或取消 3xx 正文），再停止上传流，
+    // 避免在 workerd 中提前中止双向连接导致 412 正文丢失或提前 307 连接重置。
+    if (streaming && !response.ok) {
+      if (isFetchRedirect(response.status)) {
+        cancelBody(response.body)
+        if (!uploadComplete) stopUpload?.()
+        return new Response(null, { status: response.status, headers: response.headers })
+      }
+      let errBytes = new Uint8Array(0)
+      try {
+        errBytes = await readBoundedBytes(response, BODY_LIMITS.davPropfind, { timeoutMs: DAV_HEADERS_MS, upstream: true })
+      } catch {
+        cancelBody(response.body)
+      }
+      if (!uploadComplete) stopUpload?.()
+      const errHeaders = new Headers(response.headers)
+      errHeaders.delete('content-encoding')
+      errHeaders.set('content-length', String(errBytes.byteLength))
+      return new Response(errBytes, { status: response.status, headers: errHeaders })
+    }
     return response
   } catch (error) {
     cancelBody(response?.body, error)

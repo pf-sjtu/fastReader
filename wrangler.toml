@@ -13,6 +13,7 @@
 name = "fast-read"
 pages_build_output_dir = "dist"
 compatibility_date = "2025-01-01"
+compatibility_flags = ["enable_request_signal"]
 
 kv_namespaces = [
   { binding = "FASTREADER_KV", id = "a4169b1ae0684d559ce632cfca325c91" }

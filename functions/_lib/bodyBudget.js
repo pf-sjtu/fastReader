@@ -148,40 +148,80 @@ export function createByteCountingTransform(limit, expectedLength, onError) {
   })
 }
 
-/** 下游逐块拉取，只有等待上游数据时才计算空闲时间。 */
-export function streamWithReadTimeout(body, upstream, { idleMs, totalMs }) {
+const PROXY_TIMEOUT_SSE = new TextEncoder().encode('\n\nevent: juhua_proxy_error\ndata: {"error":"upstream_timeout"}\n\n')
+
+/** 下游逐块拉取，只有等待上游数据时才计算空闲时间；客户端断开立即中止上游并清理定时器。 */
+export function streamWithReadTimeout(body, upstream, { idleMs, totalMs, sse = false, clientSignal } = {}) {
   if (!body) return null
   const reader = body.getReader()
   let idleTimer
   let totalTimer
   let finished = false
+  let streamController = null
 
   function finish(reason, cancel = false) {
     if (finished) return
     finished = true
     clearTimeout(idleTimer)
     clearTimeout(totalTimer)
+    clientSignal?.removeEventListener?.('abort', onClientAbort)
     if (cancel) {
       cancelBody(reader, reason)
       upstream.abort(reason)
     }
-    reader.releaseLock()
+    try {
+      reader.releaseLock()
+    } catch {
+      // 已被取消释放
+    }
+  }
+
+  function failTimeout(controller) {
+    if (finished) return
+    const error = bodyTimeout(true)
+    // workerd 在 HTTP 响应头提交后可能把 controller.error 降成连接 EOF；
+    // SSE 模式下写入显式代理错误帧后正常关闭，确保错误帧可靠送达并由客户端解析器抛错重试。
+    if (sse) {
+      try {
+        controller.enqueue(PROXY_TIMEOUT_SSE)
+        controller.close()
+      } catch {
+        /* 下游已关闭 */
+      }
+    } else {
+      try { controller.error(error) } catch { /* 下游已关闭 */ }
+    }
+    finish(error, true)
+  }
+
+  function onClientAbort() {
+    const reason = clientSignal?.reason ?? new DOMException('Client disconnected', 'AbortError')
+    if (streamController) {
+      try { streamController.error(reason) } catch { /* 下游已关闭 */ }
+    }
+    finish(reason, true)
+  }
+
+  if (clientSignal) {
+    if (clientSignal.aborted) {
+      onClientAbort()
+    } else {
+      clientSignal.addEventListener('abort', onClientAbort, { once: true })
+    }
   }
 
   return new ReadableStream({
     start(controller) {
-      totalTimer = setTimeout(() => {
-        const error = bodyTimeout(true)
-        controller.error(error)
-        finish(error, true)
-      }, totalMs)
+      streamController = controller
+      if (finished) {
+        try { controller.error(clientSignal?.reason ?? new DOMException('Client disconnected', 'AbortError')) } catch { /* ignore */ }
+        return
+      }
+      totalTimer = setTimeout(() => failTimeout(controller), totalMs)
     },
     async pull(controller) {
-      idleTimer = setTimeout(() => {
-        const error = bodyTimeout(true)
-        controller.error(error)
-        finish(error, true)
-      }, idleMs)
+      if (finished) return
+      idleTimer = setTimeout(() => failTimeout(controller), idleMs)
       try {
         const { done, value } = await reader.read()
         if (finished) return

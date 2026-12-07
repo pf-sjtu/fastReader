@@ -44,6 +44,11 @@
   - 第 2 批（`2afe6fd` + 审计修复 `b2f3f1a`）：`add-cross-book-study`（书单/标签/手选范围、跨书问答、多书对比 `.juhua/cross/`、完整请求窗口复核、确认前重读云端防重、Anthropic 默认 8192 输出报价对齐、引用实质标题核对、6 书 390px 横滚 E2E 通过）。
   - 第 3 批（`d438e75`、`7e965c5` + 审计加固）：`update-quality-gates`（全部 20 个超 400 行文件按行为不变拆分清零，0 例外；覆盖率门槛前端 84/74/80/82 + CLI 93%；`check-ratchets.mjs` 抗绕过解析 + `master` push 前置基线；`check-orphans.mjs` 删 6 个真实孤儿、余 15 个纯类型/再导出例外；`a11ySmoke.test.tsx` 4 视图 0 严重违规；`lint:css` 入 CI；`vite.config.ts` 取消 `@radix-ui/*` 强制合包将登录首屏从 208.5 KiB 压回 190.0 KiB gzip）。
   - 至此全部 31 个在途 OpenSpec change 的离线可实现代码与自动化测试均已落地；仅余需用户参与的真实 WebDAV / 线上部署手验与付费模型评测（`add-extraction-eval` 4.1–4.2、`add-book-context-snapshot` 5.1、`add-cross-book-study` 3.4、`add-reading-purpose` 实测）。
+- **网安审计专项（2026-12-07 4 项均已完成离线实现并经多轮独立 Sol 严苛审计迭代闭环，未归档等待受控预览与线上迁移核验）**：
+  - P1 `update-proxy-trust-boundaries`（`ec9d609` + 审计修复 `ff073ce`、`c0f78d3`）：Functions 响应 5 项独立隔离头（含全中间件异常兜底）、活动文档降级附件、DAV 多段 206 boundary 与文本/XML 字符集保留、收回 POST/COPY 与白名单请求头、拒 DAV `If` 与局部 PUT 501、`Destination` / `Location` 作用域分离校验、4 入口统一 DoH `manual` 公网预检（保留 Pages 平台连接时 TOCTOU 边界待受控预览验收）。
+  - P1 `update-upstream-credential-binding`（`c29c08c` + 审计修复 `ff073ce`、`c0f78d3`）：AI（id+基址+协议）与 WebDAV（基址+用户名，`syncPath` 独立）统一规范化（拒绝多重斜线与 C1/ASCII 控制符 ID）与条件写入作用域绑定（隐式复用返回脱敏 `422 credential_reentry_required`）、模型列表探测身份一致性、1.0.0 零原型重导入唯一作用域匹配与显式 `null` 保留、AI 向导 422/409 安全回滚不覆写远端新值。
+  - P2 `update-shared-state-write-integrity`（`f5f6bc2` + 审计修复 `46536ce`）：普通 PUT 强制十进制非负安全整数 `If-Match`（`0` 原子创建、`428`/`400`/`409`、`rev_overflow` 保护）、写入强依赖 D1 原子后端（仅 KV 时 GET 只读并返 `503 storage_readonly`）、合并后 UTF-8 行大小 1,800,000B 预算（`413 state_row_too_large`）、轮询禁对追加分区发 PUT、批量租约确认后再启动心跳、空分区初始化恢复保留 `force`、重置配置等落盘确认、`docs/deploy.md` 升级/迁移/停写/回滚文档。
+  - P2 `update-functions-resource-budgets`（`333f95e` + 审计修复）：`bodyBudget.js` 按实际字节逐块计数覆盖 9 入口与共用 DoH；DAV 50 MiB 流式上传与提前 412/307 稳定响应；AI 20 MiB 请求预算 + 流式响应三段超时与 SSE `juhua_proxy_error` 帧防截断片段被当成功；`wrangler.toml` 启用 `enable_request_signal` 客户端断开即时中止上游。
 - 第一波独立复核修掉的问题：云端续跑只比模型名（改比配置指纹）、`.meta.json` 序号含失败章导致错指、序号回退在部分处理时错指、失败书花费不计入上限、价格未知时队列卡死。
   遗留：开书前预估不扣缓存命中（偏保守、只会多拦）；共享切章夹具缺「部/篇边界截断上一章」的端到端用例。
 - 第二波独立复核（`a97579d`）无阻断级问题；已修：换书不重置选章页的阅读目的（会让已处理的书重新付费）、引文不唯一时仍回链、停止后仍弹费用暂停。

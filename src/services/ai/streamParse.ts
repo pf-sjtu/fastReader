@@ -81,6 +81,31 @@ function safeJson<T = Record<string, unknown>>(text: string): T | null {
   }
 }
 
+/** 逐行读取 SSE 事件；遇到代理注入的 juhua_proxy_error 帧立即抛错，防止截断片段被当成完整输出。 */
+async function readSseData(
+  body: ReadableStream<Uint8Array> | null,
+  onData: (data: string) => void,
+): Promise<void> {
+  let currentEvent = ''
+  await readLines(body, (line) => {
+    if (line === '') {
+      currentEvent = ''
+      return
+    }
+    if (line.startsWith('event:')) {
+      currentEvent = line.slice(6).trim()
+      return
+    }
+    const data = sseData(line)
+    if (!data) return
+    if (currentEvent === 'juhua_proxy_error') {
+      const payload = safeJson<{ error?: string }>(data)
+      throw new Error(`AI 流式响应中断 (${payload?.error || 'upstream_timeout'})`)
+    }
+    onData(data)
+  })
+}
+
 /** 增量回调：只用于呈现，回调抛错一律吞掉，不能中断请求 */
 export type StreamDelta = (accumulated: string) => void
 
@@ -108,9 +133,7 @@ export async function parseOpenAIStream(response: Response, onDelta?: StreamDelt
   let usage: StreamUsage | undefined
   let sawAnyData = false
 
-  await readLines(response.body, (line) => {
-    const data = sseData(line)
-    if (!data) return
+  await readSseData(response.body, (data) => {
     if (data === '[DONE]') return
     const chunk = safeJson<{
       choices?: Array<{ delta?: { content?: string | null }; finish_reason?: string | null }>
@@ -159,9 +182,7 @@ export async function parseAnthropicStream(response: Response, onDelta?: StreamD
   let usage: StreamUsage | undefined
   let sawAnyData = false
 
-  await readLines(response.body, (line) => {
-    const data = sseData(line)
-    if (!data) return
+  await readSseData(response.body, (data) => {
     const event = safeJson<{
       type?: string
       delta?: { text?: string; stop_reason?: string | null }
@@ -216,9 +237,7 @@ export async function parseGeminiStream(response: Response, onDelta?: StreamDelt
   let usage: StreamUsage | undefined
   let sawAnyData = false
 
-  await readLines(response.body, (line) => {
-    const data = sseData(line)
-    if (!data) return
+  await readSseData(response.body, (data) => {
     const chunk = safeJson<{
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> }; finishReason?: string }>
       usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number }

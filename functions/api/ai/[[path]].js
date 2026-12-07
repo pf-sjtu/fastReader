@@ -123,6 +123,12 @@ async function handleRequest(context) {
   }
 
   const upstream = new AbortController()
+  const clientSignal = request.signal
+  const onClientAbort = () => upstream.abort(clientSignal?.reason ?? new DOMException('Client disconnected', 'AbortError'))
+  if (clientSignal) {
+    if (clientSignal.aborted) onClientAbort()
+    else clientSignal.addEventListener('abort', onClientAbort, { once: true })
+  }
   const upstreamRequest = new Request(checked.url, {
     method: request.method,
     headers: upstreamHeaders,
@@ -138,6 +144,7 @@ async function handleRequest(context) {
   try {
     response = await raceWithAbort(fetch(upstreamRequest), upstream.signal)
   } catch {
+    clientSignal?.removeEventListener?.('abort', onClientAbort)
     const error = upstream.signal.reason
     if (error instanceof BodyBudgetError) return errorResponse(error.code, error.status, cors, error.code)
     return errorResponse('Upstream unreachable', 502, cors, 'upstream_unreachable')
@@ -146,12 +153,17 @@ async function handleRequest(context) {
   }
 
   if (isFetchRedirect(response.status)) {
+    clientSignal?.removeEventListener?.('abort', onClientAbort)
     cancelBody(response.body)
     return errorResponse('Upstream redirect not allowed', 502, cors, 'upstream_redirect_not_allowed')
   }
+  clientSignal?.removeEventListener?.('abort', onClientAbort)
+  const contentType = (response.headers.get('content-type') || '').toLowerCase()
   const body = streamWithReadTimeout(response.body, upstream, {
     idleMs: AI_IDLE_MS,
     totalMs: Math.max(0, AI_TOTAL_MS - (Date.now() - startedAt)),
+    sse: contentType.includes('text/event-stream'),
+    clientSignal,
   })
   return proxyDataResponse(response, cors, undefined, body)
 }
