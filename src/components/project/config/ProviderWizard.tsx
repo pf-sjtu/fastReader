@@ -19,6 +19,8 @@ import {
 } from '@/components/ui/alert-dialog'
 import type { ProviderEntry, ProviderModel } from '../../../types/ai'
 import { useAIConfigStore } from '../../../stores/ai-config'
+import { sameProviderScope } from '../../../services/shared/credentialScope'
+import { flushSection, useSyncStatusStore } from '../../../services/shared/sharedState'
 import type { CatalogState } from './useCatalog'
 import { WizardPresetStep, type PresetChoice } from './WizardPresetStep'
 import { WizardCredentialsStep, type FetchState, type WizardDraft } from './WizardCredentialsStep'
@@ -71,6 +73,8 @@ interface ProviderWizardProps {
 export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved }: ProviderWizardProps) {
   const { t } = useTranslation()
   const isEdit = !!provider
+  const [originalProvider] = useState(provider)
+  const [savedId, setSavedId] = useState(provider?.id)
   const [step, setStep] = useState<Step>(isEdit ? 2 : 1)
   const [draft, setDraft] = useState<WizardDraft>(() => initialDraft(provider))
   const [initial] = useState(() => snapshot(initialDraft(provider)))
@@ -80,26 +84,40 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
   const [showManual, setShowManual] = useState(false)
   const [showErrors, setShowErrors] = useState(false)
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [clearKey, setClearKey] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const saveError = useSyncStatusStore((state) => state.writeErrors.ai)
 
   const baseUrlIssue = checkBaseUrl(draft.type, draft.baseUrl)
-  const isDirty = useMemo(() => snapshot(draft) !== initial, [draft, initial])
+  const isDirty = useMemo(() => clearKey || snapshot(draft) !== initial, [clearKey, draft, initial])
+  const hasStoredKey = Boolean(originalProvider?.apiKey?.hasSecret || (saveFailed && saveError === 'credential_reentry_required'))
+  const sameScope = !!originalProvider && sameProviderScope(originalProvider, { ...draft, id: originalProvider.id })
+  const needsKey = hasStoredKey && (!sameScope || (saveFailed && saveError === 'credential_reentry_required'))
+  const keyRequired = needsKey && !clearKey && !draft.apiKey.trim()
 
   const update = (patch: Partial<WizardDraft>) => {
     if ('name' in patch) setNameTouched(true)
-    setDraft((prev) => ({ ...prev, ...patch }))
+    const next = { ...draft, ...patch }
+    if ((next.baseUrl !== draft.baseUrl || next.type !== draft.type) && !sameProviderScope(draft, next)) {
+      next.apiKey = ''
+      setClearKey(false)
+      setFetchState({ status: 'idle' })
+    }
+    if (patch.apiKey) setClearKey(false)
+    setDraft(next)
   }
 
   const handlePick = (choice: PresetChoice) => {
-    setDraft((prev) => ({
-      ...prev,
+    update({
       type: choice.type,
       baseUrl: choice.baseUrl,
       catalogId: choice.catalogId,
-      name: nameTouched ? prev.name : choice.name,
+      ...(!nameTouched ? { name: choice.name } : {}),
       // 换了服务商，之前获取的列表不再适用（编辑时保留已有模型）
-      modelIds: isEdit ? prev.modelIds.filter((id) => provider.models.some((m) => m.id === id)) : [],
-      selected: isEdit ? prev.selected : new Set(),
-    }))
+      modelIds: isEdit ? draft.modelIds.filter((id) => provider.models.some((m) => m.id === id)) : [],
+      selected: isEdit ? draft.selected : new Set(),
+    })
     setFetchState({ status: 'idle' })
     setShowErrors(false)
     setStep(2)
@@ -110,16 +128,15 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
       setShowErrors(true)
       return
     }
+    if (keyRequired) return
     setFetchState({ status: 'loading' })
     const apiKey = draft.apiKey.trim()
-    // 只在地址未变时让服务端使用已存储的密钥，避免把旧密钥发往新地址
-    const sameBase = isEdit && provider.baseUrl.trim() === draft.baseUrl.trim()
     try {
       const ids = await fetchProviderModelIds({
-        ...(isEdit && (sameBase || apiKey) ? { providerId: provider.id } : {}),
+        ...(sameScope && !apiKey && !clearKey ? { providerId: originalProvider.id } : {}),
         type: draft.type,
         baseUrl: draft.baseUrl,
-        ...(apiKey && draft.type !== 'ollama' ? { apiKey } : {}),
+        ...(draft.type !== 'ollama' && (apiKey || clearKey) ? { apiKey } : {}),
       })
       setDraft((prev) => {
         const fetched = new Set(ids)
@@ -136,12 +153,13 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
     }
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (baseUrlIssue) {
       setShowErrors(true)
       toast.error(t(`aiProvider.wizard.baseUrlIssue.${baseUrlIssue}`))
       return
     }
+    if (keyRequired || saving) return
     const store = useAIConfigStore.getState()
     const manual = parseModelIds(draft.manualIds)
     const picked = draft.modelIds.filter((id) => draft.selected.has(id))
@@ -170,17 +188,24 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
     }
 
     let id: string
-    if (provider) {
-      id = provider.id
+    if (savedId && store.getProvider(savedId)) {
+      id = savedId
       store.updateProvider(id, { ...fields, catalogId: draft.catalogId, models })
     } else {
       id = store.addProvider({ ...fields, models })
+      setSavedId(id)
     }
 
     const apiKey = draft.apiKey.trim()
-    if (apiKey && draft.type !== 'ollama') store.setProviderSecret(id, apiKey)
+    if (clearKey) store.setProviderSecret(id, null)
+    else if (apiKey && draft.type !== 'ollama') store.setProviderSecret(id, apiKey)
 
     reconcileActiveModel()
+    setSaving(true)
+    const saved = await flushSection('ai').catch(() => false)
+    setSaving(false)
+    setSaveFailed(!saved)
+    if (!saved) return
     toast.success(isEdit ? t('aiProvider.updated') : t('aiProvider.created'))
     onOpenChange(false)
     // 模型列表交给自动同步：用户不必在向导里逐个勾选
@@ -189,6 +214,7 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
 
   // 有未保存改动时关闭（Esc / 点遮罩 / 取消）需二次确认
   const requestClose = () => {
+    if (saving) return
     if (isDirty) setConfirmDiscardOpen(true)
     else onOpenChange(false)
   }
@@ -210,14 +236,21 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
           </DialogHeader>
 
           <ScrollArea className="max-h-[62vh] min-h-0 flex-1">
-            <div className="p-1 pr-3">
+            <fieldset className="min-w-0 p-1 pr-3" disabled={saving || fetchState.status === 'loading'}>
               {step === 1 ? (
                 <WizardPresetStep catalog={catalog} onPick={handlePick} />
               ) : (
                 <WizardCredentialsStep
                   draft={draft}
                   isEdit={isEdit}
-                  hasStoredKey={!!provider?.apiKey?.hasSecret}
+                  hasStoredKey={hasStoredKey && !needsKey && !clearKey}
+                  canClearKey={hasStoredKey}
+                  clearKey={clearKey}
+                  keyRequired={keyRequired}
+                  onClearKey={() => {
+                    update({ apiKey: '' })
+                    setClearKey(!clearKey)
+                  }}
                   baseUrlIssue={baseUrlIssue}
                   showErrors={showErrors}
                   fetchState={fetchState}
@@ -227,12 +260,17 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
                   onShowManual={() => setShowManual(true)}
                 />
               )}
-            </div>
+            </fieldset>
           </ScrollArea>
 
+          {saveFailed && (
+            <p role="alert" className="t-note text-destructive">
+              {t(saveError === 'credential_reentry_required' ? 'credentials.reentry' : 'credentials.unsaved')}
+            </p>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
             {step === 2 ? (
-              <Button type="button" variant="ghost" size="sm" onClick={() => setStep(1)}>
+              <Button type="button" variant="ghost" size="sm" disabled={saving || fetchState.status === 'loading'} onClick={() => setStep(1)}>
                 <ArrowLeft className="mr-1 h-3.5 w-3.5" />
                 {isEdit ? t('aiProvider.wizard.changePreset') : t('aiProvider.wizard.back')}
               </Button>
@@ -240,12 +278,12 @@ export function ProviderWizard({ open, onOpenChange, provider, catalog, onSaved 
               <span />
             )}
             <div className="flex gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={requestClose}>
+              <Button type="button" variant="outline" size="sm" disabled={saving} onClick={requestClose}>
                 {t('common.cancel')}
               </Button>
               {step === 2 && (
-                <Button type="button" size="sm" onClick={handleSave} disabled={fetchState.status === 'loading'}>
-                  {isEdit ? t('common.save') : t('aiProvider.create')}
+                <Button type="button" size="sm" onClick={() => void handleSave()} disabled={saving || keyRequired || fetchState.status === 'loading'}>
+                  {saving ? t('credentials.saving') : isEdit ? t('common.save') : t('aiProvider.create')}
                 </Button>
               )}
             </div>

@@ -1,11 +1,4 @@
-/**
- * 共享状态层：拉全量 → 写入各 store → 订阅变更并按节防抖写回。
- *
- * 冲突处理采用三方合并：base = 上次成功同步的远端值，local = 当前，remote = 409 返回的最新值。
- * - 只有本地改过 → 用本地
- * - 只有远端改过 → 用远端
- * - 双方都改且不同：对象继续向下合并；标量/数组由远端胜出并记一条冲突提示
- */
+/** 共享状态按节防抖写回，基于上次同步快照处理三方合并。 */
 import { create } from 'zustand'
 import {
   ConflictError,
@@ -15,7 +8,7 @@ import {
   type SectionSnapshot,
 } from './api'
 import { logger } from '../../lib/logger'
-import { deepEqual, mergeThreeWay } from './mergeThreeWay'
+import { deepEqual, mergeThreeWay, mergeWebdavState } from './mergeThreeWay'
 
 export { deepEqual, mergeThreeWay, type MergeResult } from './mergeThreeWay'
 
@@ -28,6 +21,7 @@ export interface SyncState {
   /** 最近一次冲突涉及的字段路径（用于 UI 提示） */
   conflicts: string[]
   error: string | null
+  writeErrors: Partial<Record<SectionName, string>>
   setStatus: (status: SyncStatus, patch?: Partial<Omit<SyncState, 'setStatus'>>) => void
 }
 
@@ -37,6 +31,7 @@ export const useSyncStatusStore = create<SyncState>()((set) => ({
   lastSyncedAt: null,
   conflicts: [],
   error: null,
+  writeErrors: {},
   setStatus: (status, patch) => set({ status, ...(patch ?? {}) }),
 }))
 
@@ -50,7 +45,7 @@ interface SectionBinding<T = unknown> {
   /** 防抖毫秒；0 表示只允许显式 flush（如批量队列） */
   debounceMs: number
   /** 写入成功后回调（如清掉内存里的待提交明文密钥） */
-  afterFlush?: () => void
+  afterFlush?: (sent: T) => T | void
   /**
    * 这份服务端数据是否来自更新的版本、本客户端只能读不能写：true 时 flush / 冲突合并 / resync 合并都不写回，
    * 只采纳远端值（合并会把本机旧格式的改动写进新版本文档，抹掉本客户端不认识的字段）
@@ -65,13 +60,12 @@ const bindings = new Map<SectionName, SectionBinding>()
 const remoteBase = new Map<SectionName, unknown>()
 const revs = new Map<SectionName, number>()
 const timers = new Map<SectionName, ReturnType<typeof setTimeout>>()
-const inFlight = new Set<SectionName>()
+const inFlight = new Map<SectionName, Promise<boolean>>()
 
-/**
- * 注册一个分区与某个 store 的绑定。
- *
- * @param trigger 订阅函数（通常传 zustand 的 `subscribeWithSelector` 版本或手动比较）
- */
+function setWriteError(section: SectionName, code?: string) {
+  useSyncStatusStore.setState(({ writeErrors }) => ({ writeErrors: { ...writeErrors, [section]: code } }))
+}
+
 export function registerSection<T>(
   section: SectionName,
   binding: SectionBinding<T>,
@@ -81,9 +75,10 @@ export function registerSection<T>(
 
   if (options.autoWrite === false) return () => bindings.delete(section)
 
-  // 无法通用地拿到 store 的 subscribe：调用方在 store 内部用 subscribe 触发下面导出的 markDirty
   return () => bindings.delete(section)
 }
+
+export const getSavedSection = (section: SectionName): unknown => remoteBase.get(section)
 
 /** store 变更后调用：按防抖把该节写回服务端 */
 export function markDirty(section: SectionName, debounceMs?: number): void {
@@ -120,19 +115,26 @@ function scheduleFlush(section: SectionName, binding: SectionBinding, delay: num
   timers.set(section, timer)
 }
 
-/**
- * 立即写入（页面隐藏 / 完成后 / 初始化向导调用）。
- *
- * @param force 跳过「与上次同步值相同就不写」的短路——首次初始化服务端时本地值恰好等于
- *              默认值（base），不 force 就一个字节都不会写，服务端永远停留在「未初始化」。
- */
+/** 立即写入。首次初始化用 force 跳过本地值与基线相同的检查。 */
 export async function flushSection(
   section: SectionName,
   bindingOverride?: SectionBinding,
   options: { force?: boolean; keepalive?: boolean } = {}
-): Promise<void> {
+): Promise<boolean> {
   const binding = bindingOverride ?? bindings.get(section)
-  if (!binding) return
+  if (!binding) return false
+  while (inFlight.has(section)) await inFlight.get(section)
+
+  const pending = writeSection(section, binding, options)
+  inFlight.set(section, pending)
+  try {
+    return await pending
+  } finally {
+    inFlight.delete(section)
+  }
+}
+
+async function writeSection(section: SectionName, binding: SectionBinding, options: { force?: boolean; keepalive?: boolean }) {
   const existing = timers.get(section)
   if (existing) {
     clearTimeout(existing)
@@ -142,47 +144,52 @@ export async function flushSection(
   const local = binding.getData()
   const base = remoteBase.get(section)
   if (!options.force && base !== undefined && deepEqual(local, base)) {
-    return // 没有实际变化，不浪费 KV 写额度
+    setWriteError(section)
+    return true
   }
-  if (base !== undefined && binding.isReadOnlyData?.(base)) return // 远端是更新版本：只读，绝不覆盖
+  if (base !== undefined && binding.isReadOnlyData?.(base)) return false
 
-  inFlight.add(section)
   useSyncStatusStore.getState().setStatus('syncing')
   try {
     const rev = revs.get(section) ?? 0
     const result = await sharedApi.putSection(section, local, rev, { keepalive: options.keepalive })
     revs.set(section, result.rev)
-    binding.afterFlush?.()
-
-    // 关键：base 必须是「本次真正发出去的值」，不能回读当前 store。
-    // await 期间用户可能又改了；回读会把未发送的新值当成已同步，接下来那次 flush 会被
-    // deepEqual 短路，那部分改动就永久丢了（要等用户再改一次才可能写上去）。
-    const current = binding.getData()
-    remoteBase.set(section, deepEqual(current, local) ? current : local)
+    // base 只记录这次提交的值，不能回读 await 期间可能已改变的 store。
+    remoteBase.set(section, binding.afterFlush?.(local) ?? local)
+    setWriteError(section)
     useSyncStatusStore.getState().setStatus('idle', {
       lastSyncedAt: result.updatedAt,
       conflicts: [],
       error: null,
     })
+    return true
   } catch (error) {
     if (error instanceof ConflictError) {
-      await resolveConflict(section, binding, local, error)
+      return resolveConflict(section, binding, binding.getData(), error)
     } else if (error instanceof UnauthorizedError) {
       useSyncStatusStore.getState().setStatus('error', { error: 'unauthorized' })
       throw error
     } else if (error instanceof SharedApiError && (error.status === 0 || error.status >= 500)) {
       // 网络/服务端故障：保留本地改动，稍后重试
+      setWriteError(section, 'write_failed')
       useSyncStatusStore.getState().setStatus('offline', { error: error.message })
       scheduleFlush(section, binding, 5000)
     } else {
-      logger.error(`[shared-state] 写入 ${section} 失败:`, error)
-      useSyncStatusStore.getState().setStatus('error', {
-        error: error instanceof Error ? error.message : String(error),
-      })
+      recordWriteFailure(section, error)
     }
-  } finally {
-    inFlight.delete(section)
+    return false
   }
+}
+
+function recordWriteFailure(section: SectionName, error: unknown) {
+  const code = error instanceof SharedApiError ? error.code ?? 'write_failed' : 'write_failed'
+  setWriteError(section, code)
+  logger.error(`[shared-state] 写入 ${section} 失败: ${code}`)
+  useSyncStatusStore.getState().setStatus('error', { error: code })
+}
+
+function mergeSection(section: SectionName, base: unknown, local: unknown, remote: unknown) {
+  return section === 'webdav' ? mergeWebdavState(base, local, remote) : mergeThreeWay(base, local, remote)
 }
 
 async function resolveConflict(
@@ -190,22 +197,21 @@ async function resolveConflict(
   binding: SectionBinding,
   local: unknown,
   conflict: ConflictError
-): Promise<void> {
+): Promise<boolean> {
   if (binding.isReadOnlyData?.(conflict.data)) {
     // 别的设备已升到更新版本：采纳远端，不合并也不写回
     revs.set(section, conflict.rev)
     binding.setData(conflict.data)
     remoteBase.set(section, conflict.data)
     useSyncStatusStore.getState().setStatus('conflict', { conflicts: [section] })
-    return
+    return false
   }
   const base = remoteBase.get(section)
-  const merged = mergeThreeWay(base, local, conflict.data)
+  const merged = mergeSection(section, base, local, conflict.data)
 
   revs.set(section, conflict.rev)
   binding.setData(merged.value)
-  // setData 会触发 store 变更（进而 markDirty），这里直接把合并结果作为 base 并续写
-  remoteBase.set(section, merged.value)
+  remoteBase.set(section, conflict.data)
 
   useSyncStatusStore.getState().setStatus(merged.conflicts.length > 0 ? 'conflict' : 'syncing', {
     conflicts: merged.conflicts,
@@ -214,14 +220,13 @@ async function resolveConflict(
   try {
     const result = await sharedApi.putSection(section, merged.value, conflict.rev)
     revs.set(section, result.rev)
-    binding.afterFlush?.()
-    remoteBase.set(section, binding.getData())
+    remoteBase.set(section, binding.afterFlush?.(merged.value) ?? merged.value)
+    setWriteError(section)
     useSyncStatusStore.getState().setStatus('idle', { lastSyncedAt: result.updatedAt, error: null })
+    return merged.conflicts.length === 0 || (section !== 'ai' && section !== 'webdav')
   } catch (error) {
-    logger.error(`[shared-state] 冲突合并后写回 ${section} 失败:`, error)
-    useSyncStatusStore.getState().setStatus('error', {
-      error: error instanceof Error ? error.message : String(error),
-    })
+    recordWriteFailure(section, error)
+    return false
   }
 }
 
@@ -253,6 +258,7 @@ export async function loadAll(): Promise<LoadResult> {
     lastSyncedAt: new Date().toISOString(),
     conflicts: [],
     error: null,
+    writeErrors: {},
   })
 
   return { initialized: state.initialized }
@@ -287,9 +293,9 @@ export async function resync(): Promise<void> {
     const base = remoteBase.get(section)
     if (base !== undefined && !deepEqual(local, base) && !binding.isReadOnlyData?.(snapshot.data)) {
       // 本地有未同步改动：走三方合并，避免静默覆盖
-      const merged = mergeThreeWay(base, local, snapshot.data)
+      const merged = mergeSection(section, base, local, snapshot.data)
       binding.setData(merged.value)
-      remoteBase.set(section, merged.value)
+      remoteBase.set(section, snapshot.data)
       revs.set(section, snapshot.rev)
       if (merged.conflicts.length > 0) {
         hadConflicts.push(...merged.conflicts)
@@ -350,9 +356,9 @@ export function __resetSharedState(): void {
   for (const timer of timers.values()) clearTimeout(timer)
   timers.clear()
   inFlight.clear()
+  useSyncStatusStore.setState({ writeErrors: {} })
 }
 
-/** 测试用：读取内部版本表 */
 export function __getRevs(): Map<SectionName, number> {
   return revs
 }

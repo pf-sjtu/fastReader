@@ -118,6 +118,11 @@ describe('UploadToWebDAVButton', () => {
 
 describe('ConfigExportImport', () => {
   it('导出生成下载；空内容不导入；先预览再导入；重置需确认', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      expect(path).toMatch(/^\/api\/state\//)
+      expect(init?.method).toBe('PUT')
+      return Response.json({ rev: Number(new Headers(init?.headers).get('If-Match')) + 1, updatedAt: new Date().toISOString() })
+    }))
     const createURL = vi.fn(() => 'blob:y')
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: createURL, revokeObjectURL: vi.fn() }))
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
@@ -151,7 +156,8 @@ describe('ConfigExportImport', () => {
     expect(findButton(t('configIO.importButton'))!.disabled).toBe(false)
 
     click(findButton(t('configIO.importButton')))
-    expect(toastFn.success).toHaveBeenCalledWith(t('configIO.importSuccess'))
+    expect(toastFn.success).not.toHaveBeenCalledWith(t('configIO.importSuccess'))
+    await waitFor(() => expect(toastFn.success).toHaveBeenCalledWith(t('configIO.importSuccess')))
     expect(document.body.textContent).toContain(t('configIO.importSuccessDetail'))
 
     act(() => setValue(': : not yaml ['))

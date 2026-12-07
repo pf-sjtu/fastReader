@@ -52,3 +52,15 @@ export function mergeThreeWay<T>(base: unknown, local: unknown, remote: unknown,
   // 标量或数组双改：远端胜出
   return { value: remote as T, conflicts: [path || '(root)'] }
 }
+function groupWebdavIdentity(data: unknown) {
+  const { serverUrl, username, password, ...rest } = (data ?? {}) as Record<string, unknown>
+  return { ...rest, identity: [serverUrl, username, password] }
+}
+
+// 三方合并不能把一个设备提交的密码与另一设备的地址或用户名组合。
+export function mergeWebdavState(base: unknown, local: unknown, remote: unknown): MergeResult<unknown> {
+  const merged = mergeThreeWay(groupWebdavIdentity(base), groupWebdavIdentity(local), groupWebdavIdentity(remote))
+  const { identity, ...rest } = merged.value as ReturnType<typeof groupWebdavIdentity>
+  const [serverUrl, username, password] = identity
+  return { ...merged, value: { ...rest, serverUrl, username, password } }
+}

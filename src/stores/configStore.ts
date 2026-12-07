@@ -27,9 +27,12 @@ import { useWebDAVStore, getPendingWebDAVPassword } from './webdav'
 import { usePromptStore } from './prompts'
 import { useUsageStore } from './usage'
 import { useProcessingHistoryStore } from './processingHistory'
-import { flushAllSections, flushSection, loadAll } from '../services/shared/sharedState'
+import { flushAllSections, flushSection, getSavedSection, loadAll, useSyncStatusStore } from '../services/shared/sharedState'
+import { bindImportCredentials, type ImportSaveError } from '../services/configImportCredentials'
 
 export type { PromptConfig, WebDAVConfig }
+type ImportResult = { success: boolean; error?: string; code?: ImportSaveError }
+const IMPORT_SECTIONS = ['ai', 'webdav', 'processing', 'prompts'] as const
 /** @deprecated 使用 AIProviderConfig 替代 */
 export type { AIProviderConfig as AIConfig }
 
@@ -96,7 +99,8 @@ export interface ConfigState {
   // 配置导出导入
   exportConfig: (options?: ExportOptions) => string
   previewImport: (yamlContent: string) => { preview?: ImportPreview; plan?: ImportPlan; error?: string }
-  applyImportPlan: (plan: ImportPlan) => { success: boolean; error?: string }
+  applyImportPlan: (plan: ImportPlan, deferWrite?: boolean) => ImportResult
+  saveImportPlan: (plan: ImportPlan) => Promise<ImportResult>
   importConfig: (yamlContent: string) => { success: boolean; error?: string }
   resetAllConfig: () => void
 
@@ -228,9 +232,16 @@ export const useConfigStore = create<ConfigState>()((_set, get) => ({
     }
   },
 
-  applyImportPlan: (plan) => {
-    const errors = validateImportPlan(plan)
+  applyImportPlan: (incoming, deferWrite) => {
+    const errors = validateImportPlan(incoming)
     if (errors.length > 0) return { success: false, error: errors.join('; ') }
+    const prepared = bindImportCredentials(
+      incoming,
+      (getSavedSection('ai') as AIState | undefined) ?? useAIConfigStore.getState().ai,
+      (getSavedSection('webdav') as WebDAVConfig | undefined) ?? useWebDAVStore.getState().webdavConfig,
+    )
+    if (prepared.code) return { success: false, code: prepared.code }
+    const { plan } = prepared
 
     try {
       // AI 服务商 + 待提交密钥
@@ -247,19 +258,14 @@ export const useConfigStore = create<ConfigState>()((_set, get) => ({
       }
 
       useWebDAVStore.getState().replaceWebDAV(plan.webdav)
-      if (plan.webdavPassword) {
+      if (plan.webdavPassword !== undefined) {
         useWebDAVStore.getState().setWebDAVPassword(plan.webdavPassword)
       }
 
       usePromptStore.getState().replacePrompts(plan.prompts)
 
       // 导入后立刻落盘，避免用户直接关页面丢失
-      void Promise.all([
-        flushSection('ai'),
-        flushSection('processing'),
-        flushSection('webdav'),
-        flushSection('prompts'),
-      ]).catch((error) => logger.error('[ConfigStore] 导入后写回失败:', error))
+      if (!deferWrite) void Promise.all(IMPORT_SECTIONS.map((section) => flushSection(section))).catch(() => undefined)
 
       return { success: true }
     } catch (error) {
@@ -269,6 +275,18 @@ export const useConfigStore = create<ConfigState>()((_set, get) => ({
         error: error instanceof Error ? error.message : '导入配置时发生未知错误',
       }
     }
+  },
+
+  saveImportPlan: async (plan) => {
+    const result = get().applyImportPlan(plan, true)
+    if (!result.success) return result
+    const synced = await Promise.all(IMPORT_SECTIONS.map((section) => flushSection(section).catch(() => false)))
+    if (synced.every(Boolean)) return result
+    const { writeErrors } = useSyncStatusStore.getState()
+    if (writeErrors.ai === 'credential_reentry_required' || writeErrors.webdav === 'credential_reentry_required') {
+      return { success: false, code: 'credential_reentry_required' }
+    }
+    return { success: false, code: 'write_failed' }
   },
 
   importConfig: (yamlContent) => {

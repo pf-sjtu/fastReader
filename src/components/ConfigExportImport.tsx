@@ -45,7 +45,7 @@ export function ConfigExportImport() {
 
   const exportConfig = useConfigStore((state) => state.exportConfig)
   const previewImport = useConfigStore((state) => state.previewImport)
-  const applyImportPlan = useConfigStore((state) => state.applyImportPlan)
+  const saveImportPlan = useConfigStore((state) => state.saveImportPlan)
   const resetAllConfig = useConfigStore((state) => state.resetAllConfig)
 
   const downloadYaml = (yamlContent: string) => {
@@ -97,7 +97,7 @@ export function ConfigExportImport() {
     setImportResult(null)
   }
 
-  const handleApply = () => {
+  const handleApply = async () => {
     if (!importYaml.trim()) return
     setIsImporting(true)
     try {
@@ -106,7 +106,7 @@ export function ConfigExportImport() {
         setImportResult({ success: false, message: result.error ?? t('configIO.importFailed') })
         return
       }
-      const applied = applyImportPlan(result.plan)
+      const applied = await saveImportPlan(result.plan)
       if (applied.success) {
         setImportResult({ success: true, message: t('configIO.importSuccessDetail') })
         toast.success(t('configIO.importSuccess'))
@@ -114,8 +114,9 @@ export function ConfigExportImport() {
         setImportPreview(null)
         if (fileInputRef.current) fileInputRef.current.value = ''
       } else {
-        setImportResult({ success: false, message: applied.error ?? t('configIO.importFailed') })
-        toast.error(applied.error ?? t('configIO.importFailed'))
+        const message = applied.code ? t(`credentials.importErrors.${applied.code}`) : applied.error ?? t('configIO.importFailed')
+        setImportResult({ success: false, message })
+        toast.error(message)
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : t('common.unknownError')
@@ -208,7 +209,7 @@ export function ConfigExportImport() {
               id="config-file"
               ref={fileInputRef}
               type="file"
-              accept=".yaml,.yml"
+              accept=".yaml,.yml,.json"
               onChange={handleFileImport}
               className="mt-1 block w-full text-sm text-muted-foreground file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-secondary file:text-secondary-foreground hover:file:bg-accent cursor-pointer"
             />

@@ -286,23 +286,13 @@ describe('AI 代理：上游模型列表', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('带 providerId 且未自带 Key 时，客户端指定的 baseUrl 被忽略（否则等于把服务端 Key 送给任意域名）', async () => {
+  it('带 providerId 且未提供新 Key 时拒绝不匹配的端点', async () => {
     const env = createEnv()
     await seedProvider(env, { id: 'p1', baseUrl: 'https://navira.example/v1', apiKey: 'sk-server-side' })
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ data: [{ id: 'gpt-a' }] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
-    )
-
     const res = await modelsRequest({ providerId: 'p1', baseUrl: 'https://evil.example/v1' }, env)
-    expect(res.status).toBe(200)
-
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('https://navira.example/v1/models')
-    expect(new Headers(init.headers).get('authorization')).toBe('Bearer sk-server-side')
-    expect(JSON.stringify(init.headers)).not.toContain('evil.example')
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({ error: 'credential_reentry_required' })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('自带新 Key 时允许用它指定的 baseUrl（向导里填新端点）', async () => {

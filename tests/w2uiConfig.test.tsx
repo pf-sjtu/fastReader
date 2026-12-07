@@ -71,12 +71,19 @@ let m: Mounted | null = null
 beforeEach(() => {
   stubDomForRadix()
   vi.clearAllMocks()
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.startsWith('/api/state/') && init?.method === 'PUT') {
+      return Response.json({ rev: Number(new Headers(init.headers).get('If-Match')) + 1, updatedAt: new Date().toISOString() })
+    }
+    return Response.json({ presets: [], models: [] })
+  }))
   store().resetAllConfig()
 })
 afterEach(() => {
   m?.unmount()
   m = null
   document.body.innerHTML = ''
+  vi.unstubAllGlobals()
 })
 
 describe('config 纯函数', () => {
@@ -249,10 +256,11 @@ describe('服务商面板（服务商维度 + 多模型）', () => {
     expect(text).toContain(t('aiProvider.currentModelBadge', { model: 'm-a' }))
   })
 
-  it('切到另一个模型：当前模型随之变化', () => {
+  it('切到另一个模型：当前模型随之变化', async () => {
     const id = seed()
     ai().setActiveModel(id, 'm-b')
     m = mount(<AIProviderConfig />)
+    await flush()
     expect(ai().ai.active.modelId).toBe('m-b')
     expect(m.container.textContent).toContain(t('aiProvider.currentModelBadge', { model: 'm-b' }))
   })
@@ -300,7 +308,7 @@ describe('服务商面板（服务商维度 + 多模型）', () => {
     expect(provider!.baseUrl).toBe('https://new.example/v1')
     expect(provider!.models.map((x) => x.id).sort()).toEqual(['x-1', 'x-2'])
     expect(provider!.apiKey).toEqual({ hasSecret: true })
-    expect(toastFn.success).toHaveBeenCalledWith(t('aiProvider.created'))
+    await waitFor(() => expect(toastFn.success).toHaveBeenCalledWith(t('aiProvider.created')))
   })
 
   it('新建向导：非 https 地址被拦下，不发请求', async () => {

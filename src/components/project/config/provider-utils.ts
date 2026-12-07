@@ -4,6 +4,7 @@ import type { AIProtocol, ProviderModel, ProviderModelMeta } from '../../../type
 import { SharedApiError, sharedApi } from '../../../services/shared/api'
 import { flushSection } from '../../../services/shared/sharedState'
 import { hasPendingSecret, useAIConfigStore } from '../../../stores/ai-config'
+import { normalizeCredentialBase } from '../../../services/shared/credentialScope'
 
 /** 温度允许范围（OpenAI / Gemini 均接受 0–2） */
 export const TEMPERATURE_MIN = 0
@@ -91,16 +92,10 @@ export type BaseUrlIssue = 'required' | 'invalid' | 'https' | null
 
 /** 非 Ollama 的地址要过服务端代理：只接受 https */
 export function checkBaseUrl(type: AIProtocol, baseUrl: string): BaseUrlIssue {
-  const text = baseUrl.trim()
-  if (!text) return 'required'
-  let url: URL
-  try {
-    url = new URL(text)
-  } catch {
-    return 'invalid'
-  }
-  if (type === 'ollama') return url.protocol === 'http:' || url.protocol === 'https:' ? null : 'invalid'
-  return url.protocol === 'https:' ? null : 'https'
+  if (!baseUrl.trim()) return 'required'
+  const base = normalizeCredentialBase(baseUrl)
+  if (!base) return 'invalid'
+  return type === 'ollama' || base.startsWith('https:') ? null : 'https'
 }
 
 /**
@@ -181,14 +176,14 @@ async function fetchOllamaModels(baseUrl: string): Promise<string[]> {
 export async function fetchProviderModelIds(input: FetchModelsInput): Promise<string[]> {
   if (input.type === 'ollama') return fetchOllamaModels(input.baseUrl)
   // 刚改过的密钥还在本地待提交：先写回，服务端才能用上
-  if (input.providerId && !input.apiKey && hasPendingSecret(input.providerId)) {
-    await flushSection('ai')
+  if (input.providerId && input.apiKey === undefined && hasPendingSecret(input.providerId)) {
+    if (!await flushSection('ai')) throw new SharedApiError(422, 'credential_reentry_required', 'credential_reentry_required')
   }
   const result = await sharedApi.providerModels({
     ...(input.providerId ? { providerId: input.providerId } : {}),
     type: input.type,
     baseUrl: input.baseUrl.trim(),
-    ...(input.apiKey ? { apiKey: input.apiKey } : {}),
+    ...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
   })
   return Array.isArray(result?.models) ? result.models.filter((id) => typeof id === 'string' && id) : []
 }
@@ -199,6 +194,8 @@ const KNOWN_ERROR_CODES = ['invalid_base_url', 'missing_base_url', 'unknown_prov
 export function describeFetchError(error: unknown, t: TFunction): string {
   if (error instanceof OllamaUnreachableError) return t('aiProvider.wizard.ollamaUnreachable', { url: error.url })
   if (error instanceof SharedApiError) {
+    if (error.code === 'credential_reentry_required') return t('credentials.reentry')
+    if (error.code === 'write_failed') return t('credentials.unsaved')
     if (error.status === 401) return t('aiProvider.errors.unauthorized')
     const code = KNOWN_ERROR_CODES.find((c) => c === error.code)
     if (code) return t(`aiProvider.errors.${code}`)

@@ -41,6 +41,7 @@ import { BatchProcessingDialog } from '../src/components/project/BatchProcessing
 import { BatchQueuePanel } from '../src/components/project/BatchQueuePanel'
 import { parentPath, sortEntries, filterEntries, directoryPath, extOf } from '../src/components/project/webdav/fileListUtils'
 import { useConfigStore } from '../src/stores/configStore'
+import { useSyncStatusStore } from '../src/services/shared/sharedState'
 import { useBatchQueueStore } from '../src/stores/batchQueueStore'
 import type { WebDAVFileInfo } from '../src/services/webdavService'
 
@@ -73,6 +74,10 @@ let m: Mounted | null = null
 beforeEach(() => {
   stubDomForRadix()
   vi.clearAllMocks()
+  useSyncStatusStore.setState({ writeErrors: {} })
+  vi.stubGlobal('fetch', vi.fn(async (_path: string, init?: RequestInit) =>
+    Response.json({ rev: Number(new Headers(init?.headers).get('If-Match')) + 1, updatedAt: new Date().toISOString() }),
+  ))
   cfg().resetWebDAVConfig()
   dav.isInitialized.mockReturnValue(true)
   dav.initialize.mockResolvedValue({ success: true })
@@ -84,6 +89,7 @@ afterEach(() => {
   m = null
   document.body.innerHTML = ''
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe('fileListUtils', () => {
@@ -230,7 +236,10 @@ describe('WebDAVConfig', () => {
     typeInto(byId('browse-path')!, '/b/')
     typeInto(byId('sync-path')!, '/s')
     click(byId('auto-sync'))
-    expect(cfg().webdavConfig).toMatchObject({ enabled: true, serverUrl: 'https://d/', username: 'me', appName: 'app', browsePath: '/b/', syncPath: '/s' })
+    expect(cfg().webdavConfig).toMatchObject({ enabled: true, username: '', appName: 'app', browsePath: '/b/', syncPath: '/s' })
+    expect(byId('server-url')!.value).toBe('https://d/')
+    expect(byId('username')!.value).toBe('me')
+    expect(findButton(t('credentials.saveConnection'))).toBeTruthy()
     expect(byId('password')!.type).toBe('password')
     click(document.querySelector(`[aria-label="${t('webdav.config.showPassword')}"]`))
     expect(byId('password')!.type).toBe('text')

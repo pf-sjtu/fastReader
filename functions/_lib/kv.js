@@ -96,6 +96,9 @@ export async function readAllSections(env) {
 
 /**
  * 带乐观锁的写入。
+ * update 基于通过版本检查的当前快照计算新数据，可以抛出校验错误中止写入。
+ * D1 比较并交换失败时，强写重试会对最新快照重新调用 update。
+ * 兼容 KV 的路径使用当前读取快照，没有跨实例的原子比较并交换。
  *
  * @param expectedRev `If-Match` 的值；null 表示「不校验」（强写，仅用于迁移/初始化）
  * @returns `{ok:true, rev}` 或 `{ok:false, conflict:{rev, updatedAt, data}}`

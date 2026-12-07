@@ -20,6 +20,7 @@ import type {
 } from '../../types/ai'
 import { DEFAULT_TEMPERATURE, createEmptyAIState } from '../aiMigration'
 import { markDirty, registerSection } from '../../services/shared/sharedState'
+import { sameProviderScope } from '../../services/shared/credentialScope'
 import type { AIProviderConfig as LegacyAIConfig } from '../types'
 
 const SECTION = 'ai' as const
@@ -89,7 +90,7 @@ export function computeAIConfig(ai: AIState): AIProviderConfig {
     ...(model?.meta?.reasoning === false ? { supportsReasoning: false } : {}),
     ...(typeof model?.meta?.vision === 'boolean' ? { supportsVision: model.meta.vision } : {}),
     // Ollama 本机直连不需要密钥；其它协议看服务端是否已保存（或本会话待提交）
-    hasCredentials: provider.type === 'ollama' || Boolean(provider.apiKey?.hasSecret) || pendingSecrets.has(provider.id),
+    hasCredentials: provider.type === 'ollama' || Boolean(provider.apiKey?.hasSecret),
   }
 }
 
@@ -101,6 +102,11 @@ function toRuntimeProvider(type: AIProtocol) {
 export type AIStateWire = Omit<AIState, 'providers'> & {
   // null = 显式清除（服务端「字段缺席」表示保留原值，所以清除必须写成 null）
   providers: Array<Omit<ProviderEntry, 'apiKey'> & { apiKey?: SecretRef | string | null }>
+}
+
+function redactProvider({ apiKey, ...provider }: AIStateWire['providers'][number]): ProviderEntry {
+  const hasSecret = typeof apiKey === 'string' ? Boolean(apiKey) : apiKey?.hasSecret
+  return { ...provider, ...(hasSecret === undefined ? {} : { apiKey: { hasSecret } }) }
 }
 
 /** 写回服务端时把待提交的明文密钥叠加上去（服务端据此覆盖，见 functions/_lib/secrets.js） */
@@ -181,7 +187,13 @@ export const useAIConfigStore = create<AIConfigState>()((set, get) => {
       return id
     },
 
-    updateProvider: (id, patch) => patchProvider(id, (provider) => ({ ...provider, ...patch })),
+    updateProvider: (id, patch) => patchProvider(id, (provider) => {
+      const updated = { ...provider, ...patch }
+      if ((provider.baseUrl !== updated.baseUrl || provider.type !== updated.type) && !sameProviderScope(provider, updated)) {
+        pendingSecrets.delete(id)
+      }
+      return updated
+    }),
 
     deleteProvider: (id) => {
       const ai = get().ai
@@ -197,7 +209,7 @@ export const useAIConfigStore = create<AIConfigState>()((set, get) => {
 
     setProviderSecret: (id, apiKey) => {
       const provider = get().ai.providers.find((p) => p.id === id)
-      if (!provider) return
+      if (!provider || apiKey === '') return
       if (apiKey === null) {
         pendingSecrets.set(id, null)
         patchProvider(id, (p) => {
@@ -317,19 +329,12 @@ registerSection<AIStateWire>(
   {
     getData: () => serializeAI(useAIConfigStore.getState().ai),
     setData: (data) => {
-      // 服务端只回 {hasSecret}，不会有明文字符串；仍按 SecretRef 归一化以防手写 YAML 导入残留
-      const providers: ProviderEntry[] = Array.isArray(data?.providers)
-        ? data.providers.map((provider) => {
-            const { apiKey, ...rest } = provider
-            const secret: SecretRef | undefined =
-              typeof apiKey === 'string'
-                ? { hasSecret: apiKey.length > 0 }
-                : apiKey
-                  ? { hasSecret: Boolean(apiKey.hasSecret) }
-                  : undefined
-            return { ...rest, ...(secret ? { apiKey: secret } : {}) }
-          })
-        : []
+      const incoming = Array.isArray(data?.providers) ? data.providers : []
+      pendingSecrets.clear()
+      for (const { id, apiKey } of incoming) {
+        if (apiKey === null || typeof apiKey === 'string' && apiKey) pendingSecrets.set(id, apiKey)
+      }
+      const providers = incoming.map(redactProvider)
       const ai: AIState = {
         providers,
         active: data?.active ?? { providerId: '', modelId: '' },
@@ -340,7 +345,16 @@ registerSection<AIStateWire>(
       useAIConfigStore.setState(withDerived(ai))
     },
     debounceMs: 800,
-    afterFlush: () => pendingSecrets.clear(),
+    afterFlush: (sent) => {
+      const current = useAIConfigStore.getState().ai.providers
+      for (const provider of sent.providers) {
+        const next = current.find(({ id }) => id === provider.id)
+        if (next && pendingSecrets.get(provider.id) === provider.apiKey && sameProviderScope(provider, next)) {
+          pendingSecrets.delete(provider.id)
+        }
+      }
+      return { ...sent, providers: sent.providers.map(redactProvider) }
+    },
   },
   { autoWrite: false }
 )

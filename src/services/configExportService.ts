@@ -7,7 +7,6 @@ import type {
 } from '../stores/types'
 import type { PromptOverrides } from '../stores/types'
 import {
-  createEmptyAIState,
   DEFAULT_TEMPERATURE,
   migrateLegacyAI,
   normalizeBaseUrl,
@@ -68,9 +67,9 @@ export interface ImportPlan {
   version: string
   ai: AIState
   /** providerId → 明文 apiKey（导入后需单独上传到服务端） */
-  providerSecrets: Record<string, string>
+  providerSecrets: Record<string, string | null>
   webdav: WebDAVConfig
-  webdavPassword?: string
+  webdavPassword?: string | null
   processing?: Partial<ProcessingOptions>
   exchangeRateUsdToCny?: number
   prompts: PromptOverrides
@@ -173,8 +172,8 @@ export class ConfigExportService {
     let parsed: Record<string, unknown>
     try {
       parsed = parse(yamlContent) as Record<string, unknown>
-    } catch (error) {
-      throw new Error(`配置导入失败: ${error instanceof Error ? error.message : 'YAML格式错误'}`)
+    } catch {
+      throw new Error('配置导入失败：YAML 或 JSON 格式错误')
     }
 
     if (!parsed || typeof parsed !== 'object') {
@@ -212,7 +211,7 @@ export class ConfigExportService {
     notes.push(...migrated.notes)
 
     const webdavRaw = (rawConfig.webdavConfig ?? {}) as Record<string, unknown>
-    const webdavPassword = typeof webdavRaw.password === 'string' ? webdavRaw.password : undefined
+    const webdavPassword = readImportedSecret(webdavRaw.password)
 
     // 1.0.0 的提示词是「整份配置」，取当前版本（默认 v2）与内置默认求差集
     const versionConfig = rawConfig.promptVersionConfig as Record<string, unknown> | undefined
@@ -231,9 +230,9 @@ export class ConfigExportService {
     return {
       version: CONFIG_VERSION_V1,
       ai: migrated.ai,
-      providerSecrets: migrated.secretKeys,
+      providerSecrets: Object.fromEntries(Object.entries(migrated.secretKeys).filter(([, key]) => !isSecretPlaceholder(key))),
       webdav: normalizeWebdav(webdavRaw),
-      ...(webdavPassword ? { webdavPassword } : {}),
+      ...(webdavPassword !== undefined ? { webdavPassword } : {}),
       processing: rawConfig.processingOptions as Partial<ProcessingOptions> | undefined,
       prompts,
       ...(typeof rawConfig.tokenUsage === 'number' ? { tokenUsage: rawConfig.tokenUsage } : {}),
@@ -246,16 +245,16 @@ export class ConfigExportService {
     const aiRaw = (rawConfig.ai ?? rawConfig.aiConfigManager ?? {}) as Record<string, unknown>
     const providersRaw = Array.isArray(aiRaw.providers) ? (aiRaw.providers as Array<Record<string, unknown>>) : []
 
-    const providerSecrets: Record<string, string> = {}
+    const providerSecrets: Record<string, string | null> = Object.create(null)
     const providers: ProviderEntry[] = providersRaw.map((p) => {
       const type = toProtocol(String(p.type ?? p.provider ?? 'openai'))
       const baseUrl = String(p.baseUrl ?? p.apiUrl ?? '')
       const name = String(p.name ?? '') || deriveProviderName(baseUrl, type)
       const rawKey = typeof p.apiKey === 'string' ? p.apiKey : ''
       const isPlaceholder = isSecretPlaceholder(rawKey)
-      const apiKey = rawKey && !isPlaceholder ? rawKey : undefined
+      const apiKey = readImportedSecret(p.apiKey)
       const id = typeof p.id === 'string' && p.id ? p.id : providerIdFor(type, baseUrl, apiKey ?? '')
-      if (apiKey) providerSecrets[id] = apiKey
+      if (apiKey !== undefined) providerSecrets[id] = apiKey
 
       const modelsRaw = Array.isArray(p.models) ? (p.models as Array<Record<string, unknown>>) : []
       const models: ProviderModel[] = modelsRaw
@@ -296,22 +295,14 @@ export class ConfigExportService {
       activeProvider?.models.find((m) => m.enabled) ??
       activeProvider?.models[0]
 
-    const ai: AIState = providerSecrets || providers
-      ? {
-          providers,
-          active: {
-            providerId: activeProvider?.id ?? '',
-            modelId: activeModel?.id ?? ''
-          },
-          defaultTemperature:
-            typeof aiRaw.defaultTemperature === 'number' ? aiRaw.defaultTemperature : DEFAULT_TEMPERATURE
-        }
-      : createEmptyAIState()
+    const ai: AIState = {
+      providers,
+      active: { providerId: activeProvider?.id ?? '', modelId: activeModel?.id ?? '' },
+      defaultTemperature: typeof aiRaw.defaultTemperature === 'number' ? aiRaw.defaultTemperature : DEFAULT_TEMPERATURE,
+    }
 
     const webdavRaw = (rawConfig.webdav ?? rawConfig.webdavConfig ?? {}) as Record<string, unknown>
-    const webdavPasswordRaw = typeof webdavRaw.password === 'string' ? webdavRaw.password : ''
-    const webdavPassword =
-      webdavPasswordRaw && !isSecretPlaceholder(webdavPasswordRaw) ? webdavPasswordRaw : undefined
+    const webdavPassword = readImportedSecret(webdavRaw.password)
 
     const promptsRaw = (rawConfig.prompts ?? {}) as Record<string, unknown>
     const prompts = (promptsRaw.overrides ?? rawConfig.prompts ?? {}) as PromptOverrides
@@ -321,7 +312,7 @@ export class ConfigExportService {
       ai,
       providerSecrets,
       webdav: normalizeWebdav(webdavRaw),
-      ...(webdavPassword ? { webdavPassword } : {}),
+      ...(webdavPassword !== undefined ? { webdavPassword } : {}),
       processing: rawConfig.processingOptions as Partial<ProcessingOptions> | undefined,
       exchangeRateUsdToCny:
         typeof rawConfig.exchangeRateUsdToCny === 'number' ? rawConfig.exchangeRateUsdToCny : undefined,
@@ -358,6 +349,11 @@ export class ConfigExportService {
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
     return `ebook-to-mindmap-config-${timestamp}.yaml`
   }
+}
+
+function readImportedSecret(value: unknown): string | null | undefined {
+  if (value === null) return null
+  return typeof value === 'string' && value && !isSecretPlaceholder(value) ? value : undefined
 }
 
 function normalizeWebdav(raw: Record<string, unknown>): WebDAVConfig {

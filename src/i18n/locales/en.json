@@ -1560,6 +1560,22 @@
     "runnerBusy": "A batch run is already in progress in another browser",
     "runnerTakenOver": "Another browser took over the batch run; stopped locally"
   },
+  "credentials": {
+    "reentry": "The connection identity has changed. Enter a new credential or clear the saved credential.",
+    "clear": "Clear saved key",
+    "undoClear": "Undo clear",
+    "willClear": "The credential will be cleared when you save.",
+    "saving": "Saving…",
+    "unsaved": "The server has not confirmed the save. Check your changes and try again.",
+    "invalidScope": "Enter a valid server address and username. Leave user information, queries, and fragments out of the address.",
+    "saveConnection": "Save connection settings",
+    "importErrors": {
+      "credential_reentry_required": "The connection identity has changed. Enter a new credential in the import file, or set the matching apiKey or password to null and try again.",
+      "invalid_credential_scope": "The import file contains an invalid connection address or username. Correct the value and try again.",
+      "duplicate_provider_id": "The import file contains duplicate provider IDs. Give each provider a unique ID.",
+      "write_failed": "The server has not confirmed that all settings were saved. Check the sync status and try again."
+    }
+  },
   "configIO": {
     "exportSuccess": "Settings exported",
     "exportFailed": "Export failed: {{error}}",
@@ -1575,10 +1591,10 @@
     "exporting": "Exporting...",
     "exportButton": "Export settings file",
     "importTitle": "Import settings",
-    "importDescription": "Load settings from a YAML file or pasted text. This replaces all current settings.",
+    "importDescription": "Load settings from a YAML or JSON file or pasted text. This replaces current settings.",
     "chooseFile": "Choose a settings file",
-    "pasteLabel": "Or paste YAML",
-    "pastePlaceholder": "Paste the YAML settings here...",
+    "pasteLabel": "Or paste YAML / JSON",
+    "pastePlaceholder": "Paste the settings here…",
     "importing": "Importing...",
     "importButton": "Import settings",
     "clear": "Clear",
@@ -1654,7 +1670,7 @@
     "title": "Set up shared configuration",
     "description": "The server has no configuration yet. Pick how to start; everyone will share it afterwards.",
     "importFile": "Import a config file",
-    "importFileHint": "Supports YAML exported from the web UI (1.0.0 and 2.0.0)",
+    "importFileHint": "Supports YAML or JSON settings (1.0.0 and 2.0.0)",
     "importLocal": "Import this browser's old config",
     "importLocalHint": "Read configuration saved by an older version in this browser",
     "detected": "Detected",

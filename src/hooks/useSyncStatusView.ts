@@ -6,6 +6,10 @@ import { useSyncStatusStore } from '@/services/shared/sharedState'
 export function useSyncStatusView() {
   const { t } = useTranslation()
   const status = useSyncStatusStore((s) => s.status)
+  const needsCredential = useSyncStatusStore((s) =>
+    s.writeErrors.ai === 'credential_reentry_required' || s.writeErrors.webdav === 'credential_reentry_required',
+  )
+  if (needsCredential) return { Icon: AlertTriangle, className: 'text-warning', label: t('credentials.reentry') }
   return (() => {
     switch (status) {
       case 'loading':

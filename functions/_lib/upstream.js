@@ -1,5 +1,6 @@
 // 从共享状态中解析服务商 / WebDAV 的上游配置（供 /api/ai、/api/dav、/api/providers/models 复用）
 import { readSection } from './kv.js'
+import { normalizeAuthProtocol, normalizeCredentialBase, sameProviderScope, savedAuthProtocol } from '../../src/services/shared/credentialScope'
 
 /** AI 协议 → 鉴权方式 */
 export function authHeadersForProtocol(type, apiKey) {
@@ -21,15 +22,45 @@ export async function resolveProvider(env, providerId) {
   if (!providerId || typeof providerId !== 'string') return null
   const section = await readSection(env, 'ai')
   const providers = Array.isArray(section?.data?.providers) ? section.data.providers : []
-  const provider = providers.find((p) => p && p.id === providerId)
-  if (!provider) return null
+  const matches = providers.filter((p) => p && p.id === providerId)
+  if (matches.length !== 1) return null
+  const [provider] = matches
   return {
     id: provider.id,
     name: provider.name,
-    type: ['gemini', 'ollama', 'anthropic'].includes(provider.type) ? provider.type : 'openai',
+    type: savedAuthProtocol(provider.type),
     baseUrl: typeof provider.baseUrl === 'string' ? provider.baseUrl : '',
     apiKey: typeof provider.apiKey === 'string' ? provider.apiKey : '',
   }
+}
+
+/** 表单的凭据、端点和协议成组读取。旧调用传来的身份字段只用于对照。 */
+export async function resolveModelProbe(env, body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'invalid_body', status: 400 }
+  if (Object.hasOwn(body, 'providerId') && (typeof body.providerId !== 'string' || !body.providerId.trim())) {
+    return { error: 'invalid_provider_id', status: 400 }
+  }
+  if (body.providerId && !Object.hasOwn(body, 'apiKey')) {
+    const provider = await resolveProvider(env, body.providerId)
+    if (!provider) return { error: 'unknown_provider', status: 404 }
+    if ((Object.hasOwn(body, 'type') || Object.hasOwn(body, 'baseUrl')) && !sameProviderScope(provider, {
+      id: provider.id,
+      type: Object.hasOwn(body, 'type') ? normalizeAuthProtocol(body.type) : provider.type,
+      baseUrl: Object.hasOwn(body, 'baseUrl') ? body.baseUrl : provider.baseUrl,
+    })) return { error: 'credential_reentry_required', status: 422 }
+    return provider
+  }
+
+  const type = normalizeAuthProtocol(body.type === undefined ? 'openai' : body.type)
+  if (!type) return { error: 'invalid_provider_type', status: 400 }
+  if (Object.hasOwn(body, 'apiKey') && typeof body.apiKey !== 'string') {
+    return { error: 'invalid_body', status: 400 }
+  }
+  if (type === 'ollama') return { type }
+  if (body.baseUrl === undefined || body.baseUrl === '') return { error: 'missing_base_url', status: 400 }
+  const baseUrl = normalizeCredentialBase(body.baseUrl)
+  if (!baseUrl) return { error: 'invalid_base_url', status: 400 }
+  return { type, baseUrl, apiKey: body.apiKey ?? '' }
 }
 
 /** 从 state:webdav 中取 DAV 连接配置（含秘密） */

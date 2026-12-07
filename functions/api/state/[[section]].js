@@ -2,7 +2,7 @@
 // /api/state/:section   PUT  乐观锁写入（If-Match: rev）
 // /api/state/:section/append  POST 追加型合并（历史 / 用量）
 import { appendSection, isSection, readAllSections, readSection, writeSection } from '../../_lib/kv.js'
-import { maskSecrets, mergeSecrets } from '../../_lib/secrets.js'
+import { CredentialBindingError, maskSecrets, mergeSectionSecrets } from '../../_lib/secrets.js'
 import { jsonResponse } from '../../_lib/origin.js'
 import { mergeUsage } from '../../_lib/usageMerge.js'
 
@@ -134,7 +134,7 @@ export async function onRequest(context) {
         return jsonResponse({ error: 'invalid_if_match' }, 400)
       }
 
-      const result = await writeSection(env, section, (data) => mergeSecrets(body.data, data), expectedRev)
+      const result = await writeSection(env, section, (data) => mergeSectionSecrets(section, body.data, data), expectedRev)
       if (!result.ok) {
         return jsonResponse(
           {
@@ -183,9 +183,12 @@ export async function onRequest(context) {
 
     return jsonResponse({ error: 'method_not_allowed' }, 405, { Allow: 'GET, PUT, POST' })
   } catch (error) {
+    if (error instanceof CredentialBindingError) {
+      return jsonResponse({ error: error.code, section, items: error.items }, 422, { 'Cache-Control': 'no-store' })
+    }
     if (error?.code === 'kv_missing') {
       return jsonResponse({ error: 'kv_not_configured' }, 500)
     }
-    return jsonResponse({ error: 'internal_error', message: String(error?.message ?? error) }, 500)
+    return jsonResponse({ error: 'internal_error' }, 500)
   }
 }

@@ -117,6 +117,7 @@ git push -u origin HEAD
   写入经 `markDirty()` 防抖、`POST /api/state/:section/append` 处理追加型数据（历史/用量）。子 store **不再使用** zustand `persist`。
 - **秘密字段**（`apiKey`/`password`）只存在于服务端：客户端状态是 `{ hasSecret: true }`，新输入经 `setProviderSecret` /
   `setWebDAVPassword` 暂存于内存 pending，随写回提交后被清掉。服务端 `functions/_lib/secrets.js` 负责脱敏与合并。
+  条件写入时，AI 凭据绑定服务商 id、基址和鉴权协议，WebDAV 凭据绑定基址和用户名（目录可独立修改）。改身份必须同次提交新凭据或显式 `null`。迁移失败返回 `credential_reentry_required`，旧配置与版本保留。已保存模型探测按服务端的身份和凭据发请求。
 - **AI 请求**一律走 `/api/ai`（`services/ai/utils.ts#proxyFetch`）：客户端只传 `X-Provider-Id` 与相对 baseUrl 的端点路径，
   base 与凭据由服务端注入。Ollama 例外（本机地址，浏览器直连）。
 - Prompts 默认 v3（`services/prompts/config/v3-prompts.yaml`，v2 保留）：章节输出「正文 + `<!--juhua:meta-->` JSON 旁路」，

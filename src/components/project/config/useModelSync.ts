@@ -5,7 +5,9 @@ import { toast } from 'sonner'
 import { useAIConfigStore } from '../../../stores/ai-config'
 import type { ProviderEntry } from '../../../types/ai'
 import { classifyProbe, isModelListStale, probeRequest, syncProviderModels, type ProbeResult } from '../../../services/ai/modelSync'
-import { flushSection } from '../../../services/shared/sharedState'
+import { flushSection, useSyncStatusStore } from '../../../services/shared/sharedState'
+import { SharedApiError } from '../../../services/shared/api'
+import { sameProviderScope } from '../../../services/shared/credentialScope'
 import { describeFetchError, fetchProviderModelIds, reconcileActiveModel } from './provider-utils'
 import { lookupModelMeta } from './useCatalog'
 
@@ -56,7 +58,12 @@ export function useModelSync(): ModelSyncApi {
       setSyncing(new Set(inFlight.current))
       try {
         // 实测走 /api/ai，服务端需要已保存的密钥：本地有待提交的新密钥时先写回
-        await flushSection('ai').catch(() => undefined)
+        if (!await flushSection('ai')) {
+          const code = useSyncStatusStore.getState().writeErrors.ai ?? 'write_failed'
+          throw new SharedApiError(422, code, code)
+        }
+        const saved = useAIConfigStore.getState().getProvider(providerId)
+        if (!saved || !sameProviderScope(initial, saved)) return
 
         const result = await syncProviderModels(initial, {
           listModels: () => fetchProviderModelIds({ providerId, type: initial.type, baseUrl: initial.baseUrl }),
@@ -65,7 +72,8 @@ export function useModelSync(): ModelSyncApi {
         })
 
         const store = useAIConfigStore.getState()
-        if (!store.getProvider(providerId)) return // 同步期间被删除
+        const current = store.getProvider(providerId)
+        if (!current || !sameProviderScope(initial, current)) return
         store.updateProvider(providerId, { models: result.models, modelsFetchedAt: new Date().toISOString() })
         reconcileActiveModel()
 

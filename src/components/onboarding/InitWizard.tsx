@@ -25,7 +25,7 @@ interface InitWizardProps {
 export function InitWizard({ onDone }: InitWizardProps) {
   const { t } = useTranslation()
   const previewImport = useConfigStore((s) => s.previewImport)
-  const applyImportPlan = useConfigStore((s) => s.applyImportPlan)
+  const saveImportPlan = useConfigStore((s) => s.saveImportPlan)
   const reloadSharedState = useConfigStore((s) => s.reloadSharedState)
   const initializeSharedState = useConfigStore((s) => s.initializeSharedState)
 
@@ -91,9 +91,9 @@ export function InitWizard({ onDone }: InitWizardProps) {
     setBusy(true)
     setError(null)
     try {
-      const result = applyImportPlan(plan)
+      const result = await saveImportPlan(plan)
       if (!result.success) {
-        setError(result.error ?? t('init.applyFailed'))
+        setError(result.code ? t(`credentials.importErrors.${result.code}`) : result.error ?? t('init.applyFailed'))
         return
       }
       await finish()
@@ -171,7 +171,7 @@ export function InitWizard({ onDone }: InitWizardProps) {
                 <span className="text-sm font-medium">{t('init.chooseFile')}</span>
                 <Input
                   type="file"
-                  accept=".yaml,.yml,text/yaml"
+                  accept=".yaml,.yml,.json,text/yaml,application/json"
                   className="mt-2 cursor-pointer"
                   onChange={(e) => {
                     const file = e.target.files?.[0]

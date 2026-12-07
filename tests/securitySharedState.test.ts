@@ -451,16 +451,17 @@ describe('秘密字段脱敏与合并', () => {
         body: { data },
       })
 
-    const first = await put({ providers: [{ id: 'p1', apiKey: 'sk-real' }] }, '0')
+    const provider = { id: 'p1', type: 'openai', baseUrl: 'https://provider.example/v1' }
+    const first = await put({ providers: [{ ...provider, apiKey: 'sk-real' }] }, '0')
     expect((await first.json()).rev).toBe(1)
 
     // 只改名字：密钥保留
-    await put({ providers: [{ id: 'p1', apiKey: { hasSecret: true }, name: 'renamed' }] }, '1')
+    await put({ providers: [{ ...provider, apiKey: { hasSecret: true }, name: 'renamed' }] }, '1')
     let stored = await (await call(stateHandler, '/api/state/ai', env, { cookie })).json()
     expect(stored.value.data.providers[0].apiKey).toEqual({ hasSecret: true })
 
     // 显式 null：真的清掉
-    await put({ providers: [{ id: 'p1', apiKey: null }] }, '2')
+    await put({ providers: [{ ...provider, apiKey: null }] }, '2')
     stored = await (await call(stateHandler, '/api/state/ai', env, { cookie })).json()
     expect(stored.value.data.providers[0].apiKey).toBeUndefined()
   })
@@ -471,7 +472,7 @@ describe('秘密字段脱敏与合并', () => {
     await call(stateHandler, '/api/state/ai', env, {
       method: 'PUT',
       cookie,
-      body: { data: { providers: [{ id: 'p1', apiKey: 'sk-real' }] } },
+      body: { data: { providers: [{ id: 'p1', baseUrl: 'https://provider.example/v1', apiKey: 'sk-real' }] } },
     })
     const read = await call(stateHandler, '/api/state', env, { cookie })
     const text = await read.text()

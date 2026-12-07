@@ -11,6 +11,9 @@ import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConfigStore } from '../../stores/configStore'
 import { webdavService } from '../../services/webdavService'
+import { useWebDAVStore } from '../../stores/webdav'
+import { flushSection, useSyncStatusStore } from '../../services/shared/sharedState'
+import { normalizeCredentialBase, normalizeDavUsername, sameWebdavScope } from '../../services/shared/credentialScope'
 import { LibraryMaintenance } from '../library/LibraryMaintenance'
 import { useWebDAVClient, isWebDAVConfigComplete } from './webdav/useWebDAVClient'
 
@@ -38,9 +41,6 @@ export function WebDAVConfig() {
   const s = useConfigStore(
     useShallow((st) => ({
       setWebDAVEnabled: st.setWebDAVEnabled,
-      setWebDAVServerUrl: st.setWebDAVServerUrl,
-      setWebDAVUsername: st.setWebDAVUsername,
-      setWebDAVPassword: st.setWebDAVPassword,
       setWebDAVAppName: st.setWebDAVAppName,
       setWebDAVAutoSync: st.setWebDAVAutoSync,
       setWebDAVSyncPath: st.setWebDAVSyncPath,
@@ -56,11 +56,23 @@ export function WebDAVConfig() {
   const [showPassword, setShowPassword] = useState(false)
   // 密码只在本地输入框里存在：store 里只有 { hasSecret }，绝不回显
   const [passwordDraft, setPasswordDraft] = useState('')
+  const [scopeDraft, setScopeDraft] = useState<{ serverUrl: string; username: string } | null>(null)
+  const [clearPassword, setClearPassword] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [credentialVersion, setCredentialVersion] = useState(0)
+  const writeError = useSyncStatusStore((state) => state.writeErrors.webdav)
+  const scope = scopeDraft ?? webdavConfig
+  const { enabled, serverUrl, username, password } = webdavConfig
+  const hasSecret = password?.hasSecret === true
+  const dirty = scope.serverUrl !== serverUrl || scope.username !== username || !!passwordDraft || clearPassword
+  const reentry = writeError === 'credential_reentry_required' || (hasSecret && !!scopeDraft && !sameWebdavScope(webdavConfig, scope))
+  const invalidScope = (scope.serverUrl !== '' && !normalizeCredentialBase(scope.serverUrl)) || normalizeDavUsername(scope.username) === null
   // 只采纳最后一次测试的结果；记录已自动测试过的凭据，避免重复自动测试
   const testSeqRef = useRef(0)
   const autoTestedKeyRef = useRef('')
 
   const testConnection = useCallback(async () => {
+    if (dirty || saving || writeError) return
     if (!isWebDAVConfigComplete(useConfigStore.getState().webdavConfig)) {
       setTestResult({ success: false, message: t('webdav.config.fillAll') })
       return
@@ -84,13 +96,11 @@ export function WebDAVConfig() {
     } catch (err) {
       done(false, t('webdav.config.testException', { error: errorText(err) }))
     }
-  }, [ensureReady, errorText, setStatus, t])
+  }, [dirty, ensureReady, errorText, saving, setStatus, t, writeError])
 
   // 启用且凭据完整时，凭据变化后防抖自动测试一次
-  const { enabled, serverUrl, username, password } = webdavConfig
-  const hasSecret = password?.hasSecret === true
-  // 草稿参与 key：重新输入密码后也会再自动测试一次（key 只存在内存，不外传）
-  const autoKey = enabled && serverUrl && username && hasSecret ? `${serverUrl}\n${username}\n${passwordDraft}` : ''
+  const autoKey = enabled && !dirty && !saving && !writeError && serverUrl && username && hasSecret
+    ? `${serverUrl}\n${username}\n${credentialVersion}` : ''
   useEffect(() => {
     if (!autoKey || autoKey === autoTestedKeyRef.current) return
     const timer = setTimeout(() => {
@@ -100,18 +110,41 @@ export function WebDAVConfig() {
     return () => clearTimeout(timer)
   }, [autoKey, testConnection])
 
-  const handlePasswordChange = (value: string) => {
-    setPasswordDraft(value)
-    // 留空表示保持服务端已有密码，不提交空串
-    if (value) s.setWebDAVPassword(value)
+  const changeScope = (patch: Partial<{ serverUrl: string; username: string }>) => {
+    const next = { serverUrl: scope.serverUrl, username: scope.username, ...patch }
+    if (!sameWebdavScope(scope, next)) {
+      setPasswordDraft('')
+      setClearPassword(false)
+    }
+    ++testSeqRef.current
+    setIsTesting(false)
+    setTestResult(null)
+    setScopeDraft(next)
   }
 
-  const handleClearPassword = () => {
-    setPasswordDraft('')
-    s.setWebDAVPassword(null)
+  const saveCredentials = async () => {
+    if (saving || invalidScope || (reentry && !passwordDraft && !clearPassword)) return
+    setSaving(true)
+    setTestResult(null)
+    useWebDAVStore.getState().updateWebDAVCredentials(
+      { serverUrl: scope.serverUrl.trim(), username: scope.username },
+      clearPassword ? null : passwordDraft || undefined,
+    )
+    const saved = await flushSection('webdav').catch(() => false)
+    setSaving(false)
+    if (saved) {
+      setScopeDraft(null)
+      setPasswordDraft('')
+      setClearPassword(false)
+      setCredentialVersion((value) => value + 1)
+    } else {
+      setTestResult({ success: false, message: t('credentials.unsaved') })
+    }
   }
 
   const handleReset = () => {
+    setScopeDraft(null)
+    setClearPassword(false)
     setPasswordDraft('')
     s.resetWebDAVConfig()
     setTestResult(null)
@@ -151,16 +184,18 @@ export function WebDAVConfig() {
                 <Input
                   id="server-url"
                   placeholder="https://dav.jianguoyun.com/dav/"
-                  value={webdavConfig.serverUrl}
-                  onChange={(e) => s.setWebDAVServerUrl(e.target.value)}
+                  value={scope.serverUrl}
+                  disabled={saving}
+                  onChange={(e) => changeScope({ serverUrl: e.target.value })}
                 />
               </Field>
               <Field id="username" label={t('webdav.config.username')}>
                 <Input
                   id="username"
                   placeholder="your-email@example.com"
-                  value={webdavConfig.username}
-                  onChange={(e) => s.setWebDAVUsername(e.target.value)}
+                  value={scope.username}
+                  disabled={saving}
+                  onChange={(e) => changeScope({ username: e.target.value })}
                 />
               </Field>
               <Field id="password" label={t('webdav.config.password')}>
@@ -170,12 +205,16 @@ export function WebDAVConfig() {
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="new-password"
                     placeholder={
-                      hasSecret && !passwordDraft
+                      hasSecret && !reentry && !clearPassword && !passwordDraft
                         ? t('webdav.config.passwordKeepPlaceholder')
                         : t('webdav.config.passwordPlaceholder')
                     }
                     value={passwordDraft}
-                    onChange={(e) => handlePasswordChange(e.target.value)}
+                    disabled={saving}
+                    onChange={(e) => {
+                      setPasswordDraft(e.target.value)
+                      setClearPassword(false)
+                    }}
                     className="pr-10"
                   />
                   <Button
@@ -189,22 +228,35 @@ export function WebDAVConfig() {
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </Button>
                 </div>
-                {hasSecret && (
+                {(hasSecret || clearPassword || reentry) && (
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-sm text-muted-foreground">{t('webdav.config.passwordConfigured')}</p>
+                    <p className="t-note text-muted-foreground">
+                      {t(clearPassword ? 'credentials.willClear' : reentry ? 'credentials.reentry' : 'webdav.config.passwordConfigured')}
+                    </p>
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
                       className="text-muted-foreground hover:text-destructive"
-                      onClick={handleClearPassword}
+                      disabled={saving}
+                      onClick={() => {
+                        setPasswordDraft('')
+                        setClearPassword(!clearPassword)
+                      }}
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      {t('webdav.config.clearPassword')}
+                      {t(clearPassword ? 'credentials.undoClear' : 'webdav.config.clearPassword')}
                     </Button>
                   </div>
                 )}
               </Field>
+              {invalidScope && <p role="alert" className="t-note text-destructive">{t('credentials.invalidScope')}</p>}
+              {(dirty || saving || writeError) && (
+                <Button type="button" size="sm" onClick={() => void saveCredentials()}
+                  disabled={saving || invalidScope || (reentry && !passwordDraft && !clearPassword)}>
+                  {t(saving ? 'credentials.saving' : 'credentials.saveConnection')}
+                </Button>
+              )}
               <Field id="app-name" label={t('webdav.config.appName')}>
                 <Input
                   id="app-name"
@@ -231,11 +283,11 @@ export function WebDAVConfig() {
                   <span className="text-sm">{t(`webdav.config.status.${statusKey}`)}</span>
                 </div>
                 <div className="flex gap-2">
-                  <Button variant="outline" size="sm" onClick={() => void testConnection()} disabled={isTesting}>
+                  <Button variant="outline" size="sm" onClick={() => void testConnection()} disabled={isTesting || dirty || saving || !!writeError}>
                     {isTesting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
                     {isTesting ? t('webdav.config.testing') : t('config.testConnection')}
                   </Button>
-                  <Button variant="outline" size="sm" onClick={handleReset}>
+                  <Button variant="outline" size="sm" onClick={handleReset} disabled={saving}>
                     {t('webdav.config.reset')}
                   </Button>
                 </div>

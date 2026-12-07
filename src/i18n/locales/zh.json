@@ -1560,6 +1560,22 @@
     "runnerBusy": "正在由其他浏览器执行批量任务",
     "runnerTakenOver": "批量任务已被其他浏览器接管，本机已停止"
   },
+  "credentials": {
+    "reentry": "连接身份已变更。请输入新凭据，或明确清除已保存的凭据。",
+    "clear": "清除已保存的密钥",
+    "undoClear": "取消清除",
+    "willClear": "保存后将清除凭据。",
+    "saving": "正在保存…",
+    "unsaved": "服务器尚未确认保存。请检查更改后重试。",
+    "invalidScope": "请输入有效的服务器地址和用户名。地址不能包含用户信息、查询或片段。",
+    "saveConnection": "保存连接设置",
+    "importErrors": {
+      "credential_reentry_required": "连接身份已变更。请在导入文件中填写新凭据，或将对应的 apiKey 或 password 设为 null 后重试。",
+      "invalid_credential_scope": "导入文件中的连接地址或用户名无效。请修正后重试。",
+      "duplicate_provider_id": "导入文件中的服务商 ID 重复。请为每个服务商指定唯一 ID。",
+      "write_failed": "服务器尚未确认全部配置已保存。请查看同步状态后重试。"
+    }
+  },
   "configIO": {
     "exportSuccess": "配置导出成功",
     "exportFailed": "导出失败: {{error}}",
@@ -1575,10 +1591,10 @@
     "exporting": "导出中...",
     "exportButton": "导出配置文件",
     "importTitle": "导入配置",
-    "importDescription": "从YAML文件或文本内容导入配置，将覆盖当前所有设置",
+    "importDescription": "从 YAML、JSON 文件或粘贴文本导入配置，将替换当前设置",
     "chooseFile": "选择配置文件",
-    "pasteLabel": "或直接粘贴YAML内容",
-    "pastePlaceholder": "粘贴配置文件的YAML内容...",
+    "pasteLabel": "或直接粘贴 YAML / JSON",
+    "pastePlaceholder": "粘贴配置文件内容…",
     "importing": "导入中...",
     "importButton": "导入配置",
     "clear": "清空",
@@ -1654,7 +1670,7 @@
     "title": "初始化共享配置",
     "description": "服务端还没有任何配置。选择一种方式开始，之后所有用户共用这一份配置。",
     "importFile": "导入配置文件",
-    "importFileHint": "支持 Web 端导出的 YAML（1.0.0 与 2.0.0）",
+    "importFileHint": "支持 YAML 或 JSON 配置（1.0.0 与 2.0.0）",
     "importLocal": "导入本浏览器旧配置",
     "importLocalHint": "从浏览器本地存储读取旧版本保存的配置",
     "detected": "已检测到",

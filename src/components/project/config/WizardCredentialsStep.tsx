@@ -37,6 +37,10 @@ interface WizardCredentialsStepProps {
   draft: WizardDraft
   isEdit: boolean
   hasStoredKey: boolean
+  canClearKey: boolean
+  clearKey: boolean
+  keyRequired: boolean
+  onClearKey: () => void
   baseUrlIssue: BaseUrlIssue
   showErrors: boolean
   fetchState: FetchState
@@ -50,6 +54,10 @@ export function WizardCredentialsStep({
   draft,
   isEdit,
   hasStoredKey,
+  canClearKey,
+  clearKey,
+  keyRequired,
+  onClearKey,
   baseUrlIssue,
   showErrors,
   fetchState,
@@ -150,13 +158,23 @@ export function WizardCredentialsStep({
         )}
       </div>
 
+      {keyRequired && <p role="alert" className="t-note text-warning">{t('credentials.reentry')}</p>}
+      {canClearKey && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={onClearKey} aria-pressed={clearKey}>
+            {t(clearKey ? 'credentials.undoClear' : 'credentials.clear')}
+          </Button>
+          {clearKey && <span className="t-note text-muted-foreground">{t('credentials.willClear')}</span>}
+        </div>
+      )}
+
       <section className="space-y-2" aria-labelledby="wizard-models">
         <SectionHeading
           role="section"
           id="wizard-models"
           title={t('aiProvider.wizard.models')}
           action={
-            <Button type="button" size="sm" variant="outline" onClick={onFetch} disabled={loading || baseUrlIssue !== null}>
+            <Button type="button" size="sm" variant="outline" onClick={onFetch} disabled={loading || keyRequired || baseUrlIssue !== null}>
               {loading ? (
                 <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
               ) : (

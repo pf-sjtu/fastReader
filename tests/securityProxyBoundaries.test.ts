@@ -121,7 +121,7 @@ describe('代理响应的文档隔离', () => {
     expect((await reader.read()).done).toBe(true)
   })
 
-  it('模型列表重建 JSON，连上游的 HTML 错误也只进入 JSON 值', async () => {
+  it('模型列表重建 JSON，上游的 HTML 错误响应不透传原文', async () => {
     const res = await handle('models')
     expectIsolation(res)
     expect(await res.json()).toEqual({ models: ['fixture-model'], count: 1 })
@@ -133,7 +133,9 @@ describe('代理响应的文档隔离', () => {
     expectIsolation(denied)
     expect(denied.headers.get('content-type')).toContain('application/json')
     expect(denied.headers.has('set-cookie')).toBe(false)
-    expect(await denied.json()).toMatchObject({ error: 'upstream_failed', message: '<b>fixture</b>' })
+    const bodyText = await denied.text()
+    expect(JSON.parse(bodyText)).toEqual({ error: 'upstream_failed', status: 404 })
+    expect(bodyText).not.toContain('<b>fixture</b>')
   })
 
   it.each(['/api/ai/', '/api/dav', '/api/providers/models', '/api/fetch-page'])('中间件隔离 %s 的会话拒绝与业务响应', async (path) => {

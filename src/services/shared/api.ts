@@ -65,7 +65,7 @@ async function parseError(response: Response): Promise<never> {
   } catch {
     // 非 JSON 错误
   }
-  if (response.status === 401) {
+  if (response.status === 401 && body.error !== 'upstream_failed') {
     notifySessionExpired()
     throw new UnauthorizedError()
   }
@@ -141,7 +141,8 @@ export const sharedApi = {
 
     if (response.status === 409) {
       const body = await response.json()
-      throw new ConflictError(body.rev ?? 0, body.updatedAt ?? '', body.data ?? {})
+      if (body.error === 'conflict') throw new ConflictError(body.rev ?? 0, body.updatedAt ?? '', body.data ?? {})
+      throw new SharedApiError(response.status, body.error || 'write_failed', body.error)
     }
     if (!response.ok) await parseError(response)
     return await response.json()

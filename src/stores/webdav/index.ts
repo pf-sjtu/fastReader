@@ -6,6 +6,7 @@ import { create } from 'zustand'
 import type { WebDAVConfig } from '../types'
 import type { SecretRef } from '../../types/ai'
 import { markDirty, registerSection } from '../../services/shared/sharedState'
+import { sameWebdavScope } from '../../services/shared/credentialScope'
 
 const SECTION = 'webdav' as const
 
@@ -23,6 +24,12 @@ export const defaultWebDAVConfig: WebDAVConfig = {
 
 /** 待提交的明文密码（null = 清除） */
 let pendingPassword: string | null | undefined
+type WebdavWire = Omit<WebDAVConfig, 'password'> & { password?: SecretRef | string | null }
+
+function redactWebdav({ password, ...config }: WebdavWire): WebDAVConfig {
+  const ref = typeof password === 'string' ? { hasSecret: Boolean(password) } : password ?? undefined
+  return { ...config, ...(ref ? { password: ref } : {}) }
+}
 
 export interface WebDAVState {
   webdavConfig: WebDAVConfig
@@ -41,12 +48,23 @@ export interface WebDAVState {
   resetWebDAVConfig: () => void
 
   updateWebDAVConfig: (config: Partial<WebDAVConfig>) => void
+  updateWebDAVCredentials: (scope: Pick<WebDAVConfig, 'serverUrl' | 'username'>, password?: string | null) => void
   replaceWebDAV: (config: WebDAVConfig) => void
 }
 
 export const useWebDAVStore = create<WebDAVState>()((set, get) => {
-  const commit = (patch: Partial<WebDAVConfig>) => {
-    set({ webdavConfig: { ...get().webdavConfig, ...patch } })
+  const commit = (patch: Partial<WebDAVConfig>, password?: string | null) => {
+    const previous = get().webdavConfig
+    const config = { ...previous, ...patch }
+    if ((previous.serverUrl !== config.serverUrl || previous.username !== config.username) && !sameWebdavScope(previous, config)) {
+      pendingPassword = undefined
+      config.connectionStatus = 'disconnected'
+    }
+    if (password === null || password) {
+      pendingPassword = password
+      config.password = password === null ? undefined : { hasSecret: true }
+    }
+    set({ webdavConfig: config })
     markDirty(SECTION)
   }
 
@@ -57,12 +75,8 @@ export const useWebDAVStore = create<WebDAVState>()((set, get) => {
     setWebDAVServerUrl: (serverUrl) => commit({ serverUrl }),
     setWebDAVUsername: (username) => commit({ username }),
 
-    setWebDAVPassword: (password) => {
-      pendingPassword = password === null ? null : password
-      commit({
-        password: password === null ? undefined : ({ hasSecret: true } satisfies SecretRef),
-      })
-    },
+    setWebDAVPassword: (password) => commit({}, password),
+    updateWebDAVCredentials: (scope, password) => commit(scope, password),
 
     setWebDAVAppName: (appName) => commit({ appName }),
     setWebDAVAutoSync: (autoSync) => commit({ autoSync }),
@@ -92,8 +106,8 @@ export const useWebDAVStore = create<WebDAVState>()((set, get) => {
 })
 
 /** 写回服务端时叠加待提交的明文密码 */
-export function serializeWebDAV(config: WebDAVConfig): Record<string, unknown> {
-  if (pendingPassword === undefined) return { ...config }
+export function serializeWebDAV(config: WebDAVConfig): WebdavWire {
+  if (pendingPassword === undefined) return redactWebdav(config)
   if (pendingPassword === null) {
     // 服务端把「字段缺席」当成「保留原值」，清空必须显式发 null
     return { ...config, password: null }
@@ -101,21 +115,25 @@ export function serializeWebDAV(config: WebDAVConfig): Record<string, unknown> {
   return { ...config, password: pendingPassword }
 }
 
-registerSection<WebDAVConfig>(
+registerSection<WebdavWire>(
   SECTION,
   {
-    getData: () => serializeWebDAV(useWebDAVStore.getState().webdavConfig) as unknown as WebDAVConfig,
+    getData: () => serializeWebDAV(useWebDAVStore.getState().webdavConfig),
     setData: (data) => {
-      const config: WebDAVConfig = {
+      pendingPassword = data?.password === null || typeof data?.password === 'string' ? data.password : undefined
+      const config = redactWebdav({
         ...defaultWebDAVConfig,
         ...(data ?? {}),
         connectionStatus: 'disconnected',
-      }
+      })
       useWebDAVStore.setState({ webdavConfig: config })
     },
     debounceMs: 800,
-    afterFlush: () => {
-      pendingPassword = undefined
+    afterFlush: (sent) => {
+      const current = useWebDAVStore.getState().webdavConfig
+      if (pendingPassword === sent.password && (sameWebdavScope(sent, current) ||
+        sent.serverUrl === current.serverUrl && sent.username === current.username)) pendingPassword = undefined
+      return redactWebdav(sent)
     },
   },
   { autoWrite: false }
