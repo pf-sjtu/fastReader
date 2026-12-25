@@ -37,6 +37,9 @@ export function useReaderPanel(extractedChapters: ChapterData[] | null) {
   const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false)
   const [isWebDAVBrowserOpen, setIsWebDAVBrowserOpen] = useState(false)
   const previewCardRef = useRef<HTMLDivElement>(null)
+  /** 取消上一次目录跳转还没做完的延时对齐：再次跳转与卸载时都要取消 */
+  const cancelScrollRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => cancelScrollRef.current?.(), [])
 
   const resetPanel = useCallback(() => {
     setRightPanelContent(null)
@@ -88,7 +91,8 @@ export function useReaderPanel(extractedChapters: ChapterData[] | null) {
   const handleChapterSummaryNavigation = useCallback((chapterId: string) => {
     setCurrentViewingChapterSummary(chapterId)
     setExpandedChapters(new Set([chapterId]))
-    scrollToChapterWithRetry(chapterId)
+    cancelScrollRef.current?.()
+    cancelScrollRef.current = scrollToChapterWithRetry(chapterId)
   }, [])
 
   // 章节导航（用于思维导图）
