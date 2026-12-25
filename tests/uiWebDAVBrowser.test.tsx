@@ -53,7 +53,7 @@ describe('WebDAVFileBrowser 可访问性', () => {
 
     getDirectoryContents.mockClear()
     pressKey(rows()[0], ' ')
-    await waitFor(() => expect(getDirectoryContents).toHaveBeenCalledWith('/books/sub/'))
+    await waitFor(() => expect(getDirectoryContents).toHaveBeenCalledWith('/books/sub/', false, expect.stringMatching(/^[a-f0-9]{64}$/)))
   })
 
   it('行内下载按钮下载的是被点击的那一行（不读旧 selectedFile）', async () => {
@@ -62,7 +62,7 @@ describe('WebDAVFileBrowser 可访问性', () => {
     await waitFor(() => expect(rows()).toHaveLength(2))
     const btn = document.querySelector(`[aria-label="${i18n.t('webdav.browser.downloadFileNamed', { name: 'a.epub' })}"]`)
     click(btn)
-    await waitFor(() => expect(downloadFileAsFile).toHaveBeenCalledWith('/books/a.epub', 'a.epub'))
+    await waitFor(() => expect(downloadFileAsFile).toHaveBeenCalledWith('/books/a.epub', 'a.epub', { target: expect.stringMatching(/^[a-f0-9]{64}$/) }))
     expect(findButton(i18n.t('common.cancel'))).toBeTruthy()
   })
 })

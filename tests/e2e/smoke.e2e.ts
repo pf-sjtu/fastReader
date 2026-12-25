@@ -102,6 +102,11 @@ for (const status of [404, 401]) {
     await expect(bar.or(boundary).first()).toBeVisible()
     await expect(boundary).toHaveCount(0)
     await expect(bar).toContainText(`有 ${aiStub.failures.size} 章失败`)
+    await expect(bar).toContainText(status === 401 ? '服务商拒绝了密钥' : '请求失败，原因未明')
+    if (status === 401) {
+      await expect(bar.getByRole('button', { name: '检查服务商设置' })).toBeVisible()
+      expect(aiStub.calls.overall + aiStub.calls.connections + aiStub.calls.charts).toBe(0)
+    }
     const cards = page.locator(cardSelector)
     await expect(cards).toHaveCount(3)
     for (const [i, summary] of summaries.entries()) {

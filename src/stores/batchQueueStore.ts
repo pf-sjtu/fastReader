@@ -1,6 +1,10 @@
 import { create } from 'zustand'
 import { ledgerTotals, newLedger, settle } from '../services/batch/ledger'
 import { markDirty } from '../services/shared/sharedState'
+import { batchRunBinding, compareBatchConfig, freezeBatchConfig } from '../services/runConfig/batch'
+import { useAIConfigStore } from './ai-config'
+import { usePromptStore } from './prompts'
+import { useWebDAVStore } from './webdav'
 import { BATCH_SECTION, bindBatchQueuePersistence } from './batchQueuePersistence'
 import { createBatchRunnerActions } from './batchQueueRunner'
 import {
@@ -31,6 +35,14 @@ function newClientId(): string {
   return `c${random}`
 }
 
+function currentBinding() {
+  return batchRunBinding({
+    aiConfig: useAIConfigStore.getState().aiConfig,
+    promptConfig: usePromptStore.getState().promptConfig,
+    webdavConfig: useWebDAVStore.getState().webdavConfig,
+  })
+}
+
 /**
  * 批量队列状态管理 Store
  */
@@ -58,15 +70,20 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
       },
 
       // 设置配置
-      setConfig: (config) => set({ config }),
+      setConfig: (config) => set({ config: freezeBatchConfig(config) }),
 
       // 添加到队列
       addToQueue: (items, config) => {
+        const binding = currentBinding()
         set((state) => {
           const selected = config ? orderBatchSelection(items, config) : items
+          const defaults = config ? freezeBatchConfig(config) : state.config ?? undefined
           const newItems: BatchQueueItem[] = selected.map((item, index) => ({
             ...item,
-            config: item.config ?? config ?? state.config ?? undefined,
+            // 选择文件时若已固定来源，即使入队前切换目录也不能改绑。
+            sourceTarget: item.sourceTarget ?? binding.sourceTarget,
+            runConfigSummary: binding.runConfigSummary,
+            config: item.config ? freezeBatchConfig(item.config) : defaults,
             id: `${item.fileName}-${newClientId()}-${index}`,
             status: 'pending',
             progress: 0,
@@ -76,6 +93,24 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
           return { queue, ledger, stats: { ...ledgerTotals(ledger), ...queueCounts(queue) } }
         })
         markDirty(BATCH_SECTION, 0)
+      },
+
+      confirmPendingConfig: (expected, mode) => {
+        const current = currentBinding()
+        if (compareBatchConfig(expected, current).kind !== 'match') return 0
+        let count = 0
+        set((state) => {
+          const queue = state.queue.map((item) => {
+            if (item.status !== 'pending') return item
+            const check = compareBatchConfig(item, current)
+            if (check.kind !== (mode === 'legacy' ? 'legacy' : 'config_changed')) return item
+            count++
+            return { ...item, ...current }
+          })
+          return count ? { queue } : state
+        })
+        if (count) markDirty(BATCH_SECTION, 0)
+        return count
       },
 
       // 从队列移除
@@ -94,6 +129,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
         set((state) => ({
           queue: [],
           ledger: { ...state.ledger, cleared: true },
+          sourcePauseItemId: undefined,
           costPause: null,
           currentItemIndex: -1,
           isProcessing: false,
@@ -117,29 +153,33 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
         set({
           isProcessing: true,
           isPaused: false,
+          sourcePauseItemId: undefined,
           currentItemIndex: nextIndex
         })
       },
 
       // 暂停处理
-      pauseProcessing: () => set({ isPaused: true }),
+      pauseProcessing: (sourcePauseItemId) => set({ isPaused: true, sourcePauseItemId }),
 
       // 继续处理
       setCostPause: (costPause) => set({ costPause }),
-      resumeProcessing: () => set({ isPaused: false, costPause: null }),
+      resumeProcessing: () => set({ isPaused: false, costPause: null, sourcePauseItemId: undefined }),
 
       // 停止处理
       stopProcessing: () =>
         set({
           isProcessing: false,
           isPaused: false,
+          sourcePauseItemId: undefined,
           costPause: null
         }),
 
       // 更新项
       updateItem: (id, updates) => {
         set((state) => {
-          const queue = state.queue.map((item) => item.id === id ? { ...item, ...updates } : item)
+          const queue = state.queue.map((item) => item.id === id ? {
+            ...item, ...updates, sourceTarget: item.sourceTarget, runConfigSummary: item.runConfigSummary,
+          } : item)
           const spend = updates.failedSpend
           if (!spend) return { queue }
           const item = state.queue.find((entry) => entry.id === id)
@@ -194,25 +234,9 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
         set((state) => {
           const item = state.queue.find((i) => i.id === id)
           if (!item) return state
-
-          const newQueue = state.queue.map((i) =>
-            i.id === id
-              ? {
-                  ...i,
-                  status: 'failed' as QueueItemStatus,
-                  error,
-                  endTime: new Date().toISOString()
-                }
-              : i
-          )
-
-          return {
-            queue: newQueue,
-            stats: {
-              ...state.stats,
-              ...queueCounts(newQueue),
-            }
-          }
+          const newQueue = state.queue.map((i) => i.id === id
+            ? { ...i, status: 'failed' as QueueItemStatus, error, endTime: new Date().toISOString() } : i)
+          return { queue: newQueue, stats: { ...state.stats, ...queueCounts(newQueue) } }
         })
       },
 

@@ -71,7 +71,7 @@ function contextBefore(md: string, code: string): string {
 export async function repairRichBlocks(
   summaries: string[],
   repair: RepairFn,
-  opts: { validators?: Validators; signal?: AbortSignal } = {}
+  opts: { control?: import('../failure/run').RunControl; validators?: Validators; signal?: AbortSignal } = {}
 ): Promise<RepairResult> {
   const validators = opts.validators ?? defaultValidators
   const stats: RepairStats = { bad: 0, fixed: 0, dropped: 0 }
@@ -95,6 +95,7 @@ export async function repairRichBlocks(
   // 2) 统一修复：分批，一批一次调用；调用失败 / 被取消只影响这一批
   const verdict = new Map<string, string | null>() // key → 修好的源码；null = 放弃
   for (let i = 0; i < bad.length; i += REPAIR_BATCH) {
+    if (opts.control?.reason) break
     if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     const batch = bad.slice(i, i + REPAIR_BATCH)
     let answers: RepairAnswer[] = []
@@ -102,6 +103,7 @@ export async function repairRichBlocks(
       answers = await repair(batch.map((b, id) => ({ id, lang: b.block.lang, error: b.error, code: b.block.code, context: b.context })))
     } catch (e) {
       if (opts.signal?.aborted) throw e
+      if (opts.control?.reason) break
     }
     for (const [id, b] of batch.entries()) {
       const fixed = answers.find((a) => a.id === id)?.code?.trim()
@@ -113,11 +115,10 @@ export async function repairRichBlocks(
 
   // 3) 写回：修好的替换、仍坏的删掉；只动块
   const changed = new Set<number>()
-  const badKeys = new Set(bad.map((b) => b.key))
   for (const ch of new Set(bad.map((b) => b.ch))) {
     out[ch] = mapRichBlocks(summaries[ch], (b, idx) => {
       const key = `${ch}:${idx}`
-      if (!badKeys.has(key)) return b.raw
+      if (!verdict.has(key)) return b.raw
       changed.add(ch)
       const fixed = verdict.get(key)
       if (fixed) {

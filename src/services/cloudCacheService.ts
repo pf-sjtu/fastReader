@@ -329,20 +329,21 @@ export class CloudCacheService {
   }
 
   /**
-   * 获取云端缓存文件名集合（三态）：列目录失败返回 unknown，
+   * 获取云端缓存文件名集合：目标变更单独返回 changed，其他列目录失败返回 unknown，
    * 批量 skipProcessed 必须据此中止，不能把失败当成「云端没有缓存」而整库重跑覆盖。
    */
   async fetchCacheFileNamesStatus(): Promise<
-    { status: 'ok'; names: Set<string> } | { status: 'unknown'; error: string }
+    { status: 'ok'; names: Set<string> } | { status: 'unknown'; error: string } | { status: 'changed' }
   > {
     const webdavConfig = useConfigStore.getState().webdavConfig
     const syncPath = webdavConfig.syncPath || '/fastReader'
     try {
       const target = await webdavTargetToken(webdavTargetKey(webdavConfig))
       const result = await this.webdavService.getDirectoryContents(syncPath, false, target)
+      if (result.status === 409) return { status: 'changed' }
       if (!result.success || !result.data) {
         // 同步目录尚不存在 = 确实没有缓存
-        if (result.status !== 409 && await this.isMissingPath(syncPath, target)) {
+        if (await this.isMissingPath(syncPath, target)) {
           return { status: 'ok', names: new Set() }
         }
         console.warn('[CloudCache] 获取缓存列表失败:', result.error)

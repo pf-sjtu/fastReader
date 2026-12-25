@@ -8,13 +8,15 @@ import { List, Brain, Loader2, BookOpen } from 'lucide-react'
 import { toast } from 'sonner'
 import { useConfigStore } from '@/stores/configStore'
 import type { ChapterData } from '@/services/epubProcessor'
-import { memo, useState, useMemo } from 'react'
+import { memo, useState, useMemo, useLayoutEffect, useRef } from 'react'
 import { useBookContextEstimate } from '@/hooks/useBookContextEstimate'
 import { BookContextRebillDialog } from './BookContextRebillDialog'
 import type { PreflightState } from '@/hooks/useBookFile'
 import { usePreflightExcluded } from '@/hooks/usePreflight'
 import { ChapterFlags, PreflightConfirmDialog, PreflightSummary } from './PreflightPanel'
-import { RunEstimateNote } from './RunEstimateNote'
+import { RunBudgetInput, RunEstimateNote } from './RunEstimateNote'
+import { parseRunLimit, type RunLimitDraft } from '@/services/runBudget'
+import { getRunLimitDraft, prepareRunSetup } from '@/stores/runBudgetStore'
 import { ConnectedReadingPurposePicker } from './ReadingPurposePicker'
 import { ChapterSelectionControls } from './ChapterSelectionControls'
 
@@ -44,8 +46,8 @@ interface ChapterSelectionSectionProps {
   hasExistingResult?: boolean
   /** 本机是否有该书的章节总结缓存（书级快照开启时才查） */
   checkLocalResult?: () => Promise<boolean>
-  /** 本书在当前配置下是否已有冻结的书级快照（预估是否要计入首次冻结的种子章） */
-  probeFrozen?: () => Promise<boolean>
+  file?: File | null
+  getBookId?: () => Promise<string | null>
 }
 
 export const ChapterSelectionSection = memo(function ChapterSelectionSection({
@@ -64,9 +66,10 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
   onStartProcessing,
   hasExistingResult = false,
   checkLocalResult,
-  probeFrozen
+  file,
+  getBookId,
 }: ChapterSelectionSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   // 密钥只在服务端：这里看「当前模型是否有可用凭据」，而不是明文 apiKey
   const hasCredentials = useConfigStore(state => state.aiConfig.hasCredentials === true && Boolean(state.aiConfig.model))
 
@@ -76,12 +79,31 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
 
   // 书级上下文快照开启时：预估单列快照增量；对已有结果的书开跑前确认会重新计费
   const [rebillOpen, setRebillOpen] = useState(false)
-  const { estimate, bookContextOn } = useBookContextEstimate({ extractedChapters, selectedChapters, bookData, model, customPrompt, probeFrozen })
+  const { estimate, bookContextOn, detailed, pricingKnown, pending, failed, retry, config } = useBookContextEstimate({
+    extractedChapters, selectedChapters, bookData, customPrompt, file, getBookId,
+  })
+  const [input, setInput] = useState<{ file: File; draft: RunLimitDraft }>()
+  const draft = input?.file === file ? input?.draft : file ? getRunLimitDraft(file) : undefined
+  const disabled = pending || failed || parseRunLimit(draft, pricingKnown) === null ||
+    extractedChapters.length === 0 || processing || extractingChapters || selectedChapters.size === 0
+  // 等待本机历史探测期间选择或配置已改变时，不能沿用旧预估启动。
+  const active = useRef<object | null>(null)
+  const setup = useMemo(() => ({ file, draft, estimate }), [file, draft, estimate])
+  useLayoutEffect(() => {
+    active.current = disabled ? null : setup
+    return () => { active.current = null }
+  }, [setup, disabled])
+  const start = () => {
+    if (active.current !== setup) return
+    if (file && detailed) prepareRunSetup(file, detailed, draft, config)
+    onStartProcessing()
+  }
   // 已有结果 = 云端有摘要，或本机有本书的章节总结条目（只枚举键，零费用）
   const startOrConfirmRebill = async () => {
     const existing = bookContextOn && (hasExistingResult || (await checkLocalResult?.().catch(() => false)))
+    if (active.current !== setup) return
     if (existing) setRebillOpen(true)
-    else onStartProcessing()
+    else start()
   }
 
   const preflightExcluded = usePreflightExcluded(preflight, extractedChapters, selectedChapters, model)
@@ -191,11 +213,21 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
           </p>
         </div>
 
-        <RunEstimateNote estimate={estimate} selectedCount={selectedChapters.size} excluded={preflightExcluded} />
+        {pending ? (
+          <p className="text-xs text-muted-foreground" role="status">
+            {i18n.language?.startsWith('en') ? 'Checking reusable results…' : '正在核对可复用结果…'}
+          </p>
+        ) : failed ? (
+          <Button type="button" size="sm" variant="outline" onClick={retry}>
+            {i18n.language?.startsWith('en') ? 'Estimate failed, retry' : '预估未完成，重新核对'}
+          </Button>
+        ) : <RunEstimateNote estimate={estimate} selectedCount={selectedChapters.size} excluded={preflightExcluded} />}
+        {file && getBookId && <RunBudgetInput draft={draft} pricingKnown={pricingKnown}
+          onChange={next => setInput({ file, draft: next })} />}
 
         <Button
           onClick={handleStartProcessing}
-          disabled={extractedChapters.length === 0 || processing || extractingChapters || selectedChapters.size === 0}
+          disabled={disabled}
           className="w-full"
         >
           {processing ? (
@@ -216,7 +248,7 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
           findings={preflight?.report?.findings.filter(f => f.severity === 'block') ?? []}
           onConfirm={() => void startOrConfirmRebill()}
         />
-        <BookContextRebillDialog open={rebillOpen} onOpenChange={setRebillOpen} estimate={estimate} onConfirm={onStartProcessing} />
+        <BookContextRebillDialog open={rebillOpen && !disabled} onOpenChange={setRebillOpen} estimate={estimate} onConfirm={start} />
       </CardContent>
     </Card>
   )

@@ -8,7 +8,9 @@
  * 书级产物的 `steps` 指纹原样保留——它记录的是「生成时的章节」，章节变了之后加载方据此判过期，这正是想要的。
  * 纯函数（无 IO）。
  */
-import { stripMetadataFromContent } from '@/services/metadataFormatter'
+import { parseUnifiedMarkdown, stripMetadataFromContent } from '@/services/metadataFormatter'
+import { missingBookStep } from '@/utils/chapterResults'
+import { isUsableText } from '@/utils/resultStatus'
 import { joinChapterMeta, type ChapterMeta } from '@/services/prompts/chapterMeta'
 import { findUniqueIndexByTitle } from '@/services/source/chapterMatch'
 import type { SourceRef } from '@/services/source/mapping'
@@ -36,7 +38,12 @@ export interface LocalOrderItem {
 }
 
 /** 不重新序列化整本书。未出现过的段落放在章节之前，保留原有换行、标题和其余字节。 */
-export function mergeStep(md: string, step: BookStep, value: unknown) {
+export function mergeStep(md: string, step: BookStep, value: unknown, clearPartial = false) {
+  const merged = replaceStep(md, step, value)
+  return clearPartial ? clearPartialIfComplete(merged) : merged
+}
+
+function replaceStep(md: string, step: BookStep, value: unknown) {
   const name = ({ charts: '关键图表', overall: '全书总结', connections: '章节关联分析' } as const)[step]
   const scan = scanUnifiedMarkdown(md, md.length - stripMetadataFromContent(md).length)
   const nl = md.includes('\r\n') ? '\r\n' : '\n'
@@ -92,10 +99,15 @@ interface Edit {
   text: string
 }
 
-/** 文件头里 `isPartial: true` 改成 false（只动这一行） */
-function clearPartialFlag(md: string, headerLen: number): Edit | null {
+/** 前一步可能只在本机成功，或条件写冲突后读到了另一份不完整的摘要。 */
+function clearPartialIfComplete(md: string) {
+  const headerLen = md.length - stripMetadataFromContent(md).length
   const m = /^isPartial: true[ \t]*$/m.exec(md.slice(0, headerLen))
-  return m ? { start: m.index, end: m.index + m[0].length, text: 'isPartial: false' } : null
+  if (!m) return md
+  const { metadata, data } = parseUnifiedMarkdown(md)
+  if (missingBookStep(data) || data.chapters.length < Math.max(1, metadata?.chapterCount ?? 0) ||
+    data.chapters.some(c => !isUsableText(c.summary))) return md
+  return md.slice(0, m.index) + 'isPartial: false' + md.slice(m.index + m[0].length)
 }
 
 /**
@@ -190,10 +202,6 @@ export function mergeIntoCloud(
   const logical: CloudChapter[] = [...(byAnchor.get(-1) ?? [])]
   chapters.forEach((c, i) => logical.push(c, ...(byAnchor.get(i) ?? [])))
 
-  if (clearPartial) {
-    const e = clearPartialFlag(mdText, headerLen)
-    if (e) edits.push(e)
-  }
   // 从后往前套用，前面的偏移不受影响；同一位置的插入只有一条（已按锚点合并）
   let md = mdText
   for (const e of edits.sort((a, b) => b.start - a.start)) md = md.slice(0, e.start) + e.text + md.slice(e.end)
@@ -204,7 +212,7 @@ export function mergeIntoCloud(
       : []
   )
   return {
-    md,
+    md: clearPartial ? clearPartialIfComplete(md) : md,
     sidecar: { version: META_SIDECAR_VERSION, count: logical.length, chapters: entries, ...(sidecar?.steps ? { steps: sidecar.steps } : {}) },
     replaced,
     order: logical.map(c => changed.has(c) ? { change: changed.get(c) } : { old: original.indexOf(c) }),

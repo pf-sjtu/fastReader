@@ -1,4 +1,5 @@
-import { autoSyncService } from '@/services/autoSyncService'
+import { syncProblem, type SummaryReport } from '../failure/sync'
+import { autoSyncService, type RunMetadata } from '@/services/autoSyncService'
 import { mapFiles, retainMaps, sendMaps } from '../cloudWrite/maps'
 import { targetKey } from '../cloudWrite/io'
 import type { Pending } from '../cloudWrite/pending'
@@ -9,6 +10,7 @@ import type { Start } from '../cloudWrite/io'
 import { PendingStorageError } from '../cloudWrite/pending'
 
 export interface SummarySyncOutcome {
+  report?: SummaryReport
   storageError?: string
   /** MD 同步抛错（autoSync 关闭返回 false 不算失败，与旧行为一致） */
   mdFailed: boolean
@@ -23,12 +25,15 @@ export async function syncSummaryResult(
   summary: BookSummary,
   fileName: string,
   namingMode: 'auto' | 'numbered',
-  opts: { webdavEnabled: boolean; hasUsableChapters: boolean; configFp?: string; start?: Start }
+  opts: { webdavEnabled: boolean; hasUsableChapters: boolean; configFp?: string; start?: Start; runMetadata?: RunMetadata }
 ): Promise<SummarySyncOutcome> {
   const outcome: SummarySyncOutcome = { mdFailed: false, chartsError: null }
   if (opts.hasUsableChapters && opts.webdavEnabled && opts.start) {
     try {
-      outcome.mdFailed = !await autoSyncService.syncSummary(summary, fileName, namingMode, { start: opts.start, configFp: opts.configFp })
+      const report = await autoSyncService.syncSummary(summary, fileName, namingMode, { start: opts.start, configFp: opts.configFp, runMetadata: opts.runMetadata })
+      outcome.report = report
+      outcome.mdFailed = syncProblem(report)
+      outcome.storageError = report.storageError
     } catch (e) {
       logger.error('[persistence] 自动同步失败:', e)
       if (e instanceof PendingStorageError) outcome.storageError = e.message

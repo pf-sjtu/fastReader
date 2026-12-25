@@ -51,7 +51,7 @@ export class GeminiProvider extends BaseAIProvider {
     const url = () =>
       `${base}/models/${encodeURIComponent(this.model)}:${streaming ? 'streamGenerateContent?alt=sse' : 'generateContent'}`
     const send = (withThinking: boolean) =>
-      this.fetchWithProxy(url(), {
+      this.sendGeneration(url(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -70,13 +70,14 @@ export class GeminiProvider extends BaseAIProvider {
           },
         }),
         signal: opts?.signal,
-      })
+      }, opts)
 
     let withThinking = thinkingOn
     let response = await send(withThinking)
     // 参数不被接受时逐个降级重试：流式 → 一次性；schema → 仅 JSON MIME；思考参数 → 去掉
     for (let attempt = 0; attempt < 5 && !response.ok; attempt++) {
       const body = await response.clone().text().catch(() => '')
+      if (this.isRunFailure(response, body)) break
       if (streaming && isStreamUnsupportedError(response.status, body)) {
         streaming = false
         logger.warn(`[${this.name}] ${this.model} 不支持流式，退回一次性响应`)
@@ -104,7 +105,6 @@ export class GeminiProvider extends BaseAIProvider {
       const error = await this.createHttpError(response, this.name)
       logger.error('Gemini API错误详情:', {
         status: error.status,
-        body: error.body,
         model: this.model,
       })
       throw error
@@ -113,7 +113,7 @@ export class GeminiProvider extends BaseAIProvider {
     if (streaming && isEventStream(response)) {
       const stream = await parseGeminiStream(response, opts?.onDelta)
       const tokens = stream.usage?.total
-      this.recordUsage(geminiRawUsage(stream.usage))
+      this.recordUsage(geminiRawUsage(stream.usage), opts)
       return {
         content: stream.content,
         tokenCount: tokens,
@@ -131,7 +131,8 @@ export class GeminiProvider extends BaseAIProvider {
     const tokenCount = data?.usageMetadata?.totalTokenCount
     const meta = data?.usageMetadata
     this.recordUsage(
-      meta ? geminiRawUsage({ prompt: meta.promptTokenCount, completion: meta.candidatesTokenCount, total: meta.totalTokenCount }) : undefined
+      meta ? geminiRawUsage({ prompt: meta.promptTokenCount, completion: meta.candidatesTokenCount, total: meta.totalTokenCount }) : undefined,
+      opts
     )
 
     return {

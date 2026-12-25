@@ -20,7 +20,9 @@ import { richBlockCount } from '@/lib/richBlocks'
 import { repairRichBlocks, type RepairAnswer, type RepairItem } from './richRepair'
 import { BOOK_CONTEXT_NOT_FROZEN, BOOK_CONTEXT_SEED_FAILED, planBookContext, type BookContextInput } from './bookContext'
 import { markChapterFailed } from '@/utils/chapterResults'
-import { isFailedText, isPlaceholderText, isUsableText } from '@/utils/resultStatus'
+import { DispatchStopped, RunControl, type RunStopReason } from '../failure/run'
+import { chapterOutcomes, unprocessed } from '../failure/chapters'
+import { isUsableText } from '@/utils/resultStatus'
 import { createAbortError, isAbortError } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
 import {
@@ -119,8 +121,11 @@ export interface RunBookPipelineInput {
   bookContext?: BookContextInput | null
   /** chaptersOnly 时没有冻结快照也先跑种子章冻结（只补跑失败章用：种子章失败后靠它补齐） */
   freezeBookContext?: boolean
+  /** 补跑不重新请求已完成的种子，也不能擅自处理未选中的待处理种子。 */
+  skipSeeds?: ReadonlyMap<string, Chapter>
   concurrency?: number
   signal?: AbortSignal
+  control?: RunControl
   cache?: PipelineCache | null
   /** summary 模式是否自动抽取关键图表（默认 true） */
   generateCharts?: boolean
@@ -150,7 +155,8 @@ export interface BookPipelineResult {
   combinedMindMap?: MindElixirData | null
   warnings: PipelineWarning[]
   isPartial: boolean
-  stats: { total: number; usable: number; failed: number; skipped: number; cached: number }
+  stopReason?: RunStopReason
+  stats: { unprocessed?: number; total: number; usable: number; failed: number; skipped: number; cached: number }
 }
 
 /** 章节阶段占进度上限 */
@@ -159,11 +165,10 @@ export function chapterPhaseMax(mode: ProcessingMode): number {
   return mode === 'combined-mindmap' ? 85 : 95
 }
 
-const isSkippedText = (text?: string) => isPlaceholderText(text) && !isFailedText(text)
-
 export async function runBookPipeline(input: RunBookPipelineInput): Promise<BookPipelineResult> {
   const { mode, ai, signal, cache, outputLanguage: lang } = input
-  const opts: AICallOptions = { signal }
+  const control = input.control ?? new RunControl()
+  const opts: AICallOptions = { signal, control }
   const total = input.chapters.length
   const phaseMax = chapterPhaseMax(mode)
   const warnings = new Set<PipelineWarning>()
@@ -202,7 +207,9 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
       ? { ...baseOpts, onDelta: (text) => live({ phase: 'generating', text }), onRetry: () => live({ phase: 'retrying', text: '' }) }
       : baseOpts
     const run = async (hint?: string) => {
+      control.check()
       const raw = await ai.summarizeChapter(title, content, input.bookType, lang, extra, hint ? { ...callOpts, rewriteHint: hint } : callOpts)
+      if (isUsableText(raw)) control.success()
       const split = splitChapterMeta(raw)
       if (split.metaError) logger.warn(`[pipeline] 「${title}」${split.metaError}`)
       // 补充说明只是附加在默认模板之后：旁路、清理与质量闸照常生效
@@ -214,7 +221,7 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
     }
     const blocking = (issues: QualityIssue[]) => issues.filter((i) => i !== 'noMeta')
     let cur = await run()
-    if (blocking(cur.issues).length > 0) {
+    if (!control.reason && blocking(cur.issues).length > 0) {
       const hint = sharedStrings.rewriteHintTooShort
       throwIfAborted()
       // 重写是又一次付费调用：同样要过限速，且它失败（429/网络）不能连累已经可用的首轮结果
@@ -225,7 +232,7 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
         if (blocking(retry.issues).length <= blocking(cur.issues).length && retry.summary.length >= cur.summary.length * 0.8) cur = retry
       } catch (err) {
         rethrowIfAbort(err)
-        logger.warn(`[pipeline] 「${title}」定向重写失败，保留首轮结果:`, err)
+        logger.warn(`[pipeline] 「${title}」定向重写失败，保留首轮结果:`, control.failure(err).message)
       }
     }
     return { summary: cur.summary, meta: cur.meta, warn: blocking(cur.issues).length > 0 }
@@ -244,14 +251,17 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
 
   const processChapter = async (raw: ChapterInput, index: number): Promise<Chapter> => {
     throwIfAborted()
+    const prior = index < 0 ? input.skipSeeds?.get(raw.id) : undefined
+    if (prior) return { ...prior, ...raw }
     if (ctxBlocked && index >= 0 && !seedDone.has(raw.id)) {
+      if (control.reason) return unprocessed(raw)
       input.onChapterStart?.(raw, orderedDone, total)
       return markChapterFailed(raw, new Error(ctxBlocked))
     }
     const chapter = ctxActive ? { ...raw, bookContext: ctxPlan!.blockFor(raw, index) } : raw
     if (index >= 0) {
       keyed[index] = chapter
-      input.onChapterStart?.(raw, orderedDone, total)
+      if (!control.reason) input.onChapterStart?.(raw, orderedDone, total)
       const memo = seedDone.get(raw.id)
       if (memo && memo.content === raw.content) {
         if (seedHits.has(raw.id)) {
@@ -275,6 +285,7 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
         ? { ...base, summary: hitSplit!.text, ...(hitSplit!.meta ? { meta: hitSplit!.meta } : {}), processed: true }
         : { ...base, mindMap: hit as MindElixirData, processed: true }
     }
+    if (control.reason) return unprocessed(raw)
     try {
       const content = prepareChapterInput(chapter.content)
       let result: Chapter
@@ -288,6 +299,7 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
       } else {
         const mindMap = await ai.generateChapterMindMap(chapter.title, content, lang, opts, input.bookType)
         throwIfAborted()
+        control.success()
         if (!mindMap) throw new Error('思维导图 JSON 解析失败')
         result = { ...base, mindMap, processed: true }
         if (cache) await safe(() => cache.setChapter(kind, chapter, mindMap))
@@ -296,8 +308,10 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
       return result
     } catch (err) {
       rethrowIfAbort(err)
-      logger.error(`[pipeline] 章节失败: ${chapter.title}`, err)
-      await input.afterChapterAI?.()
+      if (err instanceof DispatchStopped) return unprocessed(raw)
+      const failure = control.failure(err)
+      logger.error(`[pipeline] 章节失败: ${chapter.title}`, failure.message)
+      if (!control.reason) await input.afterChapterAI?.()
       return markChapterFailed(chapter, err)
     }
   }
@@ -334,10 +348,14 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
   throwIfAborted()
 
   // 富内容块（mermaid / genui / html）统一修复：只依据生成内容本身，修好写回缓存；仍坏的块删掉，正文不动
-  if (mode === 'summary' && ai.repairRichBlocks && chapters.some((c) => richBlockCount(c.summary ?? '') > 0)) {
+  if (!control.reason && mode === 'summary' && ai.repairRichBlocks && chapters.some((c) => richBlockCount(c.summary ?? '') > 0)) {
     try {
       input.onChapterStream?.({ phase: 'repairing' })
-      const r = await repairRichBlocks(chapters.map((c) => c.summary ?? ''), (items) => ai.repairRichBlocks!(items, lang, opts), { signal })
+      const r = await repairRichBlocks(chapters.map((c) => c.summary ?? ''), async (items) => {
+        control.check()
+        try { return await ai.repairRichBlocks!(items, lang, opts) }
+        catch (error) { control.failure(error); throw error }
+      }, { signal, control })
       for (const i of r.changed) {
         chapters[i] = { ...chapters[i], summary: r.summaries[i] }
         if (cache) await safe(() => cache.setChapter('summary', keyed[i], joinChapterMeta(r.summaries[i], chapters[i].meta ?? null)))
@@ -350,9 +368,8 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
     throwIfAborted()
   }
 
-  const failed = chapters.filter((ch) => !ch.processed).length
-  const skipped = chapters.filter((ch) => isSkippedText(ch.summary)).length
-  if (failed > 0) warnings.add('chapters')
+  const counts = chapterOutcomes(chapters, control.reason)
+  if (counts.failed || counts.unprocessed) warnings.add('chapters')
 
   const result: BookPipelineResult = {
     chapters,
@@ -360,13 +377,14 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
     overall: '',
     warnings: [],
     isPartial: false,
-    stats: { total, usable: 0, failed, skipped, cached },
+    stats: { total, usable: 0, cached, ...counts },
   }
 
-  if (input.chaptersOnly) {
+  if (input.chaptersOnly || control.reason) {
     // 单章重生成 / 补跑失败章：书级步骤一律不跑（由调用方标为「基于旧版章节」）
-    result.stats.usable = chapters.filter((c) => c.processed).length
-    result.isPartial = failed > 0
+    result.stats.usable = chapters.filter(c => c.processed && (mode !== 'summary' || isUsableText(c.summary))).length
+    result.isPartial = !!(counts.failed || counts.unprocessed || control.reason)
+    if (control.reason) result.stopReason = control.reason
     result.warnings = [...warnings]
     return result
   }

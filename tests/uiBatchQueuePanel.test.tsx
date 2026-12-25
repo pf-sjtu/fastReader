@@ -25,6 +25,10 @@ vi.mock('../src/services/cloudCacheService', () => ({
 import { BatchQueuePanel } from '../src/components/project/BatchQueuePanel'
 import { useBatchQueueStore } from '../src/stores/batchQueueStore'
 import { useConfigStore } from '../src/stores/configStore'
+import { useAIConfigStore } from '../src/stores/ai-config'
+import { batchRunBinding } from '@/services/runConfig'
+import { preflightCheck } from '@/services/batch/costGuard'
+import { getBatchItemConfig } from '@/components/project/batchQueueRunner'
 import { loadAll } from '../src/services/shared/sharedState'
 
 let m: Mounted | null = null
@@ -42,6 +46,8 @@ describe('BatchQueuePanel', () => {
       config: null,
       isProcessing: false,
       isPaused: false,
+      costPause: null,
+      ledger: useBatchQueueStore.getInitialState().ledger,
       currentItemIndex: -1,
       runner: null,
       stats: { total: 0, completed: 0, partial: 0, failed: 0, skipped: 0, totalCostUSD: 0, totalCostRMB: 0 },
@@ -59,6 +65,130 @@ describe('BatchQueuePanel', () => {
     m = null
     document.body.innerHTML = ''
     vi.unstubAllGlobals()
+  })
+
+  it('自动接管先回收中断项，换来源后不列目录、不处理、不能改绑', async () => {
+    const old = new Date(0).toISOString()
+    const [first] = useBatchQueueStore.getState().queue
+    useBatchQueueStore.setState({
+      queue: [{ ...first, status: 'processing' }],
+      runner: { clientId: 'old', startedAt: old, heartbeatAt: old },
+    })
+    useConfigStore.getState().setWebDAVSyncPath('/other')
+    m = mount(<BatchQueuePanel />)
+    await waitFor(() => expect(useBatchQueueStore.getState()).toMatchObject({
+      isPaused: true, runner: null, queue: [{ status: 'pending', sourceTarget: first.sourceTarget }],
+    }))
+    const banner = m.container.querySelector('[data-testid="batch-config-pause"]')
+    expect(banner?.textContent).toContain('/other')
+    expect(banner?.querySelector('button')).toBeNull()
+    expect(fetchStatus).not.toHaveBeenCalled()
+    expect(processItem).not.toHaveBeenCalled()
+  })
+
+  it('旧队列确认一次才能启动，两项均保留已确认的绑定', async () => {
+    fetchStatus.mockResolvedValue({ status: 'ok', names: new Set() })
+    processItem.mockResolvedValue({ success: true })
+    useBatchQueueStore.setState(s => ({
+      queue: s.queue.map(i => ({ ...i, sourceTarget: undefined, runConfigSummary: undefined })),
+    }))
+    m = mount(<BatchQueuePanel />)
+    click(m.container.querySelector('button[aria-expanded]'))
+    click(findButton(i18n.t('batch.startProcessing')))
+    await waitFor(() => expect(useBatchQueueStore.getState()).toMatchObject({ isPaused: true, runner: null }))
+    expect(fetchStatus).not.toHaveBeenCalled()
+    expect(processItem).not.toHaveBeenCalled()
+    click(m.container.querySelector('[data-testid="batch-config-pause"] button'))
+    await waitFor(() => expect(processItem).toHaveBeenCalledTimes(2))
+    for (const item of useBatchQueueStore.getState().queue) {
+      expect(item).toMatchObject({ ...batchRunBinding(useConfigStore.getState()), status: 'completed' })
+    }
+  })
+
+  it('运行中换模型，下一项等待看到新预估并确认，已完成项保持原配置', async () => {
+    const aiConfig = useConfigStore.getState().aiConfig
+    const model = aiConfig.model + '-new'
+    fetchStatus.mockResolvedValue({ status: 'ok', names: new Set() })
+    processItem.mockResolvedValue({ success: true }).mockImplementationOnce(async () => {
+      useAIConfigStore.setState({ aiConfig: { ...aiConfig, model } })
+      return { success: true }
+    })
+    useBatchQueueStore.setState(s => ({ queue: s.queue.map(i => ({ ...i, fileSize: 2048 })) }))
+    m = mount(<BatchQueuePanel />)
+    click(m.container.querySelector('button[aria-expanded]'))
+    click(findButton(i18n.t('batch.startProcessing')))
+    await waitFor(() => expect(useBatchQueueStore.getState().isPaused).toBe(true))
+    expect(processItem).toHaveBeenCalledTimes(1)
+    const banner = m.container.querySelector('[data-testid="batch-config-pause"]')
+    expect(banner?.textContent).toContain(model)
+    expect(banner?.textContent).toContain('tokens')
+    click(banner!.querySelector('button'))
+    await waitFor(() => expect(processItem).toHaveBeenCalledTimes(2))
+    expect(useBatchQueueStore.getState().queue.map(i => i.runConfigSummary?.model)).toEqual([aiConfig.model, model])
+  })
+
+  it('跨设备修改来源时列表返回 409，保持待处理并提示恢复，重试重新列目录', async () => {
+    const [first] = useBatchQueueStore.getState().queue
+    fetchStatus.mockResolvedValueOnce({ status: 'changed' }).mockResolvedValue({ status: 'ok', names: new Set() })
+    processItem.mockResolvedValue({ success: true })
+    m = mount(<BatchQueuePanel />)
+    click(m.container.querySelector('button[aria-expanded]'))
+    click(findButton(i18n.t('batch.startProcessing')))
+    await waitFor(() => expect(useBatchQueueStore.getState()).toMatchObject({ isProcessing: true, isPaused: true }))
+    expect(useBatchQueueStore.getState().queue[0]).toMatchObject({ status: 'pending', sourceTarget: first.sourceTarget })
+    const banner = m.container.querySelector('[data-testid="batch-config-pause"]')
+    expect(banner?.textContent).toContain('WebDAV')
+    expect(banner?.querySelector('button')).toBeNull()
+    expect(processItem).not.toHaveBeenCalled()
+    expect(toastFn.error).not.toHaveBeenCalled()
+    click(findButton(i18n.t('batch.resume')))
+    await waitFor(() => expect(processItem).toHaveBeenCalledTimes(2))
+    expect(fetchStatus).toHaveBeenCalledTimes(2)
+    expect(m.container.querySelector('[data-testid="batch-config-pause"]')).toBeNull()
+  })
+
+  it.each(['preflight', 'priceUnknown', 'actual'])('切换便宜模型后按原上限重估，保留实际超支暂停 %s', async kind => {
+    const aiConfig = useConfigStore.getState().aiConfig
+    const cheap = aiConfig.model + '-cheap'
+    const limit = { unit: 'rmb' as const, amount: 10 }
+    const costRMB = kind === 'actual' ? 11 : 8
+    const config = { ...getBatchItemConfig(useBatchQueueStore.getState().queue[0], null), costLimit: limit }
+    useBatchQueueStore.setState(s => ({ queue: s.queue.map(i => ({ ...i, config })) }))
+    fetchStatus.mockResolvedValue({ status: 'ok', names: new Set() })
+    processItem.mockResolvedValueOnce({ success: true, metadata: { costRMB } })
+      .mockImplementation(async (item, options, _cache, spent) => {
+        const estimate = item.runConfigSummary.model === cheap ? 1 : kind === 'priceUnknown' ? null : 4
+        const costBlock = preflightCheck(options.costLimit, spent, { rmb: estimate, tokens: 10 })
+        return costBlock ? { success: false, costBlock } : { success: true, metadata: { costRMB: estimate } }
+      })
+    m = mount(<BatchQueuePanel />)
+    click(m.container.querySelector('button[aria-expanded]'))
+    click(findButton(i18n.t('batch.startProcessing')))
+    await waitFor(() => expect(useBatchQueueStore.getState().costPause?.kind).toBe(kind))
+    act(() => useAIConfigStore.setState({ aiConfig: { ...aiConfig, model: cheap } }))
+    click(m.container.querySelector('[data-testid="batch-config-pause"] button'))
+    await waitFor(() => expect(useBatchQueueStore.getState().queue[1].runConfigSummary?.model).toBe(cheap))
+    if (kind === 'actual') {
+      expect(useBatchQueueStore.getState()).toMatchObject({ isPaused: true, costPause: { kind, spent: 11 } })
+      expect(processItem).toHaveBeenCalledTimes(1)
+    } else {
+      await waitFor(() => expect(useBatchQueueStore.getState().queue[1].status).toBe('completed'))
+      expect(processItem).toHaveBeenCalledTimes(3)
+      expect(processItem.mock.lastCall![1].costLimit).toEqual(limit)
+      expect(processItem.mock.lastCall![3].rmb).toBe(8)
+      expect(useBatchQueueStore.getState().costPause).toBeNull()
+    }
+  })
+
+  it('部分完成时分别展示失败章与未处理章', () => {
+    const [item] = useBatchQueueStore.getState().queue
+    useBatchQueueStore.getState().updateItem(item.id, {
+      status: 'completed', metadata: { isPartial: true, failedChapters: 1, unprocessedChapters: 8 },
+    })
+    m = mount(<BatchQueuePanel />)
+    click(m.container.querySelector('button[aria-expanded]'))
+    expect(m.container.textContent).toContain(i18n.t('batch.failedChapters', { count: 1 }))
+    expect(m.container.textContent).toContain(i18n.t('batch.unprocessedChapters', { count: 8 }))
   })
 
   it('折叠触发器是可聚焦的 button', () => {

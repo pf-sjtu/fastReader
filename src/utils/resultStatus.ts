@@ -2,6 +2,7 @@
 // 避免各处散落字符串字面量导致漏判（如失败章节被当成功结果同步到云端）
 
 export const RESULT_PREFIX = {
+  unprocessed: '【未处理】',
   chapterFailed: '【处理失败】',
   chapterSkipped: '【已跳过】',
   connectionsFailed: '【关联分析失败】',
@@ -20,6 +21,16 @@ export function failedText(prefix: string, err: unknown): string {
 export function isPlaceholderText(text: string | undefined | null): boolean {
   if (!text) return false
   return Object.values(RESULT_PREFIX).some((p) => text.startsWith(p))
+}
+
+export function isUnprocessedText(text?: string | null) {
+  return !!text?.startsWith(RESULT_PREFIX.unprocessed)
+}
+
+/** 可落盘的占位只含 HTTP 状态和短码，旧结果中的任意错误正文仍然剔除。 */
+export function writtenChapter(text?: string | null) {
+  return !isPlaceholderText(text) || isUnprocessedText(text) ||
+    /^【处理失败】HTTP [1-5]\d\d(?: [a-z][a-z0-9_.-]{0,63})?$/i.test(text ?? '')
 }
 
 /** 文本是否为失败占位（跳过不算失败） */

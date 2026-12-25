@@ -26,6 +26,7 @@ let store: ReturnType<typeof createStore> | undefined
 const db = () => store ??= createStore('juhua-pending-uploads', 'results')
 // 配额耗尽后只保留在当前页面，明确告知用户不要刷新，清出空间后可原样重传。
 const volatile = new Map<string, Pending>()
+export const isVolatile = (job: Pending) => volatile.get(job.id) === job
 export class PendingStorageError extends Error { }
 export const fetchPending = async (key: string) => volatile.get(key) ?? get<Pending>(key, db())
 /** 切换目标后的队列任务使用新键；只枚举键，避免读取其他书的正文。 */

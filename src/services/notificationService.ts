@@ -15,18 +15,20 @@ export class NotificationService {
 
   // 请求通知权限
   async requestPermission(): Promise<boolean> {
-    if (!('Notification' in window)) {
-      console.warn('此浏览器不支持桌面通知')
-      return false
-    }
+    if (!this.isSupported()) return false
 
     if (Notification.permission === 'granted') {
       return true
     }
 
     if (Notification.permission !== 'denied') {
-      const permission = await Notification.requestPermission()
-      return permission === 'granted'
+      try {
+        return (await Notification.requestPermission()) === 'granted'
+      } catch {
+        return false
+      } finally {
+        window.dispatchEvent(new Event('juhua:notification-permission'))
+      }
     }
 
     return false
@@ -34,12 +36,8 @@ export class NotificationService {
 
   // 发送通知
   async sendNotification(title: string, options?: NotificationOptions): Promise<void> {
-    const hasPermission = await this.requestPermission()
-    
-    if (!hasPermission) {
-      console.warn('没有通知权限，无法发送通知')
-      return
-    }
+    // 只在用户点击时申请权限。任务结束或后台接管时不触发浏览器询问。
+    if (!this.hasPermission()) return
 
     const defaultOptions: NotificationOptions = {
       icon: '/favicon.svg',
@@ -104,12 +102,12 @@ export class NotificationService {
 
   // 检查是否支持通知
   isSupported(): boolean {
-    return 'Notification' in window
+    return typeof Notification !== 'undefined'
   }
 
   // 检查是否有通知权限
   hasPermission(): boolean {
-    return Notification.permission === 'granted'
+    return this.isSupported() && Notification.permission === 'granted'
   }
 }
 

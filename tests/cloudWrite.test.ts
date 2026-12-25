@@ -15,6 +15,8 @@ import { buildCloudBook } from '@/services/pipeline/cloudLoad'
 import { useQuestions } from '@/services/cloudWrite/decision'
 import { checkResumeCost } from '@/services/cloudWrite/estimate'
 import { processBatchItem } from '@/services/batch/processBatchItem'
+import { batchRunBinding } from '@/services/runConfig/batch'
+import { useConfigStore } from '@/stores/configStore'
 import { useBatchQueueStore } from '@/stores/batchQueueStore'
 import { PendingStorageError } from '@/services/cloudWrite/pending'
 import { runBookPipeline, type PipelineAI } from '@/services/pipeline/bookPipeline'
@@ -299,7 +301,7 @@ it('批量冲突后重启，仅上传本机文件和保留原费用，不下载�
   })
   try {
     const run = processBatchItem({ getSignal: () => new AbortController().signal, createAIService: model } as never,
-      { id: 'restart', fileName: name, filePath: '/书.epub', uploadOnly: true } as never, { processingMode: 'summary' } as never)
+      { ...batchRunBinding(useConfigStore.getState()), id: 'restart', fileName: name, filePath: '/书.epub', uploadOnly: true } as never, { processingMode: 'summary' } as never)
     await vi.waitFor(() => expect(useQuestions.getState().queue.length).toBe(1))
     useQuestions.getState().queue[0].answer(true)
     expect(await run).toMatchObject({ success: true, metadata: cost })

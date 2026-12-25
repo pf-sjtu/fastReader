@@ -127,6 +127,12 @@ describe('cloudCacheService 三态', () => {
     expect(await cloudCacheService.checkCacheStatus('a.epub')).toBe('unknown')
   })
 
+  it('缓存目录 409 保留来源变更原因，不再探测目录', async () => {
+    webdavMock.getDirectoryContents.mockResolvedValueOnce({ success: false, status: 409 })
+    expect(await cloudCacheService.fetchCacheFileNamesStatus()).toEqual({ status: 'changed' })
+    expect(webdavMock.existsStatus).not.toHaveBeenCalled()
+  })
+
   it('fetchCacheFileNamesStatus：成功 / 目录不存在 / 失败', async () => {
     webdavMock.getDirectoryContents.mockResolvedValueOnce({
       success: true,

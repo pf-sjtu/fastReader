@@ -5,6 +5,7 @@
 import i18n from '../../src/i18n'
 import { describe, it, expect, afterEach, beforeAll, afterAll, vi } from 'vitest'
 import { mount, findButton, click, type Mounted } from '../uiTestUtils'
+import { RegenerationBar } from '@/components/regeneration/RegenerationBar'
 import { RegenerationDialogs } from '@/components/regeneration/RegenerationDialogs'
 import { ChapterRegenActions } from '@/components/regeneration/ChapterRegenActions'
 import type { ChapterRegeneration, ChapterRegenInfo, RegenDialog } from '@/hooks/useChapterRegeneration'
@@ -57,6 +58,64 @@ function fakeRegen(dialog: RegenDialog | null, info: Partial<ChapterRegenInfo> =
     unpin: vi.fn(),
   } as unknown as ChapterRegeneration
 }
+
+it.each([
+  ['budget', 'connections', '生成关联分析'],
+  ['network', 'overall', '生成全书综述'],
+  ['key', 'connections', '生成关联分析'],
+] as const)('书级停派 %s 时可确认补做 %s', (stopReason, missingStep, label) => {
+  const regen = { ...fakeRegen(null), chapters: book.chapters, stopReason, missingStep }
+  m = mount(<RegenerationBar regen={regen} processing={false} />)
+  expect(findButton('只补跑失败章')).toBeUndefined()
+  if (stopReason === 'key') {
+    expect(findButton('检查服务商设置')).toBeDefined()
+    click(m.container.querySelector('summary'))
+  }
+  const button = findButton(label)
+  expect(button?.disabled).toBe(false)
+  click(button)
+  expect(regen.requestStep).toHaveBeenCalledWith(missingStep)
+})
+
+it.each(['connections', 'overall'] as const)('书级登录过期仍引导重新登录，展开可补做 %s', missingStep => {
+  const regen = { ...fakeRegen(null), chapters: book.chapters, stopReason: 'login' as const, missingStep }
+  m = mount(<RegenerationBar regen={regen} processing={false} />)
+  expect(findButton('重新登录')?.disabled).toBe(false)
+  click(m.container.querySelector('summary'))
+  click(findButton(missingStep === 'overall' ? '生成全书综述' : '生成关联分析'))
+  expect(regen.requestStep).toHaveBeenCalledWith(missingStep)
+})
+
+it.each(['budget', 'network', 'quota', 'login'] as const)('图表阶段 %s 停派能补做，生成期间禁止重复点击', stopReason => {
+  const regen = { ...fakeRegen(null), chapters: book.chapters, stopReason, missingStep: null }
+  const generate = vi.fn()
+  const bar = (busy: boolean) => <RegenerationBar regen={regen} processing={false}
+    chartsGenerating={busy} onGenerateCharts={generate} />
+  m = mount(bar(false))
+  if (stopReason === 'quota' || stopReason === 'login') {
+    expect(findButton(stopReason === 'quota' ? '检查服务商设置' : '重新登录')).toBeDefined()
+    click(m.container.querySelector('summary'))
+    expect(findButton('生成关键图表')?.closest('details')).toBeTruthy()
+  } else expect(findButton('生成关键图表')?.closest('details')).toBeNull()
+  click(findButton('生成关键图表'))
+  expect(generate).toHaveBeenCalledOnce()
+  expect(regen.requestStep).not.toHaveBeenCalled()
+  m.rerender(bar(true))
+  expect(findButton('生成关键图表')?.disabled).toBe(true)
+  click(findButton('生成关键图表'))
+  expect(generate).toHaveBeenCalledOnce()
+})
+
+it('原文未就绪时展示补跑受阻原因，限流与未知失败不误导去改设置', () => {
+  const regen = fakeRegen(null)
+  Object.assign(regen, { chapters: ['rate', 'unknown'].map(kind => ({
+    summary: '【处理失败】Request failed', title: kind, failure: { kind, message: 'Request failed' },
+  })) })
+  m = mount(<RegenerationBar regen={regen} processing={false} />)
+  expect(document.body.textContent).toContain('原文未就绪')
+  expect(document.body.textContent).not.toContain('检查服务商设置')
+  expect(m.container.querySelector('button')?.disabled).toBe(true)
+})
 
 describe('重新生成本章：确认框', () => {
   it('价格未知只显示 token、显示本章划线数；取消不发请求', () => {

@@ -90,8 +90,8 @@ export class OpenAIProvider extends BaseAIProvider {
         : fmt === 'json'
           ? { response_format: { type: 'json_object' } }
           : {}
-    const send =(withReasoning: boolean, tokenParam: TokenParam, noTemperature: boolean) =>
-      this.fetchWithProxy(url, {
+    const send = (withReasoning: boolean, tokenParam: TokenParam, noTemperature: boolean) =>
+      this.sendGeneration(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -108,7 +108,7 @@ export class OpenAIProvider extends BaseAIProvider {
           ...(streaming && includeUsage ? { stream_options: { include_usage: true } } : {})
         }),
         signal: opts?.signal
-      })
+      }, opts)
 
     let withReasoning = Object.keys(openAIReasoningParams(this.effectiveReasoningEffort)).length > 0
     // 本会话已学到该模型的参数名（如 OpenAI 推理模型只认 max_completion_tokens）则直接用
@@ -125,6 +125,7 @@ export class OpenAIProvider extends BaseAIProvider {
     // temperature → 省略；reasoning_effort → 省略
     for (let attempt = 0; attempt < 10 && !response.ok; attempt++) {
       const body = await response.clone().text().catch(() => '')
+      if (this.isRunFailure(response, body)) break
       const cap =
         tokenParam && maxTokens && capBackoffs < MAX_CAP_BACKOFFS
           ? nextOutputCap(response.status, body, maxTokens)
@@ -176,7 +177,6 @@ export class OpenAIProvider extends BaseAIProvider {
       const error = await this.createHttpError(response, this.name)
       logger.error(`${this.name} API错误详情:`, {
         status: error.status,
-        body: error.body,
         url,
         model: this.model,
         provider: this.config.provider
@@ -190,7 +190,7 @@ export class OpenAIProvider extends BaseAIProvider {
         // 标成 SSE 却没有任何数据帧：正文已读掉，交给上层重试
         throw new AIRequestError(`${this.name} 流式响应无数据`, { status: 502 })
       }
-      this.recordUsage(stream.usage)
+      this.recordUsage(stream.usage, opts)
       return {
         // 部分网关把 <think>…</think> 写进 content：不剥掉会进入摘要与导图解析
         content: stripThinking(stream.content),
@@ -205,7 +205,8 @@ export class OpenAIProvider extends BaseAIProvider {
     this.recordUsage(
       data.usage
         ? { prompt: data.usage.prompt_tokens, completion: data.usage.completion_tokens, total: data.usage.total_tokens }
-        : undefined
+        : undefined,
+      opts
     )
 
     return {

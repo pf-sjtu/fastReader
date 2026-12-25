@@ -1,7 +1,8 @@
 import i18n from '../../src/i18n'
 import { describe, it, expect, vi, afterEach, beforeAll, afterAll, beforeEach } from 'vitest'
 import { act } from 'react'
-import { mount, click, typeInto, flush } from '../uiTestUtils'
+import { mount, click, typeInto, waitFor } from '../uiTestUtils'
+import { webdavTargetKey } from '@/services/webdavProxyUtils'
 
 const downloadFileAsFile = vi.fn()
 const existsStatus = vi.fn()
@@ -384,8 +385,10 @@ describe('useLibraryOpen', () => {
     let p!: Promise<void>
     await act(async () => {
       p = open(entry(status))
-      await flush(1)
     })
+    await waitFor(() => expect(select).toHaveBeenCalledWith(file, expect.objectContaining({
+      dav: { path: '/s/甲.epub', target: webdavTargetKey(useConfigStore.getState().webdavConfig) },
+    })))
     // 宿主状态更新：file 就绪、云缓存检查完成
     mounted.rerender(<Harness {...base} file={after.sameFile === false ? new File(['y'], '别的.epub') : file} cloud={after.cloud} checking={false} />)
     expect(load).not.toHaveBeenCalled() // 选文件流程没结束前不能下结论
@@ -415,8 +418,8 @@ describe('useLibraryOpen', () => {
     let p!: Promise<void>
     await act(async () => {
       p = open(entry('done'))
-      await flush(1)
     })
+    await waitFor(() => expect(select).toHaveBeenCalledTimes(1))
     expect(seen.at(-1)).toBe(true)
     mounted.rerender(<Harness {...base} file={file} cloud="# 摘要" checking={false} />)
     await act(async () => {
@@ -498,7 +501,7 @@ describe('useLibraryOpen', () => {
       let p!: Promise<void>
       await act(async () => {
         p = open(entry('unprocessed'))
-        await vi.advanceTimersByTimeAsync(0)
+        await vi.waitFor(() => expect(downloadFileAsFile).toHaveBeenCalled())
       })
       expect(useOpenProgress.getState().current?.stalled).toBe(false)
       await act(async () => {
@@ -544,8 +547,8 @@ describe('useLibraryOpen', () => {
     await act(async () => {
       p = open(entry('done'))
       p.catch(() => {})
-      await flush(1)
     })
+    await waitFor(() => expect(select).toHaveBeenCalledTimes(1))
     expect(seen.at(-1)).toBe(true) // 选文件进行中：过渡态
     await act(async () => {
       rejectSelect(new Error('解析失败'))

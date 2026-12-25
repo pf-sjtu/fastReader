@@ -1,4 +1,6 @@
 // 批量队列执行逻辑：与 BatchQueuePanel 组件分离，全部经 store.getState() 读写，便于测试且不受组件闭包影响
+import { notifyBatch } from '@/services/batchNotification'
+import { reasons } from '@/services/failure/describe'
 import { toast } from 'sonner'
 import i18n from '../../i18n'
 import { useBatchQueueStore, type BatchProcessingConfig, type BatchQueueItem } from '../../stores/batchQueueStore'
@@ -7,6 +9,7 @@ import { batchProcessingEngine, type BatchProcessingResult } from '../../service
 import { cloudCacheService } from '../../services/cloudCacheService'
 import { actualCheck, hasLimit, spentThisRound, type CostLimit, type CostPause } from '../../services/batch/costGuard'
 import { formatCount } from '../../services/runEstimate'
+import { BATCH_CONFIG_MISMATCH, batchRunBinding, compareBatchConfig } from '@/services/runConfig/batch'
 
 /** 暂停原因的一句话说明（toast 与队列页共用） */
 export function describeCostPause(p: CostPause): string {
@@ -43,6 +46,7 @@ function pauseIfOverrun(limit: CostLimit | undefined) {
   if (!overrun) return
   s.setCostPause(overrun)
   s.pauseProcessing()
+  notifyBatch('paused')
   toast.warning(i18n.t('batch.costGuard.pausedToast'), { description: describeCostPause(overrun) })
 }
 
@@ -73,7 +77,32 @@ function failOrRetry(id: string, reason: string, name: string) {
 }
 
 /** 云端缓存文件名集合；null 表示尚未获取（需先确认云端状态） */
-export type CachedNamesRef = { current: Set<string> | null }
+export type CachedNamesRef = { current: Set<string> | null; sourceTarget?: string }
+
+function pauseForSourceChange(item: BatchQueueItem) {
+  const state = useBatchQueueStore.getState()
+  if (!state.isProcessing) return
+  state.pauseProcessing(item.id)
+  notifyBatch('paused')
+  toast.warning(i18n.resolvedLanguage === 'en'
+    ? 'Queue paused. Restore the original WebDAV location before resuming.'
+    : '队列已暂停，请恢复原 WebDAV 来源后继续。')
+}
+
+/** 启动、接管、继续以及每一项读取前共用同一检查。保持待处理，不能把配置差异当作书籍失败。 */
+export function checkPendingConfig(item: BatchQueueItem): boolean {
+  const check = compareBatchConfig(item, batchRunBinding(useConfigStore.getState()))
+  if (check.kind === 'match') return true
+  const state = useBatchQueueStore.getState()
+  if (!state.isPaused) {
+    state.pauseProcessing()
+    if (state.isProcessing) notifyBatch('paused')
+  }
+  toast.warning(i18n.resolvedLanguage === 'en'
+    ? 'Queue paused. Review the settings in the batch queue.'
+    : '队列已暂停，请在批量队列中核对配置。')
+  return false
+}
 
 export function getBatchItemConfig(item: BatchQueueItem, savedConfig: BatchProcessingConfig | null): BatchProcessingConfig {
   if (item.config) return item.config
@@ -103,6 +132,7 @@ function stopQueueOnFatal(reason: string) {
   const store = useBatchQueueStore.getState()
   store.stopProcessing()
   if (store.runner?.clientId === store.clientId) store.releaseRunner()
+  notifyBatch('stopped')
   toast.error(i18n.t('batch.toast.stoppedFatal'), { description: reason })
 }
 
@@ -135,17 +165,29 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
     return false
   }
 
+  if (!checkPendingConfig(nextPending)) return false
+  if (cachedNames.sourceTarget !== nextPending.sourceTarget) {
+    cachedNames.current = null
+    cachedNames.sourceTarget = nextPending.sourceTarget
+  }
   const batchConfig = getBatchItemConfig(nextPending, store.config)
   if (!nextPending.uploadOnly && batchConfig.skipProcessed && batchConfig.processingMode === 'summary' && !cachedNames.current) {
     const status = await cloudCacheService.fetchCacheFileNamesStatus()
     const latest = useBatchQueueStore.getState()
     if (!latest.isProcessing || latest.isPaused || latest.runner?.clientId !== latest.clientId) return false
+    const next = latest.getNextPendingItem()
+    if (!next || next.id !== nextPending.id) return true
+    if (!checkPendingConfig(next)) return false
+    if (status.status === 'changed') {
+      pauseForSourceChange(next)
+      return false
+    }
     if (status.status === 'unknown') {
       stopQueueOnFatal(status.error)
       return false
     }
     cachedNames.current = status.names
-    if (!latest.queue.some((item) => item.id === nextPending.id && item.status === 'pending')) return true
+    if (next !== nextPending) return true
   }
 
   store.updateItem(nextPending.id, { status: 'processing', progress: 0 })
@@ -157,12 +199,20 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
     const result = await batchProcessingEngine.processItem(nextPending, batchConfig, cachedNames.current ?? undefined, ...spentArg)
     const { markItemCompleted, markItemFailed, markItemSkipped } = useBatchQueueStore.getState()
 
+    if (result.fatal && result.error === BATCH_CONFIG_MISMATCH) {
+      const latest = useBatchQueueStore.getState()
+      latest.updateItem(nextPending.id, { status: 'pending', progress: 0 })
+      if (latest.isProcessing && checkPendingConfig(nextPending)) pauseForSourceChange(nextPending)
+      return false
+    }
+
     // 逐书预估超过费用上限：这本书没开始，放回待处理，暂停队列（调高上限后从这本继续）
     if (result.costBlock) {
       const s = useBatchQueueStore.getState()
       s.updateItem(nextPending.id, { status: 'pending', progress: 0, error: undefined })
       s.setCostPause(result.costBlock)
       s.pauseProcessing()
+      notifyBatch('paused')
       toast.warning(i18n.t('batch.costGuard.pausedToast'), { description: describeCostPause(result.costBlock) })
       return false
     }
@@ -178,6 +228,12 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
     if (result.uploadOnly) {
       useBatchQueueStore.getState().updateItem(nextPending.id, { uploadOnly: true })
       markItemFailed(nextPending.id, failReason)
+      if (result.stopReason) {
+        useBatchQueueStore.getState().pauseProcessing()
+        notifyBatch('paused')
+        toast.warning(reasons[result.stopReason], { description: failReason })
+        return false
+      }
     } else if (isSkippedResult(result)) {
       markItemSkipped(nextPending.id, result.skipReason)
     } else if (result.success) {
@@ -186,6 +242,7 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
         processedChapters: result.metadata?.processedChapters || 0,
         skippedChapters: result.metadata?.skippedChapters || 0,
         failedChapters: result.metadata?.failedChapters,
+        ...(result.metadata?.unprocessedChapters ? { unprocessedChapters: result.metadata.unprocessedChapters } : {}),
         startTime: result.metadata?.startTime || new Date().toISOString(),
         endTime: result.metadata?.endTime || new Date().toISOString(),
         costUSD: result.metadata?.costUSD || 0,
@@ -194,6 +251,16 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
         isPartial: result.metadata?.isPartial || false,
         preflightExcluded: result.metadata?.preflightExcluded,
       })
+
+      if (result.stopReason) {
+        const latest = useBatchQueueStore.getState()
+        if (latest.isProcessing) {
+          latest.pauseProcessing()
+          notifyBatch('paused')
+          toast.warning(reasons[result.stopReason])
+        }
+        return false
+      }
 
       // 实际累计超限：正在进行的书已正常保存，只是不再开始下一本
       pauseIfOverrun(batchConfig.costLimit)
@@ -232,6 +299,7 @@ function finishQueue() {
   const store = useBatchQueueStore.getState()
   store.stopProcessing()
   if (store.runner?.clientId === store.clientId) store.releaseRunner()
+  notifyBatch('finished', store.stats)
   toast(i18n.t('batch.toast.finished'), {
     description: i18n.t('batch.toast.finishedDesc', store.stats)
   })

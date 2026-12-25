@@ -73,14 +73,16 @@ function resolvePricing(model: string): { input: number; output: number } | null
 export function calculateCost(
   model: string,
   inputTokens: number,
-  outputTokens: number
+  outputTokens: number,
+  /** undefined 沿用实时价格，null 表示本轮开始时价格未知。 */
+  frozen?: { input: number; output: number; exchangeRate: number } | null
 ): { costUSD: number; costRMB: number; pricingKnown: boolean } {
-  const pricing = resolvePricing(model)
+  const pricing = frozen === undefined ? resolvePricing(model) : frozen
   if (!pricing) {
     return { costUSD: 0, costRMB: 0, pricingKnown: false }
   }
 
-  const exchangeRate = getExchangeRate()
+  const exchangeRate = frozen?.exchangeRate ?? getExchangeRate()
 
   // 计算美元费用（每百万 Token 定价 / 1,000,000 * Token 数）
   const inputCost = (pricing.input / 1_000_000) * inputTokens

@@ -2,12 +2,15 @@
  * AI Provider 共享工具函数（仅浏览器：项目约束 Browser-only，不含 Node 代理分支）
  */
 
-import type { RateLimitError } from './types'
+import type { AIProviderType, RateLimitError } from './types'
+import { PROVIDER_IDENTITY_HEADER, providerIdentity } from '../runConfig/providerIdentity'
+import { isValidProviderId, normalizeCredentialBase } from '../shared/credentialScope'
 import {
   backoffDelay,
   classifyError,
   parseRetryAfterBody,
   RETRY_MAX_DELAY_MS,
+  throwIfAborted,
 } from './retry'
 
 // 检查是否在浏览器环境
@@ -21,8 +24,12 @@ export async function sleep(ms: number): Promise<void> {
 /** 代理请求所需的上下文：服务商 id 与它的 baseUrl（服务端据此注入 base 与凭据） */
 export interface ProxyTargetContext {
   providerId?: string
+  /** 来自该请求使用的配置。旧调用方没有传协议时，不能从当前 store 或 URL 猜测。 */
+  provider?: AIProviderType
   /** 服务商 baseUrl；用于把完整请求 URL 折算成相对 base 的端点路径 */
   apiBase?: string
+  /** 同步检查本轮是否仍允许派发。与实际 fetch 之间不能再有 await。 */
+  beforeFetch?: () => void
 }
 
 /**
@@ -56,6 +63,8 @@ export async function proxyFetch(
   context: ProxyTargetContext = {}
 ): Promise<Response> {
   if (!isBrowser) {
+    throwIfAborted(options.signal ?? undefined)
+    context.beforeFetch?.()
     return fetch(url, options)
   }
 
@@ -64,9 +73,16 @@ export async function proxyFetch(
   proxyUrl.searchParams.set('path', toEndpointPath(url, context.apiBase))
 
   const headers = new Headers(options.headers)
+  headers.delete(PROVIDER_IDENTITY_HEADER)
   if (context.providerId) headers.set('X-Provider-Id', context.providerId)
+  const { providerId, provider, apiBase } = context
+  if (isValidProviderId(providerId) && provider && provider !== 'ollama' && apiBase && normalizeCredentialBase(apiBase)) {
+    headers.set(PROVIDER_IDENTITY_HEADER, await providerIdentity({ providerId, provider, apiUrl: apiBase }))
+  }
   headers.set('X-Request-Origin', origin)
 
+  throwIfAborted(options.signal ?? undefined)
+  context.beforeFetch?.()
   return fetch(proxyUrl.toString(), {
     ...options,
     headers,

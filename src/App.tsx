@@ -26,6 +26,9 @@ const WebDAVFileBrowser = lazy(() =>
 const BatchQueuePanel = lazy(() =>
   import('@/components/project/BatchQueuePanel').then((m) => ({ default: m.BatchQueuePanel }))
 )
+const RunRecoveryEntry = lazy(() =>
+  import('@/components/runRecovery/RunRecoveryEntry').then(m => ({ default: m.RunRecoveryEntry }))
+)
 const ReaderWorkspace = lazy(() =>
   import('@/components/workspace/ReaderWorkspace').then((m) => ({ default: m.ReaderWorkspace }))
 )
@@ -44,7 +47,7 @@ const MobilePreviewSheet = lazy(() =>
  */
 function App() {
   const {
-    t, webdavConfig, aiModel, isMobile, book,
+    t, webdavConfig, aiModel, isMobile, book, handleResume,
     currentStepIndex, setCurrentStepIndex, configSection, setConfigSection,
     indexedOpen, readOnlyOpen, clearIndexedJump, hasOpenedWebDAVBrowser, showBackToTop,
     extractionChoice, handleStartProcessing, handleAbortToConfig, handleToggleView,
@@ -174,6 +177,8 @@ function App() {
           ) : null}
         </AppHeader>
         {!workspaceMode && statusBar}
+        {currentStepIndex === 1 && !processing && !openingPath && !autoOpening && !book.extractingChapters &&
+          <Suspense fallback={null}><RunRecoveryEntry onResume={handleResume} /></Suspense>}
 
         {/* 批量处理队列面板 */}
         <ErrorBoundary section={t('errorBoundary.batchQueue')}>

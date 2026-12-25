@@ -3,6 +3,7 @@
  * 开关开启、本书尚无冻结快照、种子章不在本次选章里 → 预估增加；已有冻结快照 → 不增加；关闭 → 与从前相同。
  * 重依赖全部 mock，用 1 token 的上限让每次都被拦下，读出 costBlock.estimate；不会进流水线、不花钱
  */
+import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { runBookPipeline, frozen } = vi.hoisted(() => ({ runBookPipeline: vi.fn(), frozen: { value: null as unknown } }))
@@ -24,6 +25,13 @@ vi.mock('../src/stores/configStore', () => ({
 vi.mock('../src/services/cloudCacheService', () => ({ cloudCacheService: {} }))
 vi.mock('../src/services/ai', () => ({ AIService: class {} }))
 vi.mock('../src/services/pipeline/bookPipeline', () => ({ runBookPipeline }))
+vi.mock('../src/services/pipeline/persistence', async original => ({
+  ...await original<typeof import('../src/services/pipeline/persistence')>(),
+  createLocalPipelineCache: async () => ({
+    getChapter: async () => null,
+    getBook: async (kind: string) => kind === 'book_context' ? frozen.value : null,
+  }),
+}))
 vi.mock('../src/services/pipeline/batchItem', () => ({
   batchMsg: (_k: string, d: string) => d,
   phaseMessage: () => '',
@@ -39,11 +47,13 @@ vi.mock('../src/services/pipeline/batchItem', () => ({
 }))
 
 import { BatchProcessingEngine } from '../src/services/batchProcessingEngine'
+import { captureRunConfig } from '@/services/runConfig'
+import { useConfigStore } from '@/stores/configStore'
 import { BOOK_CONTEXT_RULE_VERSION } from '../src/services/pipeline/bookContext'
 import type { BatchProcessingConfig, BatchQueueItem } from '../src/stores/batchQueueStore'
 
 // 只选第 5–8 章：种子章（第 1–3 章）不在选章里
-const item: BatchQueueItem = { id: '1', fileName: 'b.epub', filePath: '/b.epub', status: 'pending', progress: 0, selectedChapters: [5, 6, 7, 8] }
+const item: BatchQueueItem = { ...captureRunConfig(useConfigStore.getState()).binding, id: '1', fileName: 'b.epub', filePath: '/b.epub', status: 'pending', progress: 0, selectedChapters: [5, 6, 7, 8] }
 const config: BatchProcessingConfig = {
   sourcePath: '/',
   maxFiles: 0,

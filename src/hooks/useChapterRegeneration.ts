@@ -1,3 +1,4 @@
+import { reasons } from '@/services/failure/describe'
 import { fixedIO } from '@/services/cloudWrite/io'
 /**
  * 单章重生成 / 回退 / 只补跑失败章 / 书级步骤确认：状态与提示。流程在 services/regeneration/chapterActions。
@@ -8,7 +9,7 @@ import { fixedIO } from '@/services/cloudWrite/io'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { AIService } from '@/services/ai'
+import { captureRunConfig, type RunConfig } from '@/services/runConfig'
 import { useConfigStore } from '@/stores/configStore'
 import { useReadingPurposeStore } from '@/stores/readingPurposeStore'
 import { useNotesStore } from '@/notes/notesStore'
@@ -19,13 +20,13 @@ import { mappingFor, resolveSourceChapters } from '@/services/source/mapping'
 import { bookKeyOf, syncContextFor } from '@/services/artifacts'
 import { canHash, nameBookId } from '@/services/pipeline/cacheKeys'
 import { estimateRun, type RunEstimate } from '@/services/runEstimate'
-import { createUsageHandler } from '@/services/usage/recorder'
+import { createStepAI, watchStepSettings } from './stepRun'
 import { clampConcurrency } from '@/utils/async'
-import { promptChapters, usableOrEmpty } from '@/utils/chapterResults'
+import { chaptersComplete, missingBookStep, promptChapters, usableOrEmpty } from '@/utils/chapterResults'
 import { isAbortError, type GenerationCounter } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
 import type { BookStepKind } from './useBookSteps'
-import { pipelineModelId, findFailedTargets } from '@/services/regeneration/regenerate'
+import { pipelineModelId, findFailedTargets, skipSeedsForRetry } from '@/services/regeneration/regenerate'
 import { emptyRevisionBook, revisionDeps, sourceHashOf, unpinChapter, type ChapterRevision, type RevisionBook } from '@/services/regeneration/revisionStore'
 import { pullRevisions, saveAndPushRevisions } from '@/services/regeneration/revisionSync'
 import { regenerateChapterAction, retryFailedAction, rollbackChapterAction, type ActionContext, type ActionResult } from '@/services/regeneration/chapterActions'
@@ -39,7 +40,7 @@ export type RegenBlock = 'processing' | 'busy' | 'loading' | 'unavailable' | 'un
 export type RegenDialog =
   | { type: 'chapter'; chapterId: string }
   | { type: 'compare'; chapterId: string }
-  | { type: 'failed' }
+  | { type: 'failed'; resume?: boolean }
   | { type: 'step'; kind: BookStepKind }
 
 export interface ChapterRegenInfo {
@@ -139,10 +140,14 @@ export function useChapterRegeneration(deps: Deps) {
     () => (sourceState.status === 'ready' ? findFailedTargets(chapters, sources, mappings, deps.expectedTotal) : []),
     [chapters, sources, mappings, sourceState.status, deps.expectedTotal]
   )
+  const resumeTargets = useMemo(
+    () => sourceState.status === 'ready' ? findFailedTargets(chapters, sources, mappings, deps.expectedTotal, true) : [],
+    [chapters, sources, mappings, sourceState.status, deps.expectedTotal]
+  )
+  const targets = dialog?.type === 'failed' && dialog.resume ? resumeTargets : failedTargets
   /** 本机章节缓存上下文：动作与补跑预估共用，保证预估查的就是补跑会用的键 */
-  const resolveCacheCtx = useCallback(async (): Promise<LocalCacheContext | null> => {
-    const { aiConfig, processingOptions, promptConfig } = useConfigStore.getState()
-    const cloudKey = resolveUploadKey(null)
+  const resolveCacheCtx = useCallback(async (run: RunConfig, cloudKey: string | null): Promise<LocalCacheContext | null> => {
+    const { aiConfig, processingOptions, promptConfig, customPrompt, readingPurpose } = run
     const bookId = (await getBookId()) ?? (cloudKey && canHash() ? await nameBookId(cloudKey) : null)
     if (!bookId) return null
     return {
@@ -151,11 +156,11 @@ export function useChapterRegeneration(deps: Deps) {
       bookType: processingOptions.bookType,
       outputLanguage: processingOptions.outputLanguage,
       customPrompt,
-      readingPurpose: useReadingPurposeStore.getState().activePurpose,
+      readingPurpose,
       promptConfig,
       ...(processingOptions.bookContextSnapshot === true ? { bookContext: true } : {}),
     }
-  }, [getBookId, resolveUploadKey, customPrompt])
+  }, [getBookId])
 
   // 补跑预估：书级快照开启且尚未冻结时，补跑会先跑种子章——不在补跑范围、本机缓存也没有的种子章计入。
   // 先给不低估的保守值（种子章都算），查完本机缓存再收紧；关闭时与从前的 estimateRun 相同
@@ -163,16 +168,23 @@ export function useChapterRegeneration(deps: Deps) {
   const contextLang = useConfigStore((s) => s.processingOptions.outputLanguage)
   const [failedEstimate, setFailedEstimate] = useState<RunEstimate | null>(null)
   useEffect(() => {
-    if (!failedTargets.length) {
+    if (!targets.length) {
       setFailedEstimate(null)
       return
     }
-    const selected = failedTargets.map((f) => f.source)
+    const selected = targets.map((f) => f.source)
     const book = contextOn && bookSummary ? bookContextFrom(bookSummary.title, bookSummary.author, sources, contextLang) : null
+    if (book) {
+      const skip = skipSeedsForRetry(book, chapters, mappings, selected)
+      book.seeds = book.seeds.filter(s => !skip.has(s.id))
+    }
     setFailedEstimate(estimateSelection(selected, model, book))
     if (!book) return
     let live = true
-    void resolveCacheCtx()
+    const run = captureRunConfig(useConfigStore.getState(), {
+      customPrompt, readingPurpose: useReadingPurposeStore.getState().activePurpose,
+    })
+    void resolveCacheCtx(run, resolveUploadKey(null))
       .then((c) => (c ? createLocalPipelineCache(c) : null))
       .then((cache) => estimateWithSeedCache(selected, model, book, cache))
       .then((e) => live && setFailedEstimate(e))
@@ -180,7 +192,7 @@ export function useChapterRegeneration(deps: Deps) {
     return () => {
       live = false
     }
-  }, [failedTargets, model, contextOn, contextLang, bookSummary, sources, resolveCacheCtx])
+  }, [targets, chapters, mappings, model, contextOn, contextLang, bookSummary, sources, resolveCacheCtx, resolveUploadKey, customPrompt])
 
   const stepEstimate = useCallback(
     (kind: BookStepKind): RunEstimate => {
@@ -195,22 +207,23 @@ export function useChapterRegeneration(deps: Deps) {
   const buildContext = useCallback(
     async (signal: AbortSignal, isCurrent: () => boolean): Promise<ActionContext | null> => {
       if (!bookSummary || !bookKey) return null
-      const { aiConfig, aiServiceOptions, processingOptions, promptConfig } = useConfigStore.getState()
+      const state = useConfigStore.getState()
+      const run = captureRunConfig(state, { customPrompt, readingPurpose: useReadingPurposeStore.getState().activePurpose })
+      const { aiConfig, processingOptions, promptConfig, readingPurpose } = run
       const cloudKey = resolveUploadKey(null)
+      const uploadKey = state.webdavConfig.enabled ? cloudKey : null
       const writebackIO = fixedIO()
       const artifacts = syncContextFor(bookKey)
-      const cacheCtx = await resolveCacheCtx()
-      const readingPurpose = useReadingPurposeStore.getState().activePurpose
+      const cacheCtx = await resolveCacheCtx(run, cloudKey)
       const settings = {
         model: aiConfig.model,
         bookType: processingOptions.bookType,
         outputLanguage: processingOptions.outputLanguage,
-        customPrompt,
+        customPrompt: run.customPrompt,
         readingPurpose,
         promptConfig,
         concurrency: clampConcurrency(processingOptions.chapterConcurrency ?? 3),
       }
-      const usageBook = { title: bookSummary.title, author: bookSummary.author }
       // 书级上下文快照：与整书处理同一份输入；流水线读冻结记录（单章重生成没有冻结时记失败占位，补跑会先冻结）
       return {
         ...(processingOptions.bookContextSnapshot === true ? { bookContext: bookContextFrom(bookSummary.title, bookSummary.author, sources, processingOptions.outputLanguage) } : {}),
@@ -219,10 +232,10 @@ export function useChapterRegeneration(deps: Deps) {
         sources,
         mappings,
         revisions,
-        ai: new AIService(aiConfig, () => useConfigStore.getState().promptConfig, { ...aiServiceOptions, onUsage: createUsageHandler(() => usageBook, isCurrent) }),
+        ai: createStepAI(run, bookSummary, isCurrent),
         cacheCtx,
         settings,
-        cloudKey: useConfigStore.getState().webdavConfig.enabled ? cloudKey : null,
+        cloudKey: uploadKey,
         artifacts, writebackIO,
         signal,
       }
@@ -232,7 +245,7 @@ export function useChapterRegeneration(deps: Deps) {
 
   /** 跑一个动作：同一时间只跑一个；换书后丢弃结果；结果写回界面并给出提示 */
   const execute = useCallback(
-    async (label: string, action: (ctx: ActionContext) => Promise<ActionResult | null>, lostFor?: string) => {
+    async (label: string, action: (ctx: ActionContext) => Promise<ActionResult | null>, lostFor?: string, rollbackOnly = false) => {
       if (running) return
       const generation = generationRef.current.current
       const isCurrent = () => generationRef.current.isCurrent(generation)
@@ -241,6 +254,7 @@ export function useChapterRegeneration(deps: Deps) {
       setRunning(label)
       setDialog(null)
       const toastId = toast.loading(t('regen.running'))
+      const stopWatching = rollbackOnly ? undefined : watchStepSettings()
       try {
         const ctx = await buildContext(controller.signal, isCurrent)
         const result = ctx ? await action(ctx) : null
@@ -251,7 +265,11 @@ export function useChapterRegeneration(deps: Deps) {
         if (unchanged) return toast.error(t('regen.failed'), { id: toastId })
         setBookSummary((prev) => (prev && bookKeyOf(prev) === ctx!.bookKey ? result.book : prev))
         setLocalOnly(result.cloud === 'localOnly')
-        toast.success(t('regen.done'), { id: toastId })
+        const missing = label === 'failed' && chaptersComplete(result.book.chapters, deps.expectedTotal) && missingBookStep(result.book)
+        if (missing) toast.info(missing === 'connections' ? '章节已补齐，请继续生成关联分析。' : '章节已补齐，请继续生成全书综述。', { id: toastId })
+        else if (label === 'failed' && result.book.stopReason) toast.warning(reasons[result.book.stopReason], { id: toastId })
+        else if (label === 'failed' && result.book.chapters.some(c => c.failure)) toast.warning(t('regen.failed'), { id: toastId })
+        else toast.success(t('regen.done'), { id: toastId })
         if (result.cloud === 'localOnly') toast.warning(t('regen.localOnly'))
         // 总结已上云，但来源旁路 / 上一版信封没写上：如实说明，不说成「只在本机」
         if (result.cloud === 'partial') toast.warning(t('regen.partialSync'))
@@ -264,11 +282,12 @@ export function useChapterRegeneration(deps: Deps) {
         if (isAbortError(e)) toast.info(t('regen.cancelled'), { id: toastId })
         else toast.error(`${t('regen.failed')}: ${e instanceof Error ? e.message : String(e)}`, { id: toastId })
       } finally {
+        stopWatching?.()
         if (abortRef.current === controller) abortRef.current = null
         setRunning(null)
       }
     },
-    [running, generationRef, buildContext, setBookSummary, t]
+    [running, generationRef, buildContext, setBookSummary, t, deps.expectedTotal]
   )
 
   const regenerate = useCallback(
@@ -285,12 +304,15 @@ export function useChapterRegeneration(deps: Deps) {
     [execute]
   )
   const rollback = useCallback(
-    (chapterId: string) => execute(chapterId, (ctx) => rollbackChapterAction(ctx, chapterId), chapterId),
+    (chapterId: string) => execute(chapterId, (ctx) => rollbackChapterAction(ctx, chapterId), chapterId, true),
     [execute]
   )
   const retryFailed = useCallback(
-    () => execute('failed', (ctx) => retryFailedAction(ctx, deps.expectedTotal)),
-    [execute, deps.expectedTotal]
+    async (resume = false) => {
+      if (bookSummary?.endedWithLimit && !window.confirm('原任务已结束，本次补跑将另行计费，不沿用原费用上限。要限制费用请返回选章页重新设置。仍要补跑吗？')) return
+      return execute('failed', (ctx) => retryFailedAction(ctx, deps.expectedTotal, resume))
+    },
+    [execute, deps.expectedTotal, bookSummary?.endedWithLimit]
   )
   const cancel = useCallback(() => abortRef.current?.abort(), [])
 
@@ -330,7 +352,11 @@ export function useChapterRegeneration(deps: Deps) {
     setDialog,
     running,
     localOnly,
+    chapters,
+    stopReason: bookSummary?.stopReason,
+    missingStep: bookSummary ? missingBookStep(bookSummary) : null,
     failedCount: failedTargets.length,
+    resumeCount: resumeTargets.length,
     failedEstimate,
     info,
     stepEstimate,

@@ -56,6 +56,13 @@ function openai(opts: { maxRetries?: number; baseRetryDelay?: number; onTokenUsa
   return new OpenAIProvider(baseConfig, { maxRetries: 3, baseRetryDelay: 1, ...opts })
 }
 
+// Web Crypto 的 digest 由真实事件循环完成。保持假时钟静止，等第一次响应确实登记了冷却再计时。
+async function waitForCooldown(ms: number) {
+  await vi.waitFor(() => {
+    expect(getProviderCooldownRemaining(`openai|${baseConfig.apiUrl}`)).toBe(ms)
+  }, { interval: 0, timeout: 5000 })
+}
+
 describe('OpenAIProvider', () => {
   it('system prompt 只放 system 消息；经同源代理并传 signal；统计 token', async () => {
     fetchMock.mockResolvedValue(okChat('OK'))
@@ -127,7 +134,7 @@ describe('OpenAIProvider', () => {
       .mockImplementation(async () => okChat('ok'))
 
     const first = openai().generateContent({ prompt: 'a' })
-    await vi.advanceTimersByTimeAsync(0)
+    await waitForCooldown(3000)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(getProviderCooldownRemaining(`openai|${baseConfig.apiUrl}`)).toBeGreaterThan(2000)
 
@@ -148,10 +155,12 @@ describe('OpenAIProvider', () => {
       .mockResolvedValueOnce(textResponse('{"error":{"retry_after":2}}', 429))
       .mockImplementation(async () => okChat('ok'))
     const p = openai({ baseRetryDelay: 60_000 }).generateContent({ prompt: 'a' })
+    await waitForCooldown(2000)
     await vi.advanceTimersByTimeAsync(1900)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(200)
     await expect(p).resolves.toMatchObject({ content: 'ok' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it('重试等待中 abort 立即抛 AbortError', async () => {

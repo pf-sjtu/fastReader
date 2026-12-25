@@ -116,11 +116,13 @@ describe('单章重生成：只为这一章付费', () => {
     const book: BookSummary = { title: '合成书', author: '某人', chapters: r1.chapters, connections: '', overallSummary: '' }
     const id = sources[1].id
 
-    const a = countingAI()
+    // 并发首轮中第二章也可能第一个生成，不能只靠调用序号区分新旧版本。
+    const a = countingAI('带指示的重写')
     const withHint = (await regenerateChapterAction(actionCtx(book, a.ai), id, '  更详细 '))!
     expect(a.calls).toHaveLength(1)
     expect(a.calls[0].extra).toContain('更详细')
     expect(withHint.book.chapters[1].provenance?.instruction).toBe('更详细')
+    expect(withHint.book.chapters[1].summary).not.toBe(book.chapters[1].summary)
 
     const b = countingAI()
     const back = (await rollbackChapterAction(actionCtx(withHint.book, b.ai, withHint.revisions), id))!

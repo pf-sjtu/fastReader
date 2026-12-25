@@ -38,7 +38,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
   const [isOpen, setIsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'config' | 'queue'>('config')
   const [options, setOptions] = useState<BatchOptions>({ maxFiles: 0, skipProcessed: true, order: 'sequential', costLimit: 0, bookContext: false })
-  const selection = useBatchFileSelection(isOpen)
+  const selection = useBatchFileSelection(isOpen && activeTab === 'config')
   const { selectedFiles, currentPath } = selection
   const selectedCount = options.maxFiles > 0 ? Math.min(options.maxFiles, selectedFiles.length) : selectedFiles.length
 
@@ -49,7 +49,9 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
     }
     if (!controls.checkMode()) return
 
-    addToQueue(selectedFiles.map((file) => ({ fileName: file.basename, filePath: file.filename })), {
+    addToQueue(selectedFiles.map((file) => ({
+      fileName: file.basename, filePath: file.filename, fileSize: file.size, sourceTarget: selection.sourceTarget,
+    })), {
       sourcePath: currentPath,
       maxFiles: options.maxFiles,
       skipProcessed: options.skipProcessed,
@@ -122,7 +124,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
           {activeTab === 'config' ? (
             <BatchFileTab selection={selection} options={options} onOptionsChange={(p) => setOptions((o) => ({ ...o, ...p }))} />
           ) : (
-            <BatchQueueTab onClearQueue={controls.clear} onRetryItem={controls.retry} onRaiseCostLimit={controls.raiseCostLimit} />
+            <BatchQueueTab onClearQueue={controls.clear} onRetryItem={controls.retry} onRaiseCostLimit={controls.raiseCostLimit} onConfirmConfig={controls.confirmConfig} />
           )}
         </div>
 

@@ -111,6 +111,9 @@ git push -u origin HEAD
 - **MindMap**: mind-elixir
 
 ## Key Patterns
+- 单书运行由 `useProcessingRun` 组合 `services/singleRun.ts`。整轮请求、模板、缓存键和来源使用 `captureRunConfig` 冻结的配置，密钥仍由服务端注入。批量必须在列目录前核对来源与入队配置，禁止把已有来源绑定到新目标。
+- `RunControl` 负责停止新请求，保留在途结果。新 provider 每次实际发送均走 `sendGeneration`（含参数降级），预算按尝试号先预留并保存、后结算。总量不拆分，预留扣减不记入用量账本。预估读缓存不得更新 LRU 或迁移旧键。
+- `services/runRecovery/` 只在本机记录最近一项，原文件完整摘要与章节缓存键分离。核对阶段禁调模型，用户确认后持有任务锁直至处理和结算结束，按任务 id 更新与清除。回归见 `tests/singleRun.test.ts`、`tests/runRecovery/`、`tests/runBudget/`。
 - Service layer (`services/`) handles business logic；单书与批量共用 `services/pipeline/bookPipeline.ts`
 - `useBookProcessing` 只做组合，逻辑在 `useBookFile` / `useProcessingRun` / `useKeyCharts` / `useReaderPanel`
 - **共享状态**：每类数据对应一个分区（`ai|processing|webdav|prompts|history|batch|usage|collections`），子 store 用 `registerSection()` 绑定；

@@ -1,5 +1,5 @@
 import type { ProcessingMetadata } from './metadataHeader'
-import { isFailedText, isPlaceholderText } from '../utils/resultStatus'
+import { isFailedText, isPlaceholderText, isUnprocessedText, writtenChapter, RESULT_PREFIX } from '../utils/resultStatus'
 import { scanUnifiedMarkdown } from './unifiedMdScan'
 import {
   addMetadataToContent,
@@ -72,13 +72,13 @@ export function formatUnifiedMarkdown(
 ): string {
   const lines: string[] = []
 
-  // 失败 / 跳过占位不写入云端：只保留可用章节；有失败内容时元数据标记 isPartial，
+  // 仅保留可安全恢复的状态占位。缺失章节与未处理分开记录，均标记 isPartial，
   // 读取方据此不把它当完整缓存（单书 autoSync 与批量引擎都经过这里）
-  const chapters = data.chapters.filter((ch) => !isPlaceholderText(ch.summary))
+  const chapters = data.chapters.filter((ch) => writtenChapter(ch.summary))
   const overallSummary = isPlaceholderText(data.overallSummary) ? '' : data.overallSummary
   const connections = isPlaceholderText(data.connections) ? '' : data.connections
   const hasFailure =
-    data.chapters.some((ch) => isFailedText(ch.summary)) ||
+    data.chapters.some((ch) => isFailedText(ch.summary) || isUnprocessedText(ch.summary)) ||
     isFailedText(data.overallSummary) ||
     isFailedText(data.connections)
   data = { ...data, chapters, overallSummary, connections }
@@ -145,7 +145,7 @@ export function formatUnifiedMarkdown(
 
       lines.push(`### ${chapterTitle}`)
       lines.push('')
-      lines.push(chapter.summary || '（暂无总结）')
+      lines.push(isUnprocessedText(chapter.summary) ? RESULT_PREFIX.unprocessed : chapter.summary || '（暂无总结）')
       lines.push('')
     })
   }

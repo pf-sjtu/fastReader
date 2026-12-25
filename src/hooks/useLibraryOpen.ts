@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { webdavService } from '@/services/webdavService'
+import { currentDavTarget, downloadSource } from '@/services/runRecovery/open'
+import type { OpenFileOptions } from '@/services/runRecovery/execution'
 import { unreachableLabel } from '@/components/library/labels'
 import { baseName } from '@/services/library/libraryIndex'
 import { useLibraryStore } from '@/services/library/libraryStore'
@@ -16,14 +18,14 @@ interface Params {
   file: File | null
   cloudCacheContent: string | null | undefined
   isCheckingCloudCache: boolean
-  handleWebDAVFileSelect: (file: File, opts?: { cacheOnlyToc?: boolean }) => Promise<void>
+  handleWebDAVFileSelect: (file: File, opts?: OpenFileOptions) => Promise<void>
   /** 加载云端缓存并进入阅读工作台 */
   handleLoadFromCloudCache: () => void
   /**
    * 已精读的书：先从云端缓存直接进结果（不下载 epub），随后在后台把 epub 补上。
    * 返回 false 表示「没有可用缓存」，调用方应走常规流程（下载 + 处理）。
    */
-  openCachedResults?: (fileName: string, opts: { sourcePath: string; title?: string; readOnly?: boolean }) => Promise<boolean>
+  openCachedResults?: (fileName: string, opts: { sourcePath: string; target: string; title?: string; readOnly?: boolean }) => Promise<boolean>
 }
 
 /**
@@ -51,6 +53,7 @@ export function useLibraryOpen({
 
   const openBook = useCallback(
     async (shelfEntry: LibraryEntry, opts?: { readOnly?: boolean }) => {
+      const target = currentDavTarget()
       setOpeningPath(shelfEntry.path)
       const progress = useOpenProgress.getState()
       progress.start(shelfEntry.path, shelfEntry.title)
@@ -71,6 +74,10 @@ export function useLibraryOpen({
       try {
         // 书架上的虚拟条目只有云端资料：先去 WebDAV 找到真实文件（这是第一次真正用到 WebDAV）
         const resolved = await resolveEntry(shelfEntry)
+        if (target !== currentDavTarget()) {
+          toast.error('WebDAV 同步目标已更改，请重新选书。')
+          return
+        }
         if (resolved.kind === 'unreachable') {
           toast.error(unreachableLabel(t, resolved.reason))
           return
@@ -86,7 +93,7 @@ export function useLibraryOpen({
         // 已精读的书（云端有缓存）：**先直接进结果**，epub 在后台补上。
         // 用户点开就能看到总结与图表，不必等大文件下载完；「原文」页签随后自己可用。
         if (entry.status === 'done' && openCachedResults) {
-          const cached = await openCachedResults(name, { sourcePath: entry.path, title: entry.title, readOnly: opts?.readOnly })
+          const cached = await openCachedResults(name, { sourcePath: entry.path, target, title: entry.title, readOnly: opts?.readOnly })
           if (cached) {
             void markOpened(entry)
             progress.clear()
@@ -109,7 +116,7 @@ export function useLibraryOpen({
             showToast()
           }
         }, 1000)
-        const r = await webdavService.downloadFileAsFile(entry.path, name, {
+        const r = await downloadSource(entry.path, name, target, {
           signal: ac.signal,
           expectedSize: entry.size > 0 ? entry.size : undefined,
           onProgress: (p) => {
@@ -126,6 +133,10 @@ export function useLibraryOpen({
           toast.info(t('library.download.cancelled'))
           return
         }
+        if (!r) {
+          toast.error('WebDAV 同步目标已更改，请重新选书。')
+          return
+        }
         if (!r.success || !r.data) {
           // 区分「文件确实没了」和「网络 / 权限问题」：只有前者才提示删除 metadata，后者绝不能动数据
           if ((await webdavService.existsStatus(entry.path).catch(() => 'unknown')) === 'missing') askRemove(entry)
@@ -137,7 +148,7 @@ export function useLibraryOpen({
         const picked = r.data.name
         setAutoLoad(entry.status === 'done' ? { name: picked, ready: false } : null)
         try {
-          await handleWebDAVFileSelect(r.data, opts?.readOnly ? { cacheOnlyToc: true } : undefined)
+          await handleWebDAVFileSelect(r.data, { cacheOnlyToc: opts?.readOnly, dav: { path: entry.path, target } })
         } catch (e) {
           // 选文件流程抛错：不能让「正在打开」骨架屏一直挂着
           setAutoLoad((cur) => (cur?.name === picked ? null : cur))

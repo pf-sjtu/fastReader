@@ -54,6 +54,35 @@ describe('批量队列执行（batchQueueRunner）', () => {
     fetchStatus.mockResolvedValue({ status: 'ok', names: new Set<string>() })
   })
 
+  it.each(['启动', '重试', '刷新', '获取缓存名单期间'])('%s切换来源，同路径另一份书不会被处理', async (phase) => {
+    enqueue('same.epub')
+    const s = useBatchQueueStore.getState()
+    const original = useConfigStore.getState().webdavConfig.syncPath
+    const change = () => useConfigStore.getState().setWebDAVSyncPath('/other')
+    try {
+      if (phase === '获取缓存名单期间') {
+        fetchStatus.mockImplementationOnce(async () => {
+          change()
+          return { status: 'ok', names: new Set() }
+        })
+      } else change()
+      if (phase === '重试') {
+        s.markItemFailed(s.queue[0].id, 'error')
+        s.retryItem(s.queue[0].id)
+      }
+      if (phase === '刷新') useBatchQueueStore.setState(restoreBatchQueue(JSON.parse(JSON.stringify({ queue: s.queue })), s))
+      s.startProcessing()
+      await runBatchQueue({ current: null })
+      expect(useBatchQueueStore.getState()).toMatchObject({
+        isPaused: true, queue: [{ sourceTarget: s.queue[0].sourceTarget, status: 'pending' }],
+      })
+      expect(fetchStatus).toHaveBeenCalledTimes(phase === '获取缓存名单期间' ? 1 : 0)
+      expect(processItem).not.toHaveBeenCalled()
+    } finally {
+      useConfigStore.getState().setWebDAVSyncPath(original)
+    }
+  })
+
   it('逐本处理全部 pending 项，完成 toast 读取最新 stats（而非闭包旧值）', async () => {
     enqueue('a.epub', 'b.epub', 'c.epub')
     processItem
@@ -108,11 +137,21 @@ describe('批量队列执行（batchQueueRunner）', () => {
     processItem.mockResolvedValueOnce({ success: true, skipped: true, fileName: 'a.epub', error: '已跳过（已有缓存）' })
     useBatchQueueStore.getState().startProcessing()
 
-    await runBatchQueue({ current: names })
+    await runBatchQueue({ current: names, sourceTarget: useBatchQueueStore.getState().queue[0].sourceTarget })
 
     expect(fetchStatus).not.toHaveBeenCalled()
     expect(processItem.mock.calls[0][2]).toBe(names)
     expect(useBatchQueueStore.getState().queue[0].status).toBe('skipped')
+  })
+
+  it('接管时缓存集合来自另一个目录，按本项目标重新查询', async () => {
+    enqueue('a.epub')
+    const stale = new Set(['a-完整摘要.md'])
+    processItem.mockResolvedValueOnce(ok('a.epub'))
+    useBatchQueueStore.getState().startProcessing()
+    await runBatchQueue({ current: stale, sourceTarget: 'other' })
+    expect(fetchStatus).toHaveBeenCalledOnce()
+    expect(processItem.mock.calls[0][2]).not.toBe(stale)
   })
 
   it('暂停后循环在当前项结束时退出，剩余项保持 pending', async () => {
@@ -177,6 +216,29 @@ describe('批量队列执行（batchQueueRunner）', () => {
     expect(fetchStatus).not.toHaveBeenCalled()
     expect(processItem).toHaveBeenNthCalledWith(1, expect.objectContaining({ fileName: 'a.epub' }), summary, undefined)
     expect(processItem).toHaveBeenNthCalledWith(2, expect.objectContaining({ fileName: 'b.epub' }), mindmap, undefined)
+  })
+
+  it('整轮停派时队列暂停，刷新接管仍为部分完成，继续前不自动付费', async () => {
+    enqueue('a.epub', 'b.epub')
+    processItem.mockResolvedValueOnce({
+      ...ok('a.epub'), stopReason: 'key',
+      metadata: { ...ok('a.epub').metadata, processedChapters: 1, failedChapters: 1, unprocessedChapters: 1, isPartial: true },
+    })
+    useBatchQueueStore.getState().startProcessing()
+    await runBatchQueue({ current: null })
+    const current = useBatchQueueStore.getState()
+    expect(current.isPaused).toBe(true)
+    expect(processItem).toHaveBeenCalledTimes(1)
+    const saved = JSON.parse(JSON.stringify({ queue: current.queue, isPaused: current.isPaused }))
+    resetStore()
+    useBatchQueueStore.setState(restoreBatchQueue(saved, useBatchQueueStore.getState()))
+    await runBatchQueue({ current: null })
+    const restored = useBatchQueueStore.getState()
+    expect(processItem).toHaveBeenCalledTimes(1)
+    expect(restored.queue.map(i => i.status)).toEqual(['completed', 'pending'])
+    expect(restored.queue[0].metadata).toMatchObject({ isPartial: true, unprocessedChapters: 1 })
+    restored.retryItem(restored.queue[0].id)
+    expect(useBatchQueueStore.getState().queue[0].status).toBe('pending')
   })
 
   it('反馈实际失败章节数，并在重试完成后更新统计', async () => {

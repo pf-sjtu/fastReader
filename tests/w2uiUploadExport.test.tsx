@@ -11,7 +11,7 @@ const { existsStatus, uploadFile, uploadChartsJson, uploadMetaJson, toastFn } = 
   uploadChartsJson: vi.fn(),
   // 已处理章带原文标识 → 总会写 .meta.json
   uploadMetaJson: vi.fn(async () => ({ success: true })),
-  toastFn: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
+  toastFn: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), dismiss: vi.fn() }),
 }))
 vi.mock('../src/services/webdavService', () => ({
   webdavService: {
@@ -19,7 +19,7 @@ vi.mock('../src/services/webdavService', () => ({
       expect(opts.target).toHaveLength(64)
       if (!path.endsWith('.md')) return { success: false, status: 404 }
       const state = await existsStatus(path)
-      return state === 'exists' ? { success: true, etag: '"one"', data: '# Book' } : { success: false, status: state === 'missing' ? 404 : 500 }
+      return state === 'exists' ? { success: true, etag: '"one"', data: uploadFile.mock.calls.at(-1)?.[1] ?? '# Book' } : { success: false, status: state === 'missing' ? 404 : 500 }
     }, putFileContents: async (path: string, text: string, overwrite: boolean, tag: string, target: string) => {
       expect(target).toHaveLength(64)
       if (path.endsWith('.md')) return uploadFile(path, text, overwrite, tag)
@@ -33,6 +33,7 @@ vi.mock('../src/services/cloudCacheService', () => ({
 vi.mock('sonner', () => ({ toast: toastFn }))
 
 import { UploadToWebDAVButton } from '../src/components/UploadToWebDAVButton'
+import { parseUnifiedMarkdown } from '@/services/metadataFormatter'
 import { ConfigExportImport } from '../src/components/ConfigExportImport'
 import { useConfigStore } from '../src/stores/configStore'
 import { useAIConfigStore } from '../src/stores/ai-config'
@@ -43,7 +44,7 @@ const summary = (charts: unknown = null) =>
   ({
     title: '书',
     author: '作者',
-    chapters: [{ id: 'c1', title: '一', content: '原文', summary: '摘要' }],
+    chapters: [{ id: 'c1', title: '一', content: '原文', summary: '摘要', processed: true }],
     connections: '关联',
     overallSummary: '总结',
     charts,
@@ -65,6 +66,25 @@ afterEach(() => {
 })
 
 describe('UploadToWebDAVButton', () => {
+  it.each<[string, Partial<BookSummary>, boolean]>([
+    ['停派', { stopReason: 'budget' }, true],
+    ['缺关联', { connections: '' }, true],
+    ['缺综述', { overallSummary: '' }, true],
+    ['章节未完成', { chapters: [{ ...summary().chapters[0], processed: false }] }, true],
+    ['仅缺图表的旧书', {}, false],
+  ])('手动上传 %s，按实际完整性标记摘要且不上传恢复记录 id', async (_, overrides, partial) => {
+    existsStatus.mockResolvedValueOnce('missing').mockResolvedValueOnce('missing').mockResolvedValue('exists')
+    uploadFile.mockResolvedValue({ success: true })
+    const book = { ...summary(), runRecordId: 'local-record-id', ...overrides }
+    m = mount(<UploadToWebDAVButton bookSummary={book} file={file} />)
+    await flush()
+    click(findButton(t('upload.upload')))
+    await waitFor(() => expect(toastFn.success).toHaveBeenCalledOnce())
+    const md = uploadFile.mock.calls[0][1]
+    expect(!!parseUnifiedMarkdown(md).metadata?.isPartial).toBe(partial)
+    expect(md).not.toContain('local-record-id')
+  })
+
   it('WebDAV 未启用时不渲染', () => {
     useConfigStore.getState().setWebDAVEnabled(false)
     m = mount(<><CloudWriteDialog /><UploadToWebDAVButton bookSummary={summary()} file={file} /></>)
@@ -97,37 +117,56 @@ describe('UploadToWebDAVButton', () => {
     m = mount(<><CloudWriteDialog /><UploadToWebDAVButton bookSummary={summary()} file={file} /></>)
     await flush()
     click(findButton(t('upload.upload')))
-    await waitFor(() => expect(toastFn.error).toHaveBeenCalledWith(t('upload.existsUnknown')))
+    await waitFor(() => expect(toastFn.warning).toHaveBeenCalledWith(expect.any(String),
+      expect.objectContaining({ description: expect.stringContaining('摘要 失败'), action: expect.objectContaining({ label: '重试同步' }) })))
     expect(uploadFile).not.toHaveBeenCalled()
   })
 
-  it('上传带图表；上传后校验缺失 → 报错；校验未知 → 警告', async () => {
-    existsStatus.mockResolvedValue('missing')
+  it('图表失败提示逐文件状态，重试只补图表与未传的章节资料', async () => {
+    existsStatus.mockResolvedValueOnce('missing').mockResolvedValueOnce('missing').mockResolvedValue('exists')
     uploadFile.mockResolvedValue({ success: true })
-    uploadChartsJson.mockResolvedValue({ success: false, error: 'x' })
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    uploadChartsJson.mockResolvedValueOnce({ success: false }).mockResolvedValue({ success: true })
     m = mount(<UploadToWebDAVButton bookSummary={summary({ nodes: [] })} file={file} />)
     await flush()
     click(findButton(t('upload.upload')))
-    await waitFor(() =>
-      expect(toastFn.error).toHaveBeenCalledWith(t('upload.failedWithError', { error: t('upload.verifyMissing') }))
-    )
+    await waitFor(() => expect(toastFn.warning).toHaveBeenCalledOnce())
+    const notice = toastFn.warning.mock.calls[0][1]
+    expect(notice.description).toContain('摘要 成功 · 图表 失败 · 章节资料 未写')
+    expect(toastFn.success).not.toHaveBeenCalled()
+    expect(uploadMetaJson).not.toHaveBeenCalled()
+    expect(notice.action.label).toBe('重试同步')
+    notice.action.onClick()
+    await waitFor(() => expect(toastFn.success).toHaveBeenCalledWith('云端同步成功'))
+    expect(uploadFile).toHaveBeenCalledOnce()
+    expect(uploadChartsJson).toHaveBeenCalledTimes(2)
+    expect(uploadMetaJson).toHaveBeenCalledOnce()
+  })
 
-    existsStatus.mockReset()
-    existsStatus.mockResolvedValueOnce('missing').mockResolvedValue('unknown')
+  it.each(['missing', 'unknown'])('旁路成功后校验 %s，分别报错与警告', async status => {
+    existsStatus.mockResolvedValueOnce('missing').mockResolvedValueOnce('missing')
+      .mockResolvedValueOnce('exists').mockResolvedValue(status)
+    uploadFile.mockResolvedValue({ success: true })
+    m = mount(<UploadToWebDAVButton bookSummary={summary()} file={file} />)
+    await flush()
     click(findButton(t('upload.upload')))
-    await waitFor(() => expect(toastFn.warning).toHaveBeenCalledWith(t('upload.verifyUnknown')))
-    await waitFor(() =>
-      expect(toastFn.success).toHaveBeenCalledWith(t('upload.success', { fileName: 'Book-完整摘要.md', note: t('upload.chartsFailed') }))
-    )
+    if (status === 'missing') {
+      await waitFor(() => expect(toastFn.error).toHaveBeenCalledWith(t('upload.failedWithError', { error: t('upload.verifyMissing') })))
+      expect(toastFn.success).not.toHaveBeenCalled()
+    } else {
+      await waitFor(() => expect(toastFn.warning).toHaveBeenCalledWith(t('upload.verifyUnknown')))
+      expect(toastFn.success).toHaveBeenCalledOnce()
+    }
+  })
 
-    uploadFile.mockResolvedValueOnce({ success: false })
+  it('摘要上传失败提供重试入口', async () => {
     existsStatus.mockResolvedValue('missing')
-    click(findButton(t('upload.reupload')) ?? findButton(t('upload.uploaded')))
-    await waitFor(() => expect(toastFn.error).toHaveBeenCalledWith(t('upload.failedWithError', { error: t('upload.failed') })))
-    warn.mockRestore()
-    err.mockRestore()
+    uploadFile.mockResolvedValueOnce({ success: false })
+    m = mount(<UploadToWebDAVButton bookSummary={summary()} file={file} />)
+    await flush()
+    click(findButton(t('upload.upload')))
+    await waitFor(() => expect(toastFn.warning).toHaveBeenCalledWith(expect.any(String),
+      expect.objectContaining({ description: expect.stringContaining('摘要 失败'), action: expect.objectContaining({ label: '重试同步' }) })))
+    expect(uploadMetaJson).not.toHaveBeenCalled()
   })
 })
 

@@ -8,7 +8,7 @@ import { metadataFormatter } from '@/services/metadataFormatter'
 import { webdavService } from '@/services/webdavService'
 import type { ProcessingMode } from '@/types/book'
 import { detectBookFormat, getMimeType } from '@/utils/file'
-import { isUsableText } from '@/utils/resultStatus'
+import { isUsableText, writtenChapter } from '@/utils/resultStatus'
 import { logger } from '@/lib/logger'
 import i18n from '@/i18n'
 import type { BookPipelineResult, PipelineCache } from './bookPipeline'
@@ -23,6 +23,7 @@ import { decodePlainText, plainBookTitle, splitPlainText } from './plainText'
 import { createLocalPipelineCache, uploadMindMapBundle, type LocalCacheContext } from './persistence'
 import { applyExtractionVersion, createProcessor, extractionArgs, type ExtractionOptions } from './extract'
 import { applyTocRestructure } from '@/services/epub/tocLevelResolver'
+import type { RunConfig } from '../runConfig'
 
 
 /** 进度文案（i18n，缺键时回退中文默认值） */
@@ -94,7 +95,8 @@ export async function resolveBatchSkip(
 export async function extractChaptersFromData(
   fileName: string,
   data: ArrayBuffer,
-  options: ExtractionOptions
+  options: ExtractionOptions,
+  run?: RunConfig
 ): Promise<ChapterData[]> {
   const file = new File([data], fileName, { type: getMimeType(fileName) })
   const format = detectBookFormat(file)
@@ -112,7 +114,7 @@ export async function extractChaptersFromData(
   try {
     if (format === 'epub') {
       const epub = processor as EpubProcessor
-      applyTocRestructure(epub, options.epubTocRestructure !== false, undefined, options.cacheOnlyToc)
+      applyTocRestructure(epub, options.epubTocRestructure !== false, undefined, options.cacheOnlyToc, run)
       applyExtractionVersion(epub, options.extractionVersion)
       return (await epub.extractBookData(file, ...args)).chapters
     }
@@ -126,11 +128,12 @@ export async function extractChaptersFromData(
 /** 本地版本化缓存：书身份只取内容（与单书同一函数）；旧算法（修改时间记 0）作迁移兜底 */
 export async function createBatchCache(
   data: ArrayBuffer,
-  ctx: Omit<LocalCacheContext, 'bookId'>
+  ctx: Omit<LocalCacheContext, 'bookId'>,
+  knownId?: string
 ): Promise<PipelineCache | null> {
   if (!canHash()) return null
   try {
-    const bookId = await bookIdentity({ size: data.byteLength, lastModified: 0, head: data })
+    const bookId = knownId ?? await bookIdentity({ size: data.byteLength, lastModified: 0, head: data })
     return await createLocalPipelineCache({ ...ctx, bookId })
   } catch (e) {
     logger.warn('[batch] 本地缓存不可用:', e)
@@ -149,7 +152,8 @@ export function buildBatchMetadata(input: {
   selectedChapters: number[]
   chapters: ReadonlyArray<{ content: string }>
   result: BookPipelineResult
-  usage: { input: number; output: number }
+  usage: { input: number; output: number; blindTokens?: number }
+  pricing?: RunConfig['pricing']
   /** 本书用的提取版本（纯文本为 null / 缺省，不写入） */
   extractionVersion?: number | null
 }): BatchMetadata {
@@ -169,12 +173,13 @@ export function buildBatchMetadata(input: {
       (isUsableText(result.overall) ? result.overall.length : 0),
     skippedChapters: result.stats.skipped,
     isPartial: result.isPartial,
-    aiResponseInfo: { inputTokens: usage.input, outputTokens: usage.output },
+    aiResponseInfo: { inputTokens: usage.input, outputTokens: usage.output, blindTokens: usage.blindTokens },
+    pricing: input.pricing,
     extractionVersion: input.extractionVersion ?? undefined,
   })
 }
 
-/** summary：统一 MD（只含可用章节）+ 同名图表 JSON */
+/** summary：统一 MD（可用章节和可恢复的状态）+ 同名图表 JSON */
 export async function saveBatchSummary(
   fileName: string,
   title: string,
@@ -184,12 +189,12 @@ export async function saveBatchSummary(
   /** 本书缓存的配置指纹（`PipelineCache.configFp`）；缺省则不写哈希旁路，云端续跑不会采信本次结果 */
   configFp: string | undefined, start: Start, id: string, cost: BatchProcessingResult['metadata']
 ): Promise<{ outputPath: string; content: string; outcome: Outcome }> {
+  const written = result.chapters.filter(ch => isUsableText(ch.summary) || (ch.summary && writtenChapter(ch.summary)))
   const content = metadataFormatter.formatUnified(
     {
       title,
       author: '',
-      chapters: result.chapters
-        .filter((ch) => isUsableText(ch.summary))
+      chapters: written
         .map((ch) => ({ id: ch.id, title: ch.title, summary: ch.summary ?? '' })),
       overallSummary: result.overall,
       connections: result.connections,
@@ -198,7 +203,7 @@ export async function saveBatchSummary(
     metadata,
     namingMode
   )
-  const p = await prepareSummary(content, { chapters: result.chapters.filter(ch => isUsableText(ch.summary)), charts: result.charts }, configFp)
+  const p = await prepareSummary(content, { chapters: written, charts: result.charts }, configFp)
   const outcome = await saveWhole(start, fileName, p, { id: pendingKey(id), batch: cost })
   return { outputPath: start.path, content: p.md, outcome }
 }

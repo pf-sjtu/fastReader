@@ -13,6 +13,7 @@ const {
   cacheFactory,
 } = vi.hoisted(() => ({
   mockState: {
+    exchangeRateUsdToCny: 7,
     webdavConfig: { enabled: true },
     aiConfig: {
       provider: 'openai',
@@ -78,6 +79,7 @@ const {
   },
   /** 可按测试覆写的章节摘要行为 */
   aiBehavior: {
+    onlyTotal: false,
     summarize: null as null | ((title: string, opts?: { signal?: AbortSignal }) => Promise<string>),
     mindmap: null as null | ((title: string) => unknown),
   },
@@ -175,7 +177,7 @@ vi.mock('../src/services/ai', () => {
     /** 服务商上报：总数 + 真实的输入 / 输出分项（不再按 7:3 猜） */
     private emitUsage(total: number) {
       this.onTokenUsage?.(total)
-      this.onUsage?.({ model: 'mock-model', input: total - 3, output: 3, total, onlyTotal: false })
+      this.onUsage?.({ model: 'mock-model', input: total - 3, output: 3, total, onlyTotal: aiBehavior.onlyTotal })
     }
     summarizeChapter = vi.fn(
       async (title: string, _c: string, _b: string, _l: string, _p?: string, opts?: { signal?: AbortSignal }) => {
@@ -212,6 +214,8 @@ import {
   defaultBatchChapterSelection,
 } from '../src/services/batchProcessingEngine'
 import { matchesDefaultUnselectTitle } from '../src/services/constants'
+import { BATCH_CONFIG_MISMATCH, captureRunConfig } from '@/services/runConfig'
+import { useConfigStore } from '@/stores/configStore'
 
 type BatchProcessingEngineInternals = {
   createAIService: (...args: unknown[]) => unknown
@@ -232,6 +236,7 @@ const twoChapters = [
 
 describe('BatchProcessingEngine 行为测试', () => {
   const baseItem: BatchQueueItem = {
+    ...captureRunConfig(useConfigStore.getState()).binding,
     id: 'item-1',
     fileName: 'book.epub',
     filePath: '/books/book.epub',
@@ -253,6 +258,7 @@ describe('BatchProcessingEngine 行为测试', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    aiBehavior.onlyTotal = false
     aiBehavior.summarize = null
     aiBehavior.mindmap = null
     aiInstances.length = 0
@@ -384,6 +390,52 @@ describe('BatchProcessingEngine 行为测试', () => {
     const unknown = await engine.processItem(baseItem, config, new Set())
     expect(unknown).toMatchObject({ success: false, fatal: true, error: BATCH_CACHE_STATUS_UNKNOWN_ERROR })
     expect(webdavServiceMock.getFileContents).not.toHaveBeenCalled()
+  })
+
+  it.each([{ sourceTarget: 'other' }, { runConfigSummary: undefined }])('直接启动或处理时也在首次读取前拦截 %j', async patch => {
+    const engine = new BatchProcessingEngine()
+    const item = { ...baseItem, ...patch }
+    await expect(engine.startProcessing([item], { ...baseConfig, skipProcessed: true })).rejects.toThrow(BATCH_CONFIG_MISMATCH)
+    expect(await engine.processItem(item, baseConfig)).toMatchObject({ error: BATCH_CONFIG_MISMATCH, fatal: true })
+    expect(cloudCacheServiceMock.fetchCacheFileNamesStatus).not.toHaveBeenCalled()
+    expect(cloudCacheServiceMock.checkCacheStatus).not.toHaveBeenCalled()
+    expect(webdavServiceMock.getFileContents).not.toHaveBeenCalled()
+  })
+
+  it('下载中改动模型、提示词与汇率，提取、推理、元数据仍共用书级配置，未知拆分只计总数', async () => {
+    const engine = new BatchProcessingEngine()
+    const create = vi.spyOn(internals(engine), 'createAIService')
+    const extract = vi.spyOn(internals(engine), 'extractChapters').mockResolvedValue(twoChapters)
+    const original = structuredClone(mockState)
+    aiBehavior.onlyTotal = true
+    try {
+      mockState.aiConfig.model = 'gpt-4o'
+      const expected = captureRunConfig(useConfigStore.getState(), { batchConfig: baseConfig })
+      webdavServiceMock.getFileContents.mockImplementationOnce(async () => {
+        mockState.aiConfig.model = 'different'
+        mockState.promptConfig.chapterSummary.nonFiction = 'different'
+        mockState.exchangeRateUsdToCny = 9
+        return { success: true, data: new ArrayBuffer(128) }
+      })
+      const result = await engine.processItem({ ...baseItem, ...expected.binding }, baseConfig)
+      expect(result.success).toBe(true)
+      expect(create.mock.calls[0][0]).toEqual(expected)
+      expect(extract.mock.calls[0][3]).toBe(create.mock.calls[0][0])
+      expect(metadataFormatterMock.generate.mock.calls[0][0]).toMatchObject({
+        pricing: { input: 5, output: 15, exchangeRate: 7 },
+        aiResponseInfo: { inputTokens: 0, outputTokens: 0, blindTokens: 20 },
+      })
+    } finally {
+      Object.assign(mockState, original)
+    }
+  })
+
+  it('startProcessing：目录读取时来源变化，报告配置不一致且不下载', async () => {
+    const engine = new BatchProcessingEngine()
+    cloudCacheServiceMock.fetchCacheFileNamesStatus.mockResolvedValueOnce({ status: 'changed' })
+    await expect(engine.startProcessing([baseItem], { ...baseConfig, skipProcessed: true })).rejects.toThrow(BATCH_CONFIG_MISMATCH)
+    expect(webdavServiceMock.getFileContents).not.toHaveBeenCalled()
+    expect(engine.getStatus().isRunning).toBe(false)
   })
 
   it('startProcessing：缓存列表状态未知时中止整批并报错', async () => {

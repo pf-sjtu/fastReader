@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { webcrypto } from 'node:crypto'
+import { providerIdentity, PROVIDER_IDENTITY_HEADER } from '@/services/runConfig/providerIdentity'
 import {
   calculateRetryDelay,
   identifyRateLimitError,
@@ -51,7 +53,23 @@ describe('proxyFetch（浏览器）', () => {
     // 上游地址与凭据只能由服务端决定
     expect(headers.get('X-AI-Base')).toBeNull()
     expect(headers.get('X-Provider-Id')).toBe('p-openai')
+    expect(headers.has(PROVIDER_IDENTITY_HEADER)).toBe(false)
     expect(headers.get('X-Request-Origin')).toBe(window.location.origin)
+  })
+
+  it('只用显式的服务商、协议与有效基址生成预期标识，不透传调用方伪造的标识', async () => {
+    vi.stubGlobal('crypto', webcrypto)
+    const send = vi.fn().mockResolvedValue(new Response('ok'))
+    vi.stubGlobal('fetch', send)
+    const scope = { providerId: 'p', apiBase: 'https://EXAMPLE.org:443/v1/', provider: 'gemini' } as const
+    for (const context of [scope, { ...scope, apiBase: '' }, { ...scope, providerId: '' }, { ...scope, provider: undefined }]) {
+      await proxyFetch('https://example.org/v1/models', { headers: { [PROVIDER_IDENTITY_HEADER]: 'forged' } }, context)
+    }
+    const values = send.mock.calls.map(([, init]) => new Headers(init.headers).get(PROVIDER_IDENTITY_HEADER))
+    expect(values).toEqual([
+      await providerIdentity({ providerId: 'p', apiUrl: 'https://example.org/v1', provider: 'gemini' }),
+      null, null, null,
+    ])
   })
 
   it('没有 providerId 时不写该头（服务端会拒绝无归属的请求）', async () => {

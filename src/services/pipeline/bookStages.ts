@@ -1,3 +1,4 @@
+import { DispatchStopped } from '@/services/failure/run'
 import type { MindElixirData } from 'mind-elixir'
 import type { BookCharts } from '@/charts'
 import type { AICallOptions } from '@/services/ai/types'
@@ -33,6 +34,7 @@ export async function runBookStages(
     cacheInput: string,
     run: () => Promise<T>,
     usable: (v: unknown) => boolean,
+    stoppedValue: T,
     onFail: (err: unknown) => T
   ): Promise<T> => {
     throwIfAborted()
@@ -40,14 +42,17 @@ export async function runBookStages(
     if (usable(hit)) return hit as T
     throwIfAborted()
     try {
+      opts.control?.check()
       const value = await run()
       throwIfAborted()
       if (usable(value) && cache) await safe(() => cache.setBook(kind, cacheInput, value))
       return value
     } catch (err) {
       rethrowIfAbort(err)
-      logger.error(`[pipeline] ${kind} 失败:`, err)
-      return onFail(err)
+      if (err instanceof DispatchStopped) return stoppedValue
+      const message = opts.control?.failure(err).message ?? '请求失败'
+      logger.error(`[pipeline] ${kind} 失败:`, message)
+      return onFail(new Error(message))
     }
   }
 
@@ -66,7 +71,7 @@ export async function runBookStages(
       result.connections = await bookStep(
         'connections', chapterInput,
         () => ai.analyzeConnections(usable, lang, bookOpts),
-        usableStr,
+        usableStr, '',
         (err) => {
           warnings.add('connections')
           return failedText(RESULT_PREFIX.connectionsFailed, err)
@@ -74,24 +79,26 @@ export async function runBookStages(
       )
       const connections = usableOrEmpty(result.connections)
 
-      input.onPhase?.('overall', 90)
-      result.overall = await bookStep(
-        'overall_summary', `${chapterInput}\n${connections}`,
-        () => ai.generateOverallSummary(input.bookTitle, usable, connections, lang, bookOpts),
-        usableStr,
-        (err) => {
-          warnings.add('overall')
-          return failedText(RESULT_PREFIX.overallFailed, err)
-        }
-      )
+      if (!opts.control?.reason) {
+        input.onPhase?.('overall', 90)
+        result.overall = await bookStep(
+          'overall_summary', `${chapterInput}\n${connections}`,
+          () => ai.generateOverallSummary(input.bookTitle, usable, connections, lang, bookOpts),
+          usableStr, '',
+          (err) => {
+            warnings.add('overall')
+            return failedText(RESULT_PREFIX.overallFailed, err)
+          }
+        )
+      }
 
-      if (input.generateCharts !== false && isUsableText(result.overall)) {
+      if (!opts.control?.reason && input.generateCharts !== false && isUsableText(result.overall)) {
         const overall = result.overall
         input.onPhase?.('charts', 96)
         result.charts = await bookStep<BookCharts | null>(
           'key_charts', `${chapterInput}\n${connections}\n${overall}`,
           () => ai.generateKeyCharts(input.bookTitle, usable, connections, overall, lang, bookOpts),
-          (v) => !!v && typeof v === 'object',
+          (v) => !!v && typeof v === 'object', null,
           (err) => {
             warnings.add('charts')
             result.chartsError = err instanceof Error ? err.message : String(err)
@@ -119,7 +126,7 @@ export async function runBookStages(
           if (!map) throw new Error('整书思维导图 JSON 解析失败')
           return map
         },
-        isMindMap,
+        isMindMap, null,
         () => {
           warnings.add('combined')
           combinedFailed = true
@@ -131,6 +138,10 @@ export async function runBookStages(
   }
 
   throwIfAborted()
+  if (opts.control?.reason) {
+    result.stopReason = opts.control.reason
+    result.isPartial = true
+  }
   result.warnings = [...warnings]
   return result
 }

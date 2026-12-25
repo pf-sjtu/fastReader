@@ -5,18 +5,17 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { AIService } from '@/services/ai'
+import { captureRunConfig } from '@/services/runConfig'
 import { fixedIO } from '@/services/cloudWrite/io'
 import { syncStep } from '@/services/cloudWrite/syncStep'
 import { buildEntityTable } from '@/services/prompts/chapterMeta'
-import { stampSteps } from '@/services/regeneration/fingerprint'
 import { useConfigStore } from '@/stores/configStore'
 import type { BookSummary } from '@/types/book'
 import { usableOrEmpty, promptChapters } from '@/utils/chapterResults'
 import { isUsableText } from '@/utils/resultStatus'
 import type { GenerationCounter } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
-import { createUsageHandler } from '@/services/usage/recorder'
+import { commitBookStep, createStepAI, watchStepSettings } from './stepRun'
 
 export type BookStepKind = 'connections' | 'overall'
 
@@ -46,22 +45,22 @@ export function useBookSteps({ generationRef, bookSummary, setBookSummary, resol
         toast.info(t('results.step.needConnections'))
         return
       }
-      const dav = useConfigStore.getState().webdavConfig
+      const state = useConfigStore.getState()
+      const davEnabled = state.webdavConfig.enabled
+      const cacheName = resolveUploadKey(null)
       const io = fixedIO()
       const generation = generationRef.current.current
       const isStale = () => !generationRef.current.isCurrent(generation)
       busyRef.current = true
       setRunning(kind)
       const toastId = toast.loading(t('results.step.running'))
+      const stopWatching = watchStepSettings()
       try {
-        const { aiConfig, aiServiceOptions, processingOptions } = useConfigStore.getState()
-        const ai = new AIService(aiConfig, () => useConfigStore.getState().promptConfig, {
-          ...aiServiceOptions,
-          onUsage: createUsageHandler(() => bookSummary, () => !isStale()),
-        })
+        const run = captureRunConfig(state)
+        const ai = createStepAI(run, bookSummary, () => !isStale())
         const entityTable = buildEntityTable(bookSummary.chapters.map((c) => c.meta))
         const opts = entityTable ? { entityTable } : undefined
-        const lang = processingOptions.outputLanguage
+        const lang = run.processingOptions.outputLanguage
         const text =
           kind === 'connections'
             ? await ai.analyzeConnections(usable, lang, opts)
@@ -73,12 +72,9 @@ export function useBookSteps({ generationRef, bookSummary, setBookSummary, resol
         if (!isUsableText(text)) throw new Error(t('results.step.emptyResult'))
         // 记下按哪一版章节生成：之后章节再变就能标「基于旧版章节」
         const field = kind === 'connections' ? { connections: text } : { overallSummary: text }
-        const stepsFp = stampSteps(bookSummary.stepsFp, bookSummary.chapters, [kind])
-        const next: BookSummary = { ...bookSummary, ...field, stepsFp }
-        setBookSummary((prev) => (prev ? { ...prev, ...field, stepsFp: stampSteps(prev.stepsFp, bookSummary.chapters, [kind]) } : next))
-        const cacheName = resolveUploadKey(null)
-        if (cacheName && dav.enabled) {
-          const reason = await syncStep(io, next, cacheName, kind)
+        const { next, complete } = commitBookStep(bookSummary, kind, field, setBookSummary)
+        if (cacheName && davEnabled) {
+          const reason = await syncStep(io, next, cacheName, kind, complete)
           if (reason) toast.warning(reason)
         }
         toast.success(t('results.step.done'), { id: toastId })
@@ -90,6 +86,7 @@ export function useBookSteps({ generationRef, bookSummary, setBookSummary, resol
         logger.error('[retryBookStep] failed', err)
         toast.error(`${t('results.step.failed')}: ${err instanceof Error ? err.message : t('progress.unknownError', { defaultValue: '未知错误' })}`, { id: toastId })
       } finally {
+        stopWatching()
         busyRef.current = false
         setRunning(null)
       }

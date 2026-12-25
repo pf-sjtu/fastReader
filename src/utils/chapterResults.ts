@@ -1,3 +1,4 @@
+import { failureFrom, safeMessage } from '@/services/failure/classify'
 import { stripRichBlocks } from '@/lib/richBlocks'
 /**
  * 章节结果的纯函数工具：失败标记、可用章节筛选、缓存完整性判断、单章清除。
@@ -6,7 +7,7 @@ import { stripRichBlocks } from '@/lib/richBlocks'
 import type { Chapter } from '@/types/book'
 import {
   RESULT_PREFIX,
-  failedText,
+  isUnprocessedText,
   isFailedText,
   isPlaceholderText,
   isUsableText,
@@ -17,11 +18,13 @@ export function markChapterFailed(
   chapter: Pick<Chapter, 'id' | 'title' | 'content'>,
   err: unknown
 ): Chapter {
+  const failure = failureFrom(err)
   return {
     id: chapter.id,
     title: chapter.title,
     content: chapter.content,
-    summary: failedText(RESULT_PREFIX.chapterFailed, err),
+    summary: RESULT_PREFIX.chapterFailed + failure.message,
+    failure,
     processed: false,
   }
 }
@@ -29,6 +32,18 @@ export function markChapterFailed(
 /** 是否存在失败章节 */
 export function hasFailedChapters(chapters: ReadonlyArray<{ summary?: string }>): boolean {
   return chapters.some((ch) => isFailedText(ch.summary))
+}
+
+export function chaptersComplete(chapters: readonly Chapter[], expectedTotal?: number | null): boolean {
+  return chapters.length > 0 && chapters.length >= (expectedTotal ?? 0) &&
+    chapters.every(c => c.processed && !isFailedText(c.summary) && !isUnprocessedText(c.summary))
+}
+
+/** 综述依赖关联分析，两个步骤都缺时先补关联。 */
+export function missingBookStep(book: { connections?: string; overallSummary?: string }): 'connections' | 'overall' | null {
+  if (!isUsableText(book.connections)) return 'connections'
+  if (!isUsableText(book.overallSummary)) return 'overall'
+  return null
 }
 
 /** 只保留有可用摘要的章节（后处理 / 缓存 / 云同步用） */
@@ -66,7 +81,7 @@ export function isPartialCache(input: {
   overallSummary?: string
 }): boolean {
   if (input.metadata?.isPartial === true) return true
-  if (hasFailedChapters(input.chapters)) return true
+  if (hasFailedChapters(input.chapters) || input.chapters.some(c => isUnprocessedText(c.summary))) return true
   return isFailedText(input.connections) || isFailedText(input.overallSummary)
 }
 
@@ -79,7 +94,7 @@ export function toLoadedChapters(
     id: `${idPrefix}-${index}`,
     title: ch.title,
     content: '',
-    summary: ch.summary,
+    summary: isFailedText(ch.summary) ? RESULT_PREFIX.chapterFailed + safeMessage(ch.summary.slice(RESULT_PREFIX.chapterFailed.length)) : ch.summary,
     processed: !isPlaceholderText(ch.summary),
   }))
 }

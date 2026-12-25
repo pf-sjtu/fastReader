@@ -62,6 +62,7 @@ export async function onRequest(context) {
     if (!authed) {
       return jsonResponse({ error: 'unauthorized' }, 401, {
         ...Object.fromEntries(securityHeaders({ 'Cache-Control': 'no-store' }, proxyData)),
+        'X-Juhua-Error-Source': 'auth',
       })
     }
 
@@ -75,6 +76,7 @@ export async function onRequest(context) {
     if (!proxyData) throw error
     return jsonResponse({ error: 'internal_error' }, 500, {
       ...Object.fromEntries(securityHeaders({ 'Cache-Control': 'no-store' }, true)),
+      'X-Juhua-Error-Source': 'proxy',
     })
   }
 }

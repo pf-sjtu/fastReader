@@ -116,7 +116,7 @@ export class AIService {
     opts?: AICallOptions
   ): Promise<string> {
     // 带取消信号的请求不参与去重：共享的 promise 会被某一方的取消连带中断
-    if (opts?.signal) {
+    if (opts?.signal || opts?.control) {
       return this.doGenerateContent(prompt, outputLanguage, opts)
     }
 

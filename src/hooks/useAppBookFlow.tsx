@@ -1,8 +1,15 @@
+import { toast } from 'sonner'
 import { useState, useCallback, useEffect, useMemo, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { useConfigStore } from '@/stores/configStore'
 import { useBookProcessing } from '@/hooks/useBookProcessing'
+import { notificationService } from '@/services/notificationService'
+import { useRunPageStatus } from '@/hooks/useRunPageStatus'
+import type { RunRecoveryDialogProps } from '@/components/runRecovery/RunRecoveryDialog'
+import type { RunInspection } from '@/services/runRecovery/inspect'
+import type { ProcessingMode } from '@/types/book'
+import { currentDavTarget } from '@/services/runRecovery/open'
 import { useExtractionChoice } from '@/hooks/useExtractionChoice'
 import { useLibraryOpen } from '@/hooks/useLibraryOpen'
 import { useSourceReader } from '@/hooks/useSourceReader'
@@ -48,7 +55,20 @@ export function useAppBookFlow() {
   // 首次打开再加载，关闭后保留浏览器内的目录和筛选状态。
   const [hasOpenedWebDAVBrowser, setHasOpenedWebDAVBrowser] = useState(false)
 
-  const book = useBookProcessing()
+  const processingBook = useBookProcessing()
+  const [resumed, setResumed] = useState<{ file: File; mode: ProcessingMode } | null>(null)
+  // 恢复的模式只作用于这次结果，不写入其他标签页的共享偏好。
+  const book = useMemo(() => resumed && resumed.file === processingBook.file && currentStepIndex === 2
+    ? { ...processingBook, processingMode: resumed.mode } : processingBook, [resumed, processingBook, currentStepIndex])
+  const { resumeBook } = processingBook
+  const handleResume = useCallback<RunRecoveryDialogProps<RunInspection>['onResume']>(
+    (record, prepared, inspection) => resumeBook(record, prepared, inspection, () => {
+      setResumed({ file: prepared.file, mode: record.mode })
+      setIndexedOpen(null)
+      setReadOnlyOpen(true)
+      setCurrentStepIndex(2)
+    }), [resumeBook])
+  useRunPageStatus(book.processing, book.progress, !!(book.regen.running || book.stepRunning || book.chartsGenerating))
   const { file, processing, extractedChapters, bookSummary, bookMindMap, rightPanelContent, processingMode, isWebDAVBrowserOpen } = book
 
   useEffect(() => {
@@ -63,6 +83,8 @@ export function useAppBookFlow() {
   // 开始处理并切换到结果页
   const { processBook, cancelProcessing, restartProcessing, loadFromCloudCache, loadFromHistoryWithSource } = book
   const proceedProcessing = useCallback(async () => {
+    setResumed(null)
+    if (useConfigStore.getState().processingOptions.enableNotification) void notificationService.requestPermission()
     setCurrentStepIndex(2)
     await processBook()
   }, [processBook])
@@ -130,7 +152,7 @@ export function useAppBookFlow() {
    * 「最近阅读」点开就能看到总结与图表；「原文」页签稍后自己可用。
    */
   const openCachedResults = useCallback(
-    async (fileName: string, opts: { sourcePath: string; title?: string; readOnly?: boolean }): Promise<boolean> => {
+    async (fileName: string, opts: { sourcePath: string; target: string; title?: string; readOnly?: boolean }): Promise<boolean> => {
       const ok = await book.loadCloudCacheByFileName(fileName, {
         idPrefix: 'cloud',
         fallbackTitle: opts.title,
@@ -143,7 +165,7 @@ export function useAppBookFlow() {
       setCurrentStepIndex(2)
       // 后台补 epub：失败不影响已经显示的结果，原因落到 sourceState（原文页签据此显示）
       // 只读打开（如复习入口）只复用已有目录层级缓存，不触发新的模型调用
-      void book.fetchSource(opts.sourcePath, Boolean(opts.readOnly))
+      void book.fetchSource(opts.sourcePath, Boolean(opts.readOnly), false, opts.target)
       return true
     },
     [book]
@@ -171,6 +193,7 @@ export function useAppBookFlow() {
 
   const { loadCloudCacheByFileName, fetchSource } = book
   const handleOpenIndexedBook = useCallback<OpenIndexedBook>(async (indexed, target, options) => {
+    const dav = currentDavTarget()
     const cacheKey = cloudCacheService.getCacheFileName(indexed.fileName) === indexed.id
       ? indexed.fileName : indexed.id.replace(/-完整摘要\.md$/, '.md')
     const opened = await loadCloudCacheByFileName(cacheKey, { idPrefix: 'cloud', fallbackTitle: indexed.title })
@@ -178,7 +201,7 @@ export function useAppBookFlow() {
     setIndexedOpen({ target })
     setCurrentStepIndex(2)
     const path = findPathByFileName(useLibraryStore.getState().index, indexed.fileName)
-    void fetchSource(path, true, options?.deferSource)
+    void fetchSource(path, true, options?.deferSource, dav)
     return true
   }, [loadCloudCacheByFileName, fetchSource])
   const clearIndexedJump = useCallback(() => setIndexedOpen((open) => open && { target: null }), [])
@@ -191,9 +214,21 @@ export function useAppBookFlow() {
 
   // 按当前配置重新处理（可先在配置页改设置再点）
   const handleRestartProcessing = useCallback(async () => {
+    if (resumed?.file && resumed.file === file) {
+      if (processing) cancelProcessing()
+      setConfigSection('process')
+      setCurrentStepIndex(1)
+      toast.info('请重新核对选章与费用上限，再开始新一轮。')
+      return
+    }
+    setResumed(null)
+    if (useConfigStore.getState().processingOptions.enableNotification) void notificationService.requestPermission()
     setCurrentStepIndex(2)
-    await restartProcessing()
-  }, [restartProcessing])
+    await restartProcessing(() => {
+      setConfigSection('process')
+      setCurrentStepIndex(1)
+    })
+  }, [restartProcessing, resumed, file, processing, cancelProcessing])
 
   // 从历史记录加载：先进结果（云端缓存），epub 随后在后台补上，「原文」页签晚一点可用
   const handleLoadFromHistory = useCallback(
@@ -287,7 +322,7 @@ export function useAppBookFlow() {
 
 
   return {
-    t, webdavConfig, aiModel, isMobile, book,
+    t, webdavConfig, aiModel, isMobile, book, handleResume,
     currentStepIndex, setCurrentStepIndex, configSection, setConfigSection,
     indexedOpen, readOnlyOpen, clearIndexedJump, hasOpenedWebDAVBrowser, showBackToTop,
     extractionChoice, handleStartProcessing, handleAbortToConfig, handleToggleView,

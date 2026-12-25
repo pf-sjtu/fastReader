@@ -56,7 +56,7 @@ export class AnthropicProvider extends BaseAIProvider {
       // 每次发送都按当前 maxTokens 重算 thinking 参数，否则重发的仍是同一个超限请求
       const reasoning = anthropicReasoningParams(this.effectiveReasoningEffort, maxTokens)
       const thinkingMax = probedCap ? Math.min(reasoning.maxTokens, probedCap) : reasoning.maxTokens
-      return this.fetchWithProxy(url, {
+      return this.sendGeneration(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -75,7 +75,7 @@ export class AnthropicProvider extends BaseAIProvider {
           ...(structured && format?.schema ? { output_config: { format: { type: 'json_schema', schema: format.schema } } } : {}),
         }),
         signal: opts?.signal,
-      })
+      }, opts)
     }
 
     // 默认流式：Cloudflare 同源代理 100 秒无响应即 524，thinking 长输出的非流式请求必然踩线
@@ -85,6 +85,7 @@ export class AnthropicProvider extends BaseAIProvider {
     // 参数被拒时逐个降级：输出上限超限 → 报错上限，读不出则 ×0.8（最多 3 次）；temperature → 省略；thinking → 关闭
     for (let attempt = 0; attempt < 8 && !response.ok && (response.status === 400 || response.status === 422); attempt++) {
       const body = await response.clone().text().catch(() => '')
+      if (this.isRunFailure(response, body)) break
       // thinking 开启时实际发出的是 thinking 的 max_tokens，退避要以它为基准
       const sent = withThinking
         ? Math.min(anthropicReasoningParams(this.effectiveReasoningEffort, maxTokens).maxTokens, probedCap ?? Infinity)
@@ -119,7 +120,7 @@ export class AnthropicProvider extends BaseAIProvider {
 
     if (!response.ok) {
       const error = await this.createHttpError(response, this.name)
-      logger.error(`${this.name} API错误详情:`, { status: error.status, body: error.body, url, model: this.model })
+      logger.error(`${this.name} API错误详情:`, { status: error.status, url, model: this.model })
       throw error
     }
 
@@ -132,7 +133,7 @@ export class AnthropicProvider extends BaseAIProvider {
         .join('')
       const input = anthropicInputTokens(data.usage)
       const total = (Number(input) || 0) + (Number(data.usage?.output_tokens) || 0)
-      this.recordUsage(data.usage ? { prompt: input, completion: data.usage.output_tokens } : undefined)
+      this.recordUsage(data.usage ? { prompt: input, completion: data.usage.output_tokens } : undefined, opts)
       return {
         content: stripThinking(content),
         tokenCount: total || undefined,
@@ -143,7 +144,7 @@ export class AnthropicProvider extends BaseAIProvider {
     // 流式：逐块累加 text delta；thinking 块不进正文（解析器只取 content_block_delta 的 text）
     const stream = await parseAnthropicStream(response, opts?.onDelta)
     const total = stream.usage?.total
-    this.recordUsage(stream.usage)
+    this.recordUsage(stream.usage, opts)
     return {
       content: stripThinking(stream.content),
       tokenCount: total || undefined,

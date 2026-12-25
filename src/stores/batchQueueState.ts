@@ -1,5 +1,6 @@
 import type { ExtractionOptions } from '../services/pipeline/extract'
 import type { ProcessingOptions } from './types'
+import type { BatchRunBinding } from '../services/runConfig/batch'
 import type { CostLimit, CostPause } from '../services/batch/costGuard'
 import { ledgerTotals, readLedger, type BatchLedger } from '../services/batch/ledger'
 
@@ -11,12 +12,14 @@ export type QueueItemStatus = 'pending' | 'processing' | 'completed' | 'failed' 
 /**
  * 批量队列项
  */
-export interface BatchQueueItem {
+export interface BatchQueueItem extends Partial<BatchRunBinding> {
   /** 付费产物仅在原设备待传，禁止重新调用模型。 */
   uploadOnly?: boolean
   id: string
   fileName: string
   filePath: string
+  /** 供切换模型时离线重估，不为估算访问可能已经切换的 WebDAV。 */
+  fileSize?: number
   status: QueueItemStatus
   progress: number // 0-100
   error?: string
@@ -34,6 +37,8 @@ export interface BatchQueueItem {
     processedChapters?: number
     skippedChapters?: number
     failedChapters?: number
+    /** 因停止派发而尚未处理的章节数，不计入失败章节。 */
+    unprocessedChapters?: number
     /** 提取预检从默认选章里去掉的章数 */
     preflightExcluded?: number
     isPartial?: boolean
@@ -87,6 +92,8 @@ export interface BatchProcessingState {
   isPaused: boolean
   /** 因费用上限暂停的原因（仅内存，不写回服务端） */
   costPause: CostPause | null
+  /** 代理已拒绝该项的来源，本机共享配置可能尚未同步。仅本次暂停使用。 */
+  sourcePauseItemId?: string
   currentItemIndex: number
 
   // 统计
@@ -104,14 +111,16 @@ export interface BatchProcessingState {
   // Actions
   setConfig: (config: BatchProcessingConfig) => void
   addToQueue: (items: Omit<BatchQueueItem, 'id' | 'status' | 'progress'>[], config?: BatchProcessingConfig) => void
+  /** 只接受用户看到的那一版；旧项须另行明确确认。返回实际更新条数。 */
+  confirmPendingConfig: (expected: BatchRunBinding, mode: 'changed' | 'legacy') => number
   removeFromQueue: (id: string) => void
   clearQueue: () => void
   startProcessing: () => void
-  pauseProcessing: () => void
+  pauseProcessing: (sourcePauseItemId?: string) => void
   setCostPause: (pause: CostPause | null) => void
   resumeProcessing: () => void
   stopProcessing: () => void
-  updateItem: (id: string, updates: Partial<BatchQueueItem>) => void
+  updateItem: (id: string, updates: Partial<Omit<BatchQueueItem, keyof BatchRunBinding>>) => void
   markItemCompleted: (id: string, metadata?: BatchQueueItem['metadata']) => void
   markItemFailed: (id: string, error: string) => void
   /** 失败但还有重试额度时调用：放回队尾等待重跑，不计入失败数 */

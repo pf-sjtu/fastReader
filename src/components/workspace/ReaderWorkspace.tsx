@@ -296,7 +296,8 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
       </div>
       {/* 处理进度单独一条（紧凑单行）：和导航、操作区挤在一行会把操作区顶到第二行 */}
       {processing && topStatus && <div className="mb-2">{topStatus}</div>}
-      {regen && <RegenerationBar regen={regen} processing={processing} />}
+      {regen && <RegenerationBar regen={regen} processing={processing} chartsGenerating={chartsGenerating}
+        onGenerateCharts={bookSummary.charts ? undefined : onRegenerateKeyCharts} />}
       {regen && <RegenerationDialogs regen={regen} bookSummary={bookSummary} />}
     <Suspense
       fallback={<div className="py-12 text-center text-muted-foreground">{t('progress.loading')}</div>}

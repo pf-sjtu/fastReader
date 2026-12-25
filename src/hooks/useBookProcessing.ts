@@ -24,6 +24,8 @@ import { useReadingPurposeStore } from '@/stores/readingPurposeStore'
 import { CURRENT_EXTRACTION_VERSION } from '@/services/extraction/version'
 import { updateIndexedSummary } from '@/services/crossBook/updateLocal'
 import { useBookCloudResults } from './useBookCloudResults'
+import type { OpenFileOptions } from '@/services/runRecovery/execution'
+import { useRunRecoveryResume } from './useRunRecoveryResume'
 
 // 类型已迁到 src/types/book.ts，这里保留导出兼容既有引用
 export type { Chapter, BookSummary, BookMindMap, ProcessingMode } from '@/types/book'
@@ -104,6 +106,7 @@ export function useBookProcessing() {
     selectedChapters: book.selectedChapters,
     bookData: book.bookData,
     customPrompt,
+    recoverySource: book.recoverySource,
     getBookId,
     cloudCacheKeyRef,
     setBookSummary,
@@ -147,13 +150,16 @@ export function useBookProcessing() {
     resetTokenUsage()
   }, [resetRun, resetCharts, resetFile, resetSource, resetPanel, resetTokenUsage])
 
+  const resumeBook = useRunRecoveryResume(run.resumeBook, resetState, book.restoreBook, setCustomPrompt)
   const { setFile, checkCloudCache, extractChapters } = book
   // 设置文件后检查云缓存并提取章节（有缓存时仍取章，用户可选择直接用缓存）
   const handleFileSelect = useCallback(
-    async (selectedFile: File, opts?: { cacheOnlyToc?: boolean }) => {
+    async (selectedFile: File, opts?: OpenFileOptions) => {
       resetState()
-      setFile(selectedFile)
+      const generation = generationRef.current.current
+      setFile(selectedFile, opts?.dav)
       await checkCloudCache(selectedFile.name)
+      if (!generationRef.current.isCurrent(generation)) return
       await extractChapters(selectedFile, undefined, Boolean(opts?.cacheOnlyToc))
     },
     [resetState, setFile, checkCloudCache, extractChapters]
@@ -165,7 +171,7 @@ export function useBookProcessing() {
   }, [file, extractChapters])
 
   const handleWebDAVFileSelect = useCallback(
-    async (selectedFile: File, opts?: { cacheOnlyToc?: boolean }) => {
+    async (selectedFile: File, opts?: OpenFileOptions) => {
       toast.success(t('webdav.fileSelected', { name: selectedFile.name }))
       await handleFileSelect(selectedFile, opts)
     },
@@ -323,6 +329,7 @@ export function useBookProcessing() {
 
     // 动作
     handleFileSelect,
+    resumeBook,
     extractChapters,
     processBook: run.processBook,
     cancelProcessing: run.cancelProcessing,

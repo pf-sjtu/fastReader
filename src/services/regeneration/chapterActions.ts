@@ -13,9 +13,10 @@ import type { SupportedLanguage } from '@/services/prompts/utils'
 import type { ReadingPurpose } from '@/services/prompts/readingPurpose'
 import type { SyncContext } from '@/services/artifacts'
 import { logger } from '@/lib/logger'
-import { isFailedText } from '@/utils/resultStatus'
+import { chaptersComplete, missingBookStep } from '@/utils/chapterResults'
+import { clearRun } from '@/services/runRecovery/store'
 import { normalizeInstruction } from './instruction'
-import { baseConfigFp, findFailedTargets, mergeRetried, replaceChapter, runChapterRegeneration, sourceRefOf, summaryPromptFp, versionOfChapter, type RegenerateRun } from './regenerate'
+import { baseConfigFp, findFailedTargets, skipSeedsForRetry, mergeRetried, replaceChapter, runChapterRegeneration, sourceRefOf, summaryPromptFp, versionOfChapter, type RegenerateRun } from './regenerate'
 import { recordVersion, revisionDeps, rollbackVersion, sourceHashOf, type ChapterVersion, type RevisionBook } from './revisionStore'
 import { pushRevisions } from './revisionSync'
 import { writeChaptersBack, type WritebackIO, type WritebackOutcome } from './cloudWriteback'
@@ -199,11 +200,13 @@ export async function rollbackChapterAction(ctx: ActionContext, resultId: string
 }
 
 /** 只补跑失败章：只把失败章送进章节阶段，按章合并，不清空、不跑书级步骤，不依赖本机缓存 */
-export async function retryFailedAction(ctx: ActionContext, expectedTotal?: number | null): Promise<ActionResult | null> {
-  const targets = findFailedTargets(ctx.book.chapters, ctx.sources, ctx.mappings, expectedTotal)
+export async function retryFailedAction(ctx: ActionContext, expectedTotal?: number | null, includeUnprocessed = false): Promise<ActionResult | null> {
+  const targets = findFailedTargets(ctx.book.chapters, ctx.sources, ctx.mappings, expectedTotal, includeUnprocessed)
   if (!targets.length) return null
+  const selected = targets.map(t => t.source)
   const result = await runChapterRegeneration({
-    chapters: targets.map((t) => t.source),
+    chapters: selected,
+    skipSeeds: skipSeedsForRetry(ctx.bookContext, ctx.book.chapters, ctx.mappings, selected),
     force: false,
     ai: ctx.ai,
     bookTitle: ctx.book.title,
@@ -227,13 +230,24 @@ export async function retryFailedAction(ctx: ActionContext, expectedTotal?: numb
     chapter: ch.processed ? { ...ch, provenance: { model: ctx.settings.model, promptFp, at }, source: sourceRefOf(targets[i].source) } : ch,
   }))
   const chapters = mergeRetried(ctx.book.chapters, retried, ctx.mappings, ctx.sources.map((s) => s.id))
-  const book: BookSummary = { ...ctx.book, chapters }
+  // 再次失败时显示这一轮的原因，保留结果章 id 与云端来源。
+  for (const { resultId, chapter } of retried) {
+    if (chapter.processed || !resultId) continue
+    const i = chapters.findIndex(c => c.id === resultId)
+    if (i >= 0) chapters[i] = { ...chapters[i], failure: chapter.failure, summary: chapter.summary }
+  }
+  const missing = missingBookStep(ctx.book)
+  const complete = !result.stopReason && !missing && chaptersComplete(chapters, expectedTotal ?? ctx.book.chapters.length)
+  // 先补失败章、再继续未处理章时，中间一轮也要保留书级步骤的入口。
+  const stopReason = result.stopReason ?? (missing ? ctx.book.stopReason : undefined)
+  const book: BookSummary = { ...ctx.book, chapters, stopReason }
   const changed = chapters.filter((c) => retried.some((r) => r.chapter.processed && (r.resultId ? c.id === r.resultId : c.id === r.chapter.id)))
   const config = await baseConfigFp(ctx.cacheCtx).catch(() => '')
   for (const c of changed) c.excludeFromResume = !config || !!ctx.book.configFp && config !== ctx.book.configFp
-  // 确实补齐了全书（没有失败章、章数达到头部记录的总数）才清掉云端的「不完整」标记
-  const total = expectedTotal ?? ctx.book.chapters.length
-  const complete = chapters.length >= total && chapters.every((c) => c.processed && !isFailedText(c.summary))
   const saved = changed.length ? await persist(ctx, book, ctx.revisions, changed, complete) : { revisions: ctx.revisions, cloud: 'local' as CloudState }
+  if (complete && book.runRecordId) {
+    void clearRun(book.runRecordId).catch(() => {})
+    book.runRecordId = undefined
+  }
   return { book, revisions: saved.revisions, cloud: saved.cloud, called: targets.length - result.stats.cached }
 }

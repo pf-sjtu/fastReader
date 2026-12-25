@@ -1,4 +1,5 @@
 import { act } from 'react'
+import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../src/i18n'
 import { mount, click, findButton, flush, pressKey, typeInto, waitFor, stubDomForRadix, selectOption, type Mounted } from './uiTestUtils'
@@ -43,7 +44,9 @@ import { parentPath, sortEntries, filterEntries, directoryPath, extOf } from '..
 import { useConfigStore } from '../src/stores/configStore'
 import { useSyncStatusStore } from '../src/services/shared/sharedState'
 import { useBatchQueueStore } from '../src/stores/batchQueueStore'
+import { batchSourceTarget } from '@/services/runConfig/batch'
 import type { WebDAVFileInfo } from '../src/services/webdavService'
+import { webdavTargetKey, webdavTargetToken } from '@/services/webdavProxyUtils'
 
 const t = (k: string, o?: Record<string, unknown>) => i18n.t(k, o)
 const cfg = () => useConfigStore.getState()
@@ -153,15 +156,16 @@ describe('WebDAVFileBrowser', () => {
     enableWebDAV()
     m = mount(<WebDAVFileBrowser open onClose={vi.fn()} onFileSelect={vi.fn()} />)
     await waitFor(() => expect(rows().length).toBe(3))
-    expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/')
+    const token = await webdavTargetToken(webdavTargetKey(cfg().webdavConfig))
+    expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/', false, token)
     click(rows()[0])
-    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/sub/'))
+    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/sub/', false, token))
     click(findButton(t('webdav.browser.up')))
-    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/'))
+    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/', false, token))
     click(document.querySelector(`[aria-label="${t('webdav.browser.back')}"]`))
-    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/sub/'))
+    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/sub/', false, token))
     click(document.querySelector(`[aria-label="${t('webdav.browser.forward')}"]`))
-    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/'))
+    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/', false, token))
     expect(document.body.textContent).toContain(t('webdav.browser.currentPath', { path: '/books/' }))
   })
 
@@ -170,7 +174,8 @@ describe('WebDAVFileBrowser', () => {
     m = mount(<WebDAVFileBrowser open onClose={vi.fn()} onFileSelect={vi.fn()} />)
     await waitFor(() => expect(rows().length).toBe(3))
     act(() => cfg().setWebDAVBrowsePath('/other/'))
-    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/other/'))
+    const token = await webdavTargetToken(webdavTargetKey(cfg().webdavConfig))
+    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/other/', false, token))
   })
 
   it('搜索、排序切换与乱序', async () => {
@@ -205,7 +210,9 @@ describe('WebDAVFileBrowser', () => {
     const file = new File(['e'], 'a.epub')
     dav.downloadFileAsFile.mockResolvedValueOnce({ success: true, data: file })
     click(findButton(t('webdav.browser.selectFile')))
-    await waitFor(() => expect(onFileSelect).toHaveBeenCalledWith(file))
+    const target = webdavTargetKey(cfg().webdavConfig)
+    await waitFor(() => expect(onFileSelect).toHaveBeenCalledWith(file, { dav: { path: '/books/a.epub', target } }))
+    expect(dav.downloadFileAsFile).toHaveBeenLastCalledWith('/books/a.epub', 'a.epub', { target: await webdavTargetToken(target) })
     expect(onClose).toHaveBeenCalled()
   })
 
@@ -297,6 +304,7 @@ describe('WebDAVConfig', () => {
 
 describe('BatchProcessingDialog', () => {
   beforeEach(() => {
+    vi.stubGlobal('crypto', webcrypto)
     useBatchQueueStore.setState({
       queue: [],
       config: null,
@@ -326,8 +334,30 @@ describe('BatchProcessingDialog', () => {
     await waitFor(() => expect(useBatchQueueStore.getState().isProcessing).toBe(true))
     expect(useBatchQueueStore.getState().queue.map((i) => i.fileName)).toEqual(['b.pdf', 'a.epub'])
     expect(useBatchQueueStore.getState().queue[0].config).toMatchObject({ sourcePath: '/books/', skipProcessed: true })
+    expect(useBatchQueueStore.getState().queue[0]).toMatchObject({
+      fileSize: LISTING[1].size, sourceTarget: batchSourceTarget(cfg().webdavConfig),
+    })
     expect(engine.resetStopFlag).toHaveBeenCalled()
     expect(document.body.textContent).toContain(t('batch.queueTitle', { count: 2 }))
+  })
+
+  it('缓存列表提示跨设备变更来源时，不再展示旧目录或沿用选择', async () => {
+    fetchStatus.mockResolvedValueOnce({ status: 'changed' })
+    m = mount(<BatchProcessingDialog />)
+    click(findButton(t('batch.trigger')))
+    await waitFor(() => expect(document.body.textContent).toMatch(/WebDAV 来源已变更|WebDAV location changed/))
+    expect(document.body.textContent).not.toContain('a.epub')
+    expect(useBatchQueueStore.getState().queue).toHaveLength(0)
+  })
+
+  it('选书后切换来源，旧目录的选择被清空', async () => {
+    await open()
+    click(byId('select-all'))
+    expect(document.body.textContent).toContain(t('batch.fileCount', { count: 2 }))
+    act(() => cfg().setWebDAVSyncPath('/changed'))
+    await waitFor(() => expect(document.body.textContent).toContain(t('batch.fileCount', { count: 0 })))
+    expect(useBatchQueueStore.getState().queue).toHaveLength(0)
+    expect(engine.processItem).not.toHaveBeenCalled()
   })
 
   it('实际随机取 5 本并在执行时关闭跳过，随后从队列页补跑部分结果', async () => {
@@ -380,9 +410,9 @@ describe('BatchProcessingDialog', () => {
     await selectOption(byId('batch-max-files'), t('batch.rangeFirst', { count: 5 }))
     await selectOption(byId('batch-order'), t('batch.orderRandom'))
     click(row('sub'))
-    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/sub/'))
+    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/sub/', false, expect.stringMatching(/^[a-f0-9]{64}$/)))
     click(findButton(t('webdav.browser.up')))
-    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/'))
+    await waitFor(() => expect(dav.getDirectoryContents).toHaveBeenLastCalledWith('/books/', false, expect.stringMatching(/^[a-f0-9]{64}$/)))
   })
 
   it('云端缓存状态未知时提醒；导图模式拒绝开始', async () => {

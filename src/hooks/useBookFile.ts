@@ -34,6 +34,9 @@ import {
   type BookProcessor,
 } from '@/services/pipeline/extract'
 import { EMPTY_CLOUD, useBookFileCloudCache } from './useBookFileCloudCache'
+import { extractionSnapshot, type RunRecord } from '@/services/runRecovery/record'
+import type { PreparedRecovery } from '@/services/runRecovery/source'
+import type { RecoverySource } from '@/services/runRecovery/execution'
 
 export type { CloudCacheState } from './useBookFileCloudCache'
 
@@ -63,7 +66,13 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
   const processingOptions = useConfigStore((s) => s.processingOptions)
   const webdavEnabled = useConfigStore((s) => s.webdavConfig.enabled)
 
-  const [file, setFile] = useState<File | null>(null)
+  const [file, setCurrentFile] = useState<File | null>(null)
+  const [dav, setDav] = useState<RecoverySource['dav']>()
+  const [extraction, setExtraction] = useState(() => extractionSnapshot(processingOptions))
+  const setFile = useCallback((file: File | null, source?: RecoverySource['dav']) => {
+    setCurrentFile(file)
+    setDav(source)
+  }, [])
   const [extractingChapters, setExtractingChapters] = useState(false)
   const [pdfImport, setPdfImport] = useState<PdfImportState | null>(null)
   const [preflight, setPreflight] = useState<PreflightState | null>(null)
@@ -90,6 +99,31 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
   const cancelPdfImport = useCallback(() => extractionRef.current?.abort(), [])
   const fullBookDataRef = useRef<AnyBookData | null>(null)
   const bookIdRef = useRef<{ file: File; id: Promise<string | null> } | null>(null)
+
+  /** 换书重置后直接接管核对过的解析资源，避免再次提取变更选章或触发目录模型。 */
+  const restoreBook = useCallback((run: RunRecord, book: PreparedRecovery, bookId: string, target?: string) => {
+    processorRef.current = book.takeProcessor()
+    fullBookDataRef.current = book.data
+    ocrPagesRef.current = book.ocrPages
+    bookIdRef.current = { file: book.file, id: Promise.resolve(bookId) }
+    forcedVersionRef.current = run.extractionVersion
+    setFile(book.file, run.source.kind === 'webdav' && target ? { path: run.source.path, target } : undefined)
+    setFullBookData(book.data)
+    setBookData({ title: book.data.title, author: book.data.author })
+    setExtractedChapters(book.chapters)
+    setSelectedChapters(book.selectedIds)
+    setExtraction(run.extraction)
+    setExtractionVersion(run.extractionVersion)
+    setExtractionReason(run.extractionVersion ? 'mark' : null)
+    setActiveExtractionVersion(run.extractionVersion)
+    const pdf = book.pdfReport
+    const report = safeRunPreflight({
+      chapters: book.chapters, format: detectBookFormat(book.file) ?? 'text',
+      pdf: pdf && { totalPages: pdf.totalPages, textPages: pdf.textPages.length, emptyPages: pdf.emptyPages.length },
+    })
+    setPreflight({ report, failed: !report })
+    if (pdf) setPdfImport({ startedAt: Date.now(), endedAt: Date.now(), status: 'done', report: pdf })
+  }, [setFile])
 
   /** 当前书的本地缓存 id（文件指纹）；无文件或不可哈希时为 null */
   const getBookId = useCallback(
@@ -238,6 +272,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
 
         setFullBookData(result)
         setExtractedChapters(result.chapters)
+        setExtraction(extractionSnapshot(processingOptions))
         setExtractionVersion(version)
         setExtractionReason(decided?.reason ?? null)
         // 云端状态不明下的判断只是临时的：开始处理时不写本机标记，下次云端状态明确再定
@@ -315,6 +350,8 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
 
   return {
     file,
+    restoreBook,
+    recoverySource: { dav, extraction, extractionVersion },
     setFile,
     extractingChapters,
     pdfImport,

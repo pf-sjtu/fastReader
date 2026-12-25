@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // 引擎的开书前预估闸门：提取完成后、调用模型前。重依赖全部 mock，只看是否进入流水线。
@@ -21,7 +22,7 @@ vi.mock('../src/stores/configStore', () => ({
 }))
 vi.mock('../src/services/cloudCacheService', () => ({ cloudCacheService: {} }))
 vi.mock('../src/services/ai', () => ({ AIService: class {} }))
-vi.mock('../src/services/runEstimate', () => ({ estimateRun }))
+vi.mock('../src/services/runEstimate', () => ({ estimatePipelineRun: estimateRun }))
 vi.mock('../src/services/pipeline/bookPipeline', () => ({ runBookPipeline }))
 vi.mock('../src/services/pipeline/batchItem', () => ({
   batchMsg: (_k: string, d: string) => d,
@@ -36,9 +37,11 @@ vi.mock('../src/services/pipeline/batchItem', () => ({
 }))
 
 import { BatchProcessingEngine } from '../src/services/batchProcessingEngine'
+import { captureRunConfig } from '@/services/runConfig'
+import { useConfigStore } from '@/stores/configStore'
 import type { BatchProcessingConfig, BatchQueueItem } from '../src/stores/batchQueueStore'
 
-const item: BatchQueueItem = { id: '1', fileName: 'b.epub', filePath: '/b.epub', status: 'pending', progress: 0 }
+const item: BatchQueueItem = { ...captureRunConfig(useConfigStore.getState()).binding, id: '1', fileName: 'b.epub', filePath: '/b.epub', status: 'pending', progress: 0 }
 const config: BatchProcessingConfig = {
   sourcePath: '/',
   maxFiles: 0,

@@ -5,6 +5,7 @@ import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConfigStore, useWebDAVConfig } from '../../../stores/configStore'
 import { webdavService, type WebDAVFileInfo } from '../../../services/webdavService'
+import { webdavTargetKey, webdavTargetToken } from '../../../services/webdavProxyUtils'
 
 export type DirectoryResult = { ok: true; files: WebDAVFileInfo[] } | { ok: false; error: string }
 
@@ -46,11 +47,16 @@ export function useWebDAVClient() {
 
   /** 列目录（含按需初始化）；失败返回统一文案 */
   const listDirectory = useCallback(
-    async (path: string): Promise<DirectoryResult> => {
+    async (path: string, expectedTarget?: string): Promise<DirectoryResult> => {
       const initError = await ensureReady()
       if (initError) return { ok: false, error: initError }
       try {
-        const r = await webdavService.getDirectoryContents(path)
+        const token = expectedTarget && await webdavTargetToken(expectedTarget)
+        if (expectedTarget && expectedTarget !== webdavTargetKey(useConfigStore.getState().webdavConfig)) {
+          return { ok: false, error: t('webdav.errors.loadFailed') }
+        }
+        const r = token ? await webdavService.getDirectoryContents(path, false, token)
+          : await webdavService.getDirectoryContents(path)
         if (r.success && r.data) return { ok: true, files: r.data }
         return { ok: false, error: r.error || t('webdav.errors.loadFailed') }
       } catch (err) {

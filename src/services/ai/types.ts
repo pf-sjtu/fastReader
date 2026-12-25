@@ -31,6 +31,13 @@ export interface Chapter {
 
 /** AI 调用选项（C1）：取消信号一路传到 provider 的 fetch 与重试 sleep */
 export interface AICallOptions {
+  control?: import('../failure/run').RunControl
+  /** 仅由 BaseAIProvider 在每次 operation 的私有副本中设置，调用者的 opts 可被并发复用。 */
+  reservation?: {
+    estimate: { inputTokens: number; outputTokens: number }
+    id?: number
+    usage?: import('../../types/ai').UsageReport
+  }
   signal?: AbortSignal
   /** 输出因长度上限被截断时回调（AIService 返回字符串，无法挂字段） */
   onTruncated?: (info: { finishReason?: string }) => void

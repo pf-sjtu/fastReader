@@ -17,6 +17,21 @@ import type { ProcessingMetadata } from '../src/services/cloudCacheService'
 
 describe('MetadataFormatter', () => {
   describe('generateMetadata', () => {
+    it('使用开跑价格与汇率，只有总量时云端重开仍未计价', () => {
+      const input = {
+        fileName: 'sample.md', model: 'sample', chapterDetectionMode: 'normal',
+        selectedChapters: [1], chapterCount: 1, originalCharCount: 800, processedCharCount: 120,
+        pricing: { input: 1, output: 2, exchangeRate: 6.5 },
+        aiResponseInfo: { inputTokens: 1000, outputTokens: 500 },
+      }
+      const roundtrip = (data: ProcessResultInfo) => parseMetadataFromContent(formatAsHTMLComment(generateMetadata(data)))
+      expect(roundtrip(input)).toMatchObject({ costUSD: 0.002, costRMB: 0.013, exchangeRate: 6.5 })
+      const mixed = roundtrip({ ...input, aiResponseInfo: { ...input.aiResponseInfo, blindTokens: 320 } })
+      expect(mixed).toMatchObject({ pricingKnown: false, blindTokens: 320, inputTokens: 1000, outputTokens: 500 })
+      expect(mixed?.costUSD).toBeUndefined()
+      expect(mixed?.costRMB).toBeUndefined()
+    })
+
     it('should generate metadata with correct structure', () => {
       const result: ProcessResultInfo = {
         fileName: 'test.epub',

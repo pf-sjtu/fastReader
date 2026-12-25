@@ -6,6 +6,7 @@ import { AIService } from './ai'
 import { cloudCacheService } from './cloudCacheService'
 import type { ChapterData } from './epubProcessor'
 import { useConfigStore } from '../stores/configStore'
+import { BATCH_CONFIG_MISMATCH, captureRunConfig, compareBatchConfig, freezeBatchConfig, type RunConfig } from './runConfig'
 import type { BatchQueueItem, BatchProcessingConfig } from '../stores/batchQueueStore'
 import type { BatchProcessingCallbacks, BatchProcessingResult, BatchProcessingSummary } from '../types/batch'
 import { clampConcurrency, mapPoolOrdered } from '../utils/async'
@@ -41,13 +42,12 @@ export class BatchProcessingEngine {
   private static readonly DEFAULT_REQUEST_THROTTLE_MS = 100
 
   /** 为单个文件创建 AI 服务（局部实例，避免文件级并行时 token 计数串号） */
-  private createAIService(onTokenUsage?: (tokens: number) => void, onUsage?: (usage: UsageReport) => void): AIService {
-    const { aiConfig, aiServiceOptions } = useConfigStore.getState()
+  private createAIService(run: RunConfig, onTokenUsage?: (tokens: number) => void, onUsage?: (usage: UsageReport) => void): AIService {
     // 必须带上 providerId：浏览器内请求走 /api/ai，服务端靠它定位 baseUrl 与密钥
     return new AIService(
-      { ...aiConfig },
-      () => useConfigStore.getState().promptConfig,
-      { maxRetries: aiServiceOptions.maxRetries, baseRetryDelay: aiServiceOptions.baseRetryDelay, onTokenUsage, onUsage }
+      run.aiConfig,
+      run.promptConfig,
+      { ...run.aiServiceOptions, onTokenUsage, onUsage }
     )
   }
 
@@ -82,6 +82,11 @@ export class BatchProcessingEngine {
     }
     const mode = config.processingMode
     assertBatchModeSupported(mode)
+    config = freezeBatchConfig(config)
+    const initial = captureRunConfig(useConfigStore.getState(), { batchConfig: config })
+    if (queueItems.some(item => compareBatchConfig(item, initial.binding).kind !== 'match')) {
+      throw new Error(BATCH_CONFIG_MISMATCH)
+    }
 
     this.isRunning = true
     this.shouldStop = false
@@ -98,6 +103,7 @@ export class BatchProcessingEngine {
       // 导图模式用逐本 manifest 判定，不需要列 MD 目录
       if (config.skipProcessed && mode === 'summary') {
         const listing = await cloudCacheService.fetchCacheFileNamesStatus()
+        if (listing.status === 'changed') throw new Error(BATCH_CONFIG_MISMATCH)
         if (listing.status === 'unknown') {
           const err = new Error(`${BATCH_CACHE_STATUS_UNKNOWN_ERROR}（${listing.error}）`)
           this.callbacks.onError?.(err)
@@ -108,7 +114,7 @@ export class BatchProcessingEngine {
 
       // 文件级并行（可配置，默认 3）；结果数组与完成回调按队列顺序提交
       const fileConcurrency = clampConcurrency(
-        config.fileConcurrency ?? useConfigStore.getState().processingOptions.chapterConcurrency ?? 3
+        config.fileConcurrency ?? initial.processingOptions.chapterConcurrency ?? 3
       )
 
       try {
@@ -123,6 +129,7 @@ export class BatchProcessingEngine {
             const result = await this.processItem(item, config, cachedFileNames)
             // 致命错误：停止出队，剩余文件不再处理
             if (result.fatal) this.stop()
+            else if (result.stopReason) this.pause()
             return result
           },
           {
@@ -203,8 +210,8 @@ export class BatchProcessingEngine {
   }
 
   /** 提取章节（解析器按格式动态加载，用完即释放） */
-  private extractChapters(fileName: string, fileData: ArrayBuffer, options: ExtractionOptions): Promise<ChapterData[]> {
-    return extractChaptersFromData(fileName, fileData, options)
+  private extractChapters(fileName: string, fileData: ArrayBuffer, options: ExtractionOptions, run: RunConfig): Promise<ChapterData[]> {
+    return extractChaptersFromData(fileName, fileData, options, run)
   }
 
   private getRequestThrottleMs(config: BatchProcessingConfig): number {

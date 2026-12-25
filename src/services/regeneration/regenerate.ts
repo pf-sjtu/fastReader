@@ -13,7 +13,7 @@ import { composeChapterExtra, type ReadingPurpose } from '@/services/prompts/rea
 import { joinChapterMeta } from '@/services/prompts/chapterMeta'
 import { chapterHash } from '@/services/source/chapterHash'
 import type { SourceMapping } from '@/services/source/mapping'
-import { isFailedText, isUsableText } from '@/utils/resultStatus'
+import { isUnprocessedText, isFailedText, isUsableText } from '@/utils/resultStatus'
 import type { CacheService } from '@/services/cacheService'
 import { runBookPipeline, type BookPipelineResult, type ChapterInput, type PipelineAI, type PipelineCache, type RunBookPipelineInput } from '@/services/pipeline/bookPipeline'
 import { createLocalPipelineCache, resolvePromptTemplates, type LocalCacheContext } from '@/services/pipeline/persistence'
@@ -65,6 +65,7 @@ export interface RegenerateRun {
   bookContext?: RunBookPipelineInput['bookContext']
   /** 没有冻结快照时先跑种子章冻结（只补跑失败章传 true；单章重生成不传） */
   freezeBookContext?: boolean
+  skipSeeds?: RunBookPipelineInput['skipSeeds']
 }
 
 export async function runChapterRegeneration(run: RegenerateRun): Promise<BookPipelineResult> {
@@ -95,6 +96,7 @@ export async function runChapterRegeneration(run: RegenerateRun): Promise<BookPi
     onChapterStream: run.onChapterStream,
     bookContext: run.bookContext,
     freezeBookContext: run.freezeBookContext,
+    skipSeeds: run.skipSeeds,
   })
 }
 
@@ -118,7 +120,7 @@ export function replaceChapter(
 ): Chapter[] {
   return chapters.map((c) => {
     if (c.id !== resultId) return c
-    const { meta: _m, quality: _q, ...rest } = c
+    const { meta: _m, quality: _q, failure: _f, ...rest } = c
     return {
       ...rest,
       summary: next.summary,
@@ -180,13 +182,14 @@ export function findFailedTargets(
   results: readonly Chapter[],
   sources: readonly ChapterInput[],
   mappings: readonly SourceMapping[],
-  expectedTotal?: number | null
+  expectedTotal?: number | null,
+  includeUnprocessed = false
 ): FailedTarget[] {
   const orderOf = new Map(sources.map((s, i) => [s.id, i]))
   const byId = new Map(sources.map((s) => [s.id, s]))
   const out: FailedTarget[] = []
   for (const r of results) {
-    if (!isFailedText(r.summary)) continue
+    if (!isFailedText(r.summary) && !(includeUnprocessed && isUnprocessedText(r.summary))) continue
     const sid = mappings.find((m) => m.resultId === r.id)?.sourceId ?? (byId.has(r.id) ? r.id : null)
     const src = sid ? byId.get(sid) : undefined
     if (src) out.push({ resultId: r.id, source: src, sourceOrder: orderOf.get(src.id)! })
@@ -200,6 +203,21 @@ export function findFailedTargets(
     }
   }
   return out.sort((a, b) => a.sourceOrder - b.sourceOrder)
+}
+
+/** 仅复用能映射到原文的现有种子。保留未处理占位会阻止冻结不完整的快照。 */
+export function skipSeedsForRetry(
+  book: RegenerateRun['bookContext'], results: readonly Chapter[], mappings: readonly SourceMapping[],
+  selected: readonly ChapterInput[]
+) {
+  const skip = new Map<string, Chapter>()
+  for (const seed of book?.seeds ?? []) {
+    if (selected.some(c => c.id === seed.id)) continue
+    const id = mappings.find(m => m.sourceId === seed.id)?.resultId ?? seed.id
+    const prior = results.find(c => c.id === id)
+    if (prior && (isUnprocessedText(prior.summary) || (prior.processed && isUsableText(prior.summary)))) skip.set(seed.id, prior)
+  }
+  return skip
 }
 
 /** 原文章标识 */

@@ -1,5 +1,7 @@
 // 章节相关设置：命名 / 通知 / 跳过无关章节 / 递归深度 / 并行数 / 章节识别模式
 import { useTranslation } from 'react-i18next'
+import { useSyncExternalStore } from 'react'
+import { notificationService } from '@/services/notificationService'
 import { Settings } from 'lucide-react'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -24,9 +26,23 @@ const RECURSION_KEYS = [
 const CONCURRENCY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10]
 const TOC_DEPTHS = [1, 2, 3, 4, 5]
 
+function permissionDenied() {
+  return typeof Notification !== 'undefined' && Notification.permission === 'denied'
+}
+
+function subscribePermission(refresh: () => void) {
+  window.addEventListener('focus', refresh)
+  window.addEventListener('juhua:notification-permission', refresh)
+  return () => {
+    window.removeEventListener('focus', refresh)
+    window.removeEventListener('juhua:notification-permission', refresh)
+  }
+}
+
 export function ChapterSection({ processing }: { processing: boolean }) {
   const { t } = useTranslation()
   const opts = useProcessingOptions()
+  const denied = useSyncExternalStore(subscribePermission, permissionDenied)
   const s = useConfigStore.getState
   const chapterConcurrency = opts.chapterConcurrency ?? 3
   const epubTocDepth = opts.epubTocDepth || 1
@@ -66,7 +82,10 @@ export function ChapterSection({ processing }: { processing: boolean }) {
               <Switch
                 id="enable-notification"
                 checked={opts.enableNotification}
-                onCheckedChange={(v) => s().setEnableNotification(v)}
+                onCheckedChange={(v) => {
+                  s().setEnableNotification(v)
+                  if (v) void notificationService.requestPermission()
+                }}
                 disabled={processing}
               />
               <Label htmlFor="enable-notification" className="text-sm">
@@ -74,6 +93,7 @@ export function ChapterSection({ processing }: { processing: boolean }) {
               </Label>
             </div>
             <p className="text-xs text-muted-foreground">{t('config.notificationDescription')}</p>
+            {opts.enableNotification && denied && <p role="status" className="t-note text-warning">{t('config.notificationDenied')}</p>}
           </div>
         </div>
       </div>

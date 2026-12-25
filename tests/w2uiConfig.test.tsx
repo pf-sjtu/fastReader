@@ -165,6 +165,21 @@ describe('RateLimitSection', () => {
 })
 
 describe('ProcessingSection / ChapterSection', () => {
+  it('打开通知开关立即申请权限，被拒后在开关旁解释', async () => {
+    store().setEnableNotification(false)
+    const api = { permission: 'default', requestPermission: vi.fn(async () => { api.permission = 'denied'; return 'denied' }) }
+    vi.stubGlobal('Notification', api)
+    m = mount(<ChapterSection processing={false} />)
+    expect(api.requestPermission).not.toHaveBeenCalled()
+    click(byId('enable-notification'))
+    expect(api.requestPermission).toHaveBeenCalledTimes(1)
+    await flush()
+    expect(m.container.textContent).toContain(t('config.notificationDenied'))
+    api.permission = 'granted'
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    expect(m.container.textContent).not.toContain(t('config.notificationDenied'))
+  })
+
   it('处理模式、书籍类型、输出语言写入 store', async () => {
     m = mount(<ProcessingSection processing={false} />)
     await selectOption(byId('processing-mode'), t('config.mindmapMode'))

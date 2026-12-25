@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mergeUsage } from '../functions/_lib/usageMerge.js'
 import { setPricingProvider } from '../src/services/metadataFormatter'
 import { __resetUsageState, FLUSH_INTERVAL_MS, useUsageStore } from '../src/stores/usage'
-import { beginBookRun, endBookRun, recordUsageReport } from '../src/services/usage/recorder'
+import { beginBookRun, beginBookRunWith, createUsageHandler, endBookRun, recordUsageReport } from '../src/services/usage/recorder'
 import { UNATTRIBUTED_KEY, type UsageDoc } from '../src/services/usage/ledger'
 import type { UsageReport } from '../src/types/ai'
 
@@ -66,6 +66,18 @@ async function flush() {
 }
 
 describe('记录时计价', () => {
+  it('冻结的单价和未知状态均不受后续目录变更影响', async () => {
+    const book = () => ({ title: '书' })
+    const priced = createUsageHandler(book, undefined, { input: 3, output: 6, exchangeRate: 7 })
+    const unpriced = createUsageHandler(book, undefined, null)
+    setPricingProvider(() => ({ input: 9, output: 9 }))
+    priced(report())
+    unpriced(report())
+    await flush()
+    expect(serverDoc.totalCostUSD).toBeCloseTo(0.006)
+    expect(serverDoc.byDay?.['2026-12-05']['priced-model'].unpricedTokens).toBe(1500)
+  })
+
   it('价格已知：按输入 / 输出算费用并归到书与日期（本地日期）', async () => {
     recordUsageReport(report(), { title: '示例书', author: '作者' })
     await flush()
@@ -211,6 +223,14 @@ describe('切标签页（visibilitychange）', () => {
 })
 
 describe('一本书的预估 / 实际 / 命中缓存', () => {
+  it('仅把预估总量提交给共享账本，不带本地复用明细', async () => {
+    const estimate = { inputTokens: 100, outputTokens: 20, costUSD: null, breakdown: { reusableChapterIds: ['local-only'] } }
+    const key = beginBookRunWith({ title: '书' }, estimate)
+    endBookRun(key, { cached: 1, total: 2 })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(requests[0].patch.byBook?.['书|'].lastRun?.estimate).toEqual({ inputTokens: 100, outputTokens: 20, costUSD: null })
+  })
+
   it('结束时写入 lastRun，实际只累加该书的调用', async () => {
     const key = beginBookRun({ title: '示例书', author: '作者' }, ['一二三四五六七八九十'.repeat(100)], 'priced-model')
     expect(key).toBe('示例书|作者')

@@ -1,6 +1,6 @@
 import { sha256Hex } from '../pipeline/cacheKeys'
 import { parseUnifiedMarkdown } from '../metadataFormatter'
-import { isPlaceholderText, isUsableText } from '@/utils/resultStatus'
+import { writtenChapter, isUsableText } from '@/utils/resultStatus'
 import type { Chapter, BookStepsFp } from '@/types/book'
 
 export const CHAPTER_HASH_VERSION = 2
@@ -31,11 +31,11 @@ export interface SummaryData {
   configFp?: string
 }
 export async function buildChapterHashes(chapters: readonly Input[], config: string, md?: string): Promise<ChapterHashFile | null> {
-  const written = chapters.filter(ch => !isPlaceholderText(ch.summary))
+  const written = chapters.filter(ch => writtenChapter(ch.summary))
   const parsed = md === undefined ? null : parseUnifiedMarkdown(md).data.chapters
   const entries: HashEntry[] = []
   for (const [index, ch] of written.entries()) {
-    if (!ch.content || ch.provenance?.instruction || ch.excludeFromResume) continue
+    if (!ch.content || (ch.summary !== undefined && !isUsableText(ch.summary)) || ch.provenance?.instruction || ch.excludeFromResume) continue
     const entry: HashEntry = { index, title: ch.title, hash: await chapterContentHash(ch.title, ch.content) }
     if (parsed) {
       const summary = parsed[index]?.summary

@@ -3,6 +3,7 @@
  * 调用点只需 `onUsage: createUsageHandler(...)`。
  */
 import type { UsageReport } from '../../types/ai'
+import type { RunPricing } from '../runBudget/pricing'
 import { useUsageStore, type RunEstimateInput } from '../../stores/usage'
 import { calculateCost } from '../metadataFormatter'
 import { estimateRun } from '../runEstimate'
@@ -24,12 +25,13 @@ export function recordUsageReport(
   report: UsageReport,
   book?: UsageBook | null,
   now: Date = new Date(),
-  detached = false
+  detached = false,
+  pricing?: RunPricing | null
 ): void {
   let costUSD: number | null = null
   if (!report.onlyTotal) {
     try {
-      const cost = calculateCost(report.model, report.input, report.output)
+      const cost = calculateCost(report.model, report.input, report.output, pricing)
       costUSD = cost.pricingKnown ? cost.costUSD : null
     } catch {
       costUSD = null
@@ -67,7 +69,10 @@ export function beginBookRun(book: UsageBook, chapterContents: readonly string[]
 export function beginBookRunWith(book: UsageBook, estimate: RunEstimateInput | null): string | null {
   const key = bookKeyOfUsage(book)
   if (!key) return null
-  useUsageStore.getState().beginRun(key, book.title?.trim() ?? '', estimate)
+  // 调用方可能传入完整分项预估。共享账本不保存选章、命中 id 等本地信息。
+  useUsageStore.getState().beginRun(key, book.title?.trim() ?? '', estimate && {
+    inputTokens: estimate.inputTokens, outputTokens: estimate.outputTokens, costUSD: estimate.costUSD,
+  })
   return key
 }
 
@@ -88,9 +93,10 @@ export function endBookRun(key: string | null, stats?: { cached: number; total: 
  */
 export function createUsageHandler(
   getBook: () => UsageBook | null | undefined,
-  isCurrent: () => boolean = () => true
+  isCurrent: () => boolean = () => true,
+  pricing?: RunPricing | null
 ): (report: UsageReport) => void {
   return (report) => {
-    recordUsageReport(report, getBook(), new Date(), !isCurrent())
+    recordUsageReport(report, getBook(), new Date(), !isCurrent(), pricing)
   }
 }

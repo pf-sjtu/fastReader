@@ -13,6 +13,7 @@ import { useConfigStore } from '@/stores/configStore'
 import { logger } from '@/lib/logger'
 import { outlineCacheInput, refineWithLlm } from './tocOutline'
 import type { TocRestructureOptions } from '@/services/epubProcessor'
+import type { RunConfig } from '../runConfig'
 
 /** 能还原层级的处理器（目前只有 EpubProcessor；PDF 等没有这个方法） */
 export interface TocRestructurable {
@@ -31,12 +32,12 @@ async function cacheKeyFor(model: string, labels: string[]): Promise<string | nu
 }
 
 /** 用当前 AI 配置判层级；没有可用服务商返回 null（表示「不用 LLM」） */
-export function createTocLevelResolver(cacheOnly = false): TocRestructureOptions['resolveLevels'] | undefined {
-  const { aiConfig } = useConfigStore.getState()
+export function createTocLevelResolver(cacheOnly = false, run?: RunConfig): TocRestructureOptions['resolveLevels'] | undefined {
+  const { aiConfig } = run ?? useConfigStore.getState()
   if (!aiConfig.model || aiConfig.hasCredentials === false) return undefined
 
   return async (labels, signal) => {
-    const { aiConfig: cfg, aiServiceOptions } = useConfigStore.getState()
+    const { aiConfig: cfg, aiServiceOptions, promptConfig } = run ?? useConfigStore.getState()
     const modelId = `${cfg.providerId ?? cfg.provider}/${cfg.model}`
     const key = await cacheKeyFor(modelId, labels)
     if (key) {
@@ -47,7 +48,7 @@ export function createTocLevelResolver(cacheOnly = false): TocRestructureOptions
 
     const ai = new AIService(
       { ...cfg },
-      () => useConfigStore.getState().promptConfig,
+      promptConfig,
       { maxRetries: aiServiceOptions.maxRetries, baseRetryDelay: aiServiceOptions.baseRetryDelay }
     )
     const levels = await refineWithLlm(labels, (entries, prior) => ai.refineTocLevels(entries, prior, { signal }), signal)
@@ -61,11 +62,11 @@ export function createTocLevelResolver(cacheOnly = false): TocRestructureOptions
  * 按处理选项给处理器配好目录还原；非 EPUB 处理器直接忽略。
  * enabled=false 时恢复旧行为（扁平目录逐条成章）。
  */
-export function applyTocRestructure(processor: unknown, enabled: boolean, signal?: AbortSignal, cacheOnly = false): void {
+export function applyTocRestructure(processor: unknown, enabled: boolean, signal?: AbortSignal, cacheOnly = false, run?: RunConfig): void {
   if (!hasTocRestructure(processor)) return
   processor.configureTocRestructure({
     enabled,
-    resolveLevels: enabled ? createTocLevelResolver(cacheOnly) : undefined,
+    resolveLevels: enabled ? createTocLevelResolver(cacheOnly, run) : undefined,
     signal,
   })
 }

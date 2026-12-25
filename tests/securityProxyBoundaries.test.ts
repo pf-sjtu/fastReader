@@ -141,6 +141,7 @@ describe('代理响应的文档隔离', () => {
     const next = vi.fn(async () => new Response('fixture', { headers: { 'Cache-Control': 'public' } }))
     const denied = await middleware({ request: new Request(app + path), env, next })
     expect(denied.status).toBe(401)
+    expect(denied.headers.get('X-Juhua-Error-Source')).toBe('auth')
     expectIsolation(denied)
     expect(next).not.toHaveBeenCalled()
     const token = await createSessionToken(env)

@@ -30,9 +30,10 @@ type ConfigTab = keyof typeof TAB_TITLE_KEY
 interface ConfigDialogProps {
   processing: boolean
   file: File | null
+  triggerLabel?: string
 }
 
-export function ConfigDialog({ processing, file }: ConfigDialogProps) {
+export function ConfigDialog({ processing, file, triggerLabel }: ConfigDialogProps) {
   const { t } = useTranslation()
   // 受控 open：章节预览仅在对话框打开时解析文件
   const [open, setOpen] = useState(false)
@@ -43,7 +44,7 @@ export function ConfigDialog({ processing, file }: ConfigDialogProps) {
       <DialogTrigger asChild>
         <Button variant="outline" size="sm" disabled={processing} className="flex items-center gap-1">
           <Settings className="h-3.5 w-3.5" />
-          {t('config.title')}
+          {triggerLabel ?? t('config.title')}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-w-[95vw] md:max-w-2xl max-h-[85vh] w-full">

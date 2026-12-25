@@ -11,6 +11,7 @@ import { ChevronDown, ChevronUp, Play, Pause, Square, Trash2, Loader2, CheckCirc
 import { canRetryBatchItem, isPartialBatchItem, useBatchQueueStore, useBatchProcessingStatus, useBatchStats } from '../../stores/batchQueueStore'
 import { runBatchQueue } from './batchQueueRunner'
 import { BatchStatusBadge } from './batch/BatchStatusBadge'
+import { BatchConfigBanner } from './batch/BatchConfigBanner'
 import { useBatchQueueControls } from './batch/useBatchQueueControls'
 import { toast } from 'sonner'
 
@@ -48,7 +49,7 @@ export function BatchQueuePanel() {
       const s = useBatchQueueStore.getState()
       if (!s.runner || s.isPaused || s.isProcessing) return
       if (s.runner.clientId === s.clientId || !s.isRunnerStale()) return
-      void controls.start().then((started) => {
+      void controls.start(true).then((started) => {
         if (started) toast.info(t('batch.toast.takenOver'))
       })
     }
@@ -96,6 +97,7 @@ export function BatchQueuePanel() {
           </div>
         </button>
       </CollapsibleTrigger>
+      <BatchConfigBanner onConfirm={controls.confirmConfig} />
 
       <CollapsibleContent>
         <div className="mt-2 space-y-3">
@@ -133,6 +135,9 @@ export function BatchQueuePanel() {
                   <span className="truncate flex-1">{item.fileName}</span>
                   {!!item.metadata?.failedChapters && (
                     <span className="text-warning">{t('batch.failedChapters', { count: item.metadata.failedChapters })}</span>
+                  )}
+                  {!!item.metadata?.unprocessedChapters && (
+                    <span className="text-warning">{t('batch.unprocessedChapters', { count: item.metadata.unprocessedChapters })}</span>
                   )}
                   {item.status === 'completed' && !isPartialBatchItem(item) && (
                     <CheckCircle className="h-3.5 w-3.5 text-success" />

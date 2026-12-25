@@ -26,7 +26,10 @@ import {
 } from 'lucide-react'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { webdavService, type WebDAVFileInfo } from '../../services/webdavService'
+import type { WebDAVFileInfo } from '../../services/webdavService'
+import { webdavTargetKey } from '@/services/webdavProxyUtils'
+import { downloadSource } from '@/services/runRecovery/open'
+import type { OpenFileOptions } from '@/services/runRecovery/execution'
 import { formatFileSize } from '../../utils/file'
 import { useWebDAVClient } from './webdav/useWebDAVClient'
 import { directoryPath, extOf, filterEntries, parentPath, sortEntries, type SortBy, type SortOrder } from './webdav/fileListUtils'
@@ -34,7 +37,7 @@ import { directoryPath, extOf, filterEntries, parentPath, sortEntries, type Sort
 interface WebDAVFileBrowserProps {
   open: boolean
   onClose: () => void
-  onFileSelect: (file: File) => void
+  onFileSelect: (file: File, options?: OpenFileOptions) => void
   allowedExtensions?: string[]
 }
 
@@ -60,6 +63,7 @@ const formatDate = (s: string) => new Date(s).toLocaleString()
 export function WebDAVFileBrowser({ open, onClose, onFileSelect, allowedExtensions = DEFAULT_EXTENSIONS }: WebDAVFileBrowserProps) {
   const { t } = useTranslation()
   const { config, listDirectory } = useWebDAVClient()
+  const sourceTarget = webdavTargetKey(config)
   const startPath = config.browsePath || '/'
 
   const [currentPath, setCurrentPath] = useState(startPath)
@@ -78,9 +82,12 @@ export function WebDAVFileBrowser({ open, onClose, onFileSelect, allowedExtensio
   const loadSeqRef = useRef(0)
 
   // 设置里的浏览路径变化 → 回到新起点（渲染期调整状态，避免 effect 里 setState 的级联渲染）
-  const [prevStartPath, setPrevStartPath] = useState(startPath)
-  if (startPath !== prevStartPath) {
-    setPrevStartPath(startPath)
+  const scope = JSON.stringify([sourceTarget, startPath])
+  const [prevScope, setPrevScope] = useState(scope)
+  if (scope !== prevScope) {
+    setPrevScope(scope)
+    setFiles([])
+    setSelectedFile(null)
     setCurrentPath(startPath)
     setPathHistory([startPath])
     setHistoryIndex(0)
@@ -91,7 +98,7 @@ export function WebDAVFileBrowser({ open, onClose, onFileSelect, allowedExtensio
       const seq = ++loadSeqRef.current
       setIsLoading(true)
       setError(null)
-      const r = await listDirectory(path)
+      const r = await listDirectory(path, sourceTarget)
       if (seq !== loadSeqRef.current) return
       if (r.ok) setFiles(r.files)
       else {
@@ -100,7 +107,7 @@ export function WebDAVFileBrowser({ open, onClose, onFileSelect, allowedExtensio
       }
       setIsLoading(false)
     },
-    [listDirectory]
+    [listDirectory, sourceTarget]
   )
 
   // 打开或路径变化时加载（listDirectory 内部按需初始化 WebDAV）
@@ -137,8 +144,11 @@ export function WebDAVFileBrowser({ open, onClose, onFileSelect, allowedExtensio
   const fetchFile = async (target: WebDAVFileInfo, failKey: string): Promise<globalThis.File | null> => {
     setIsDownloading(true)
     try {
-      // 传递文件名以避免特殊字符问题
-      const r = await webdavService.downloadFileAsFile(target.filename, target.basename)
+      const r = await downloadSource(target.filename, target.basename, sourceTarget)
+      if (!r) {
+        setError('WebDAV 同步目标已更改，请重新选书。')
+        return null
+      }
       if (!r.success || !r.data) {
         setError(r.error || t('webdav.browser.downloadFailed'))
         return null
@@ -152,7 +162,6 @@ export function WebDAVFileBrowser({ open, onClose, onFileSelect, allowedExtensio
     }
   }
 
-  // target 显式传入：行内下载按钮 setSelectedFile 后 state 尚未更新，不能读闭包里的 selectedFile
   const handleDownloadFile = async (target: WebDAVFileInfo) => {
     const data = await fetchFile(target, 'webdav.browser.downloadFailed')
     if (!data) return
@@ -170,7 +179,7 @@ export function WebDAVFileBrowser({ open, onClose, onFileSelect, allowedExtensio
     if (!selectedFile) return
     const data = await fetchFile(selectedFile, 'webdav.browser.selectFailed')
     if (!data) return
-    onFileSelect(data)
+    onFileSelect(data, { dav: { path: selectedFile.filename, target: sourceTarget } })
     onClose()
   }
 

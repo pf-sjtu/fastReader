@@ -7,8 +7,12 @@ import { useWebDAVConfig, useAIConfig, useProcessingOptions } from '../stores/co
 import { cloudCacheService } from '../services/cloudCacheService'
 import { startSummary, fixedIO } from '../services/cloudWrite/io'
 import { prepareSummary } from '../services/cloudWrite/commit'
+import { summaryReport } from '@/services/failure/sync'
+import { showSyncFailure } from '@/services/failure/syncNotice'
+import { PendingStorageError } from '@/services/cloudWrite/pending'
 import { saveWhole } from '../services/cloudWrite/upload'
 import { metadataFormatter } from '../services/metadataFormatter'
+import { chaptersComplete, missingBookStep } from '@/utils/chapterResults'
 import { getActiveExtractionVersion } from '../services/extraction/version'
 import { toast } from 'sonner'
 import type { BookSummary } from '../hooks/useBookProcessing'
@@ -65,6 +69,8 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
       epubTocDepth: processingOptions.epubTocDepth,
       selectedChapters: selectedChapters,
       chapterCount: bookSummary.chapters.length,
+      ...(bookSummary.stopReason || !chaptersComplete(bookSummary.chapters) || missingBookStep(bookSummary)
+        ? { isPartial: true } : {}),
       originalCharCount: originalCharCount,
       processedCharCount: processedCharCount,
       // 手动上传也要带上提取版本，否则下次续跑会按版本 1 重提取
@@ -115,30 +121,35 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
     setIsUploading(true)
     setUploadStatus('idle')
 
+    const report = summaryReport()
     try {
       const start = await startSummary(file.name)
-      if (start.base.status === 'error') {
-        toast.error(t('upload.existsUnknown'))
-        return
-      }
       const fileName = generateFileName()
       const p = await prepareSummary(generateMarkdownContent(), bookSummary)
       let verifyUpload = () => start.io.read(start.path)
       const r = await saveWhole(start, file.name, p, {
-        manual: true, destination: (io, path) => { verifyUpload = () => io.read(path) }
+        manual: true, report, destination: (io, path) => { verifyUpload = () => io.read(path) }
       })
+      report.outcome = r
       if (r === 'conflict' || r === 'changed') return
-      if (r === 'failed' || r === 'unsupported') throw new Error(t('upload.failed'))
+      if (r !== 'saved') {
+        setUploadStatus('error')
+        showSyncFailure(report)
+        return
+      }
       const verify = await verifyUpload()
       if (verify.status === 'missing') throw new Error(t('upload.verifyMissing'))
       if (verify.status !== 'ok') toast.warning(t('upload.verifyUnknown'))
-      const chartsNote = bookSummary.charts ? t(r === 'saved' ? 'upload.chartsIncluded' : 'upload.chartsFailed') : ''
-      if (r !== 'saved') toast.warning(t('cloudWrite.pending'))
+      const chartsNote = bookSummary.charts ? t('upload.chartsIncluded') : ''
       setUploadStatus('uploaded')
       toast.success(t('upload.success', { fileName, note: chartsNote }))
     } catch (error) {
-      console.error('上传失败:', error)
       setUploadStatus('error')
+      if (error instanceof PendingStorageError) {
+        report.storageError = error.message
+        showSyncFailure(report)
+        return
+      }
       toast.error(t('upload.failedWithError', { error: error instanceof Error ? error.message : t('common.unknownError') }))
     } finally {
       setIsUploading(false)

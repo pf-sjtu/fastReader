@@ -8,6 +8,7 @@ vi.mock('../../src/stores/configStore', () => ({
   useConfigStore: { getState: () => ({ webdavConfig: { enabled: true, syncPath: '/fr' } }) },
 }))
 
+import { bookContextFrom } from '@/services/pipeline/bookContext'
 import { resolveSourceChapters } from '../../src/services/source/mapping'
 import { emptyRevisionBook, revisionDeps } from '../../src/services/regeneration/revisionStore'
 import { retryFailedAction, type ActionContext } from '../../src/services/regeneration/chapterActions'
@@ -39,6 +40,24 @@ beforeEach(() => {
 })
 
 describe('只补跑失败章', () => {
+  it('首个种子导致停派：只补跑失败章不额外付费，继续时复用已完成种子', async () => {
+    const chapters = sources.map((s, i) => ({
+      ...s, summary: i === 0 ? '【处理失败】HTTP 401' : i === 1 ? '已完成的种子' : '【未处理】', processed: i === 1,
+    }))
+    const book = { title: '书', author: '', chapters, connections: '', overallSummary: '', stopReason: 'key' as const }
+    const { ai, calls } = countingAI()
+    const bookContext = bookContextFrom('书', '', sources, 'zh')
+    const retry = await retryFailedAction({ ...ctxFor(book, ai), bookContext, cacheCtx: null }, 8)
+    expect(calls.map(c => c.title)).toEqual([sources[0].title])
+    expect(retry!.book.chapters[2].summary).toBe('【未处理】')
+    expect(retry!.book.stopReason).toBe('key')
+    calls.length = 0
+    const remaining = await retryFailedAction({ ...ctxFor(retry!.book, ai), bookContext, cacheCtx: null }, 8, true)
+    expect(calls.map(c => c.title).sort()).toEqual(sources.slice(2).map(c => c.title).sort())
+    expect(remaining!.book.chapters.every(c => c.processed)).toBe(true)
+    expect(remaining!.book.stopReason).toBe('key')
+  })
+
   it('换设备：云端打开、3 章失败没写进 MD、本机没有任何缓存 → 恰好 3 章被送去模型，其余逐字不变且按原文顺序插回', async () => {
     const failed = new Set([2, 5, 7])
     const chapters: Chapter[] = sources
@@ -59,19 +78,41 @@ describe('只补跑失败章', () => {
     expect(res.book.chapters.find((c) => c.title === '第5章 标题5')?.provenance?.model).toBe('m')
   })
 
+  it.each([['', ''], ['关联', ''], ['', '综述'], ['关联', '综述']])('继续补齐停派章节，关联「%s」与综述「%s」都可用才清除停派和云端部分标记', async (connections, overallSummary) => {
+    const chapters = sources.map((s, i) => ({ ...s, processed: i !== 1, summary: i !== 1 ? '已完成' : '【未处理】' }))
+    const book = { title: '书', author: '', chapters, connections, overallSummary, stopReason: 'key' as const }
+    const metadata = generateMetadata({ fileName: '书.epub', model: 'A', chapterDetectionMode: 'normal',
+      selectedChapters: [], chapterCount: 8, originalCharCount: 1, processedCharCount: 1, isPartial: true })
+    const path = '/fr/书-完整摘要.md'
+    const files = new Map([[path, formatUnifiedMarkdown(book, metadata)]])
+    const writebackIO: WritebackIO = {
+      read: async p => files.has(p) ? { status: 'ok', text: files.get(p)!, etag: '"1"' } : { status: 'missing' },
+      write: async (p, text) => (files.set(p, text), 'saved'),
+    }
+    const artifacts = { io: { read: async () => null, write: async () => false, list: async () => [], removeDir: async () => true }, syncPath: '/fr', bookKey: '书|' }
+    const { ai, calls, bookCalls } = countingAI()
+    const result = await retryFailedAction({ ...ctxFor(book, ai), cloudKey: '书.epub', artifacts, writebackIO }, 8, true)
+    const cloud = parseUnifiedMarkdown(files.get(path)!)
+    expect(calls).toHaveLength(1)
+    expect(bookCalls).toEqual([])
+    expect(cloud.data.chapters[1].summary).toContain('第 1 次总结')
+    expect(cloud.metadata?.isPartial).toBe(!connections || !overallSummary)
+    expect(result?.book.stopReason).toBe(connections && overallSummary ? undefined : 'key')
+  })
+
   it('云端头部的 isPartial：没补齐时原样保留（不会把部分失败的书标成完整），补齐了才清掉', async () => {
     const md = formatUnifiedMarkdown(
-      { title: '书', chapters: sources.filter((_, i) => i !== 1 && i !== 4).map((s) => ({ id: s.id, title: s.title, summary: `${s.title}的云端总结` })) },
+      { title: '书', connections: '关联', overallSummary: '综述', chapters: sources.filter((_, i) => i !== 1 && i !== 4).map((s) => ({ id: s.id, title: s.title, summary: `${s.title}的云端总结` })) },
       { ...generateMetadata({ fileName: '书.epub', model: 'A', chapterDetectionMode: 'normal', selectedChapters: [], chapterCount: 8, originalCharCount: 1, processedCharCount: 1 }), isPartial: true }
     )
-    const run = async (failOn: string | null) => {
-      const files = new Map([['/fr/书-完整摘要.md', md]])
+    const run = async (failOn: string | null, cloudMd = md) => {
+      const files = new Map([['/fr/书-完整摘要.md', cloudMd]])
       const io: WritebackIO = {
         read: async (p) => (files.has(p) ? { status: 'ok', text: files.get(p)!, etag: '"1"' } : { status: 'missing' }),
         write: async (p, text) => (files.set(p, text), 'saved'),
       }
       const chapters: Chapter[] = parseUnifiedMarkdown(md).data.chapters.map((c, k) => ({ id: `history-${k}`, title: c.title, content: '', summary: c.summary, processed: true }))
-      const book: BookSummary = { title: '书', author: '', chapters, connections: '', overallSummary: '' }
+      const book: BookSummary = { title: '书', author: '', chapters, connections: '关联', overallSummary: '综述' }
       const { ai } = countingAI()
       const summarize = ai.summarizeChapter
       ai.summarizeChapter = async (title, ...rest) => {
@@ -88,6 +129,8 @@ describe('只补跑失败章', () => {
     const complete = await run(null)
     expect(parseUnifiedMarkdown(complete).metadata?.isPartial).toBe(false)
     expect(parseUnifiedMarkdown(complete).data.chapters.map((c) => c.title)).toEqual(sources.map((s) => s.title))
+    const remoteMissing = await run(null, md.replace('## 全书总结', '## 已移除'))
+    expect(parseUnifiedMarkdown(remoteMissing).metadata?.isPartial).toBe(true)
   })
 
   it('数不上（头部章数与缺失数不符）就不猜：只补跑结果里标着失败的章', () => {

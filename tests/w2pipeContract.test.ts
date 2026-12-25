@@ -78,7 +78,7 @@ describe('跨端契约：统一摘要 MD', () => {
 
   it('前端解析器完整解析样例（含首行用途注释时不误当元数据）', () => {
     const parsed = parseUnifiedMarkdown(sample)
-    expect(parsed.metadata).toEqual({ ...metadata, epubTocDepth: undefined })
+    expect(parsed.metadata).toEqual({ ...metadata, exchangeRate: 7, epubTocDepth: undefined })
     expect(parsed.data).toMatchObject({
       title: data.title,
       author: data.author,

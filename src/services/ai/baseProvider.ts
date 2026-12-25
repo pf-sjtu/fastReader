@@ -3,6 +3,9 @@
  * 提供共享的重试逻辑和工具方法
  */
 
+import { DispatchStopped, fatalReason, type RunControl } from '../failure/run'
+import { estimateRequest } from '../runEstimate'
+import { failureFrom, httpEvidence } from '../failure/classify'
 import type {
   AICallOptions,
   AIGenerateResult,
@@ -91,7 +94,9 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
             /* 呈现层的错误不影响请求 */
           }
         }
-        return this.doGenerateContent(request, opts)
+        return opts?.control?.budget
+          ? this.generateBudgeted(request, opts, opts.control)
+          : this.doGenerateContent(request, opts)
       },
       '内容生成',
       {
@@ -99,7 +104,8 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
         model: this.config.model,
         promptLength: request.prompt.length
       },
-      opts?.signal
+      opts?.signal,
+      opts?.control
     )
     if (isTruncatedFinishReason(result.finishReason)) {
       logger.warn(`[AI服务] ${this.name} 输出被长度上限截断 (finishReason=${result.finishReason})`)
@@ -143,26 +149,41 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
     operation: () => Promise<T>,
     operationName: string,
     context?: Record<string, unknown>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    control?: RunControl
   ): Promise<T> {
     const maxAttempts = Math.max(1, this.options.maxRetries)
 
+    const waitSignal = control && signal ? AbortSignal.any([signal, control.signal]) : control?.signal ?? signal
+    const wait = async (promise: Promise<void>) => {
+      try { await promise } catch (error) {
+        throwIfAborted(signal)
+        control?.check()
+        throw error
+      }
+    }
     for (let attempt = 1; ; attempt++) {
       // 其他并发请求刚收到 429：冷却结束前不发出
-      await waitProviderCooldown(this.cooldownKey, signal)
+      await wait(waitProviderCooldown(this.cooldownKey, waitSignal))
+      control?.check()
       throwIfAborted(signal)
 
       try {
         if (attempt > 1) {
           logger.info(`[AI服务] ${operationName} - 尝试第 ${attempt} 次`)
         }
-        return await operation()
+        const value = await operation()
+        control?.success()
+        return value
       } catch (error: unknown) {
         const kind = signal?.aborted ? 'abort' : classifyError(error)
         if (kind === 'abort') throw error
 
-        const message = (error as Error)?.message || String(error)
-        if (kind === 'fatal' || kind === 'context' || attempt >= maxAttempts) {
+        if (error instanceof DispatchStopped) throw error
+        const f = failureFrom(error)
+        const message = f.message
+        if (fatalReason(f) || f.kind === 'length' || kind === 'fatal' || kind === 'context' || attempt >= maxAttempts) {
+          control?.failure(error, this.learnedKey)
           logger.error(`[AI服务] ${operationName} - 失败（${kind}，第 ${attempt} 次）:`, {
             error: message,
             context
@@ -189,7 +210,7 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
             message
           )
         }
-        await abortableSleep(delay, signal)
+        await wait(abortableSleep(delay, waitSignal))
       }
     }
   }
@@ -202,60 +223,132 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
   }
 
   /**
-   * 把非 2xx 响应转为带 status/body/retryAfterMs 的错误
+   * 重试与分类在本地读取响应体，异常对象只带受限的诊断字段。
    */
   protected async createHttpError(response: Response, label: string): Promise<AIRequestError> {
     const body = await response.text().catch(() => '')
     const retryAfterMs =
       parseRetryAfterHeader(response.headers?.get?.('retry-after')) ?? parseRetryAfterBody(body)
-    return new AIRequestError(
-      `${label} API请求失败: ${response.status} ${response.statusText} - ${body}`,
-      { status: response.status, body, retryAfterMs }
-    )
+    const evidence = httpEvidence(response, body, this.type === 'ollama')
+    // 一些网关用 429 表示超长。沿用原有判据，但不把响应体复制到异常或日志。
+    const failure = failureFrom(evidence)
+    if (['rate', 'unknown'].includes(failure.kind) &&
+        classifyError({ status: response.status, message: body }) === 'context') {
+      evidence.code = 'context_length_exceeded'
+    }
+    return Object.assign(new AIRequestError(
+      `${label} API请求失败: ${failureFrom(evidence).message}`,
+      { status: response.status, retryAfterMs }
+    ), evidence)
   }
 
-  /**
-   * 记录 Token 使用量
-   */
-  protected recordTokenUsage(tokens: number): void {
-    if (this.onTokenUsage && tokens > 0) {
-      this.onTokenUsage(tokens)
+  protected isRunFailure(response: Response, body: string) {
+    return !!fatalReason(failureFrom(httpEvidence(response, body, this.type === 'ollama')))
+  }
+
+  /** 操作私有的预留，绝不把并发章节、整请求重试或降级前后的用量串到一起。 */
+  private async generateBudgeted(request: GenerateContentRequest, opts: AICallOptions, control: RunControl) {
+    const reservation: NonNullable<AICallOptions['reservation']> = { estimate: estimateRequest(request) }
+    const budget = control.budget!
+    let success = false
+    try {
+      const result = await this.doGenerateContent(request, { ...opts, reservation })
+      success = true
+      return result
+    } finally {
+      if (reservation.id !== undefined) {
+        try {
+          await budget.settle(reservation.id, success ? reservation.usage : null)
+        } catch {
+          // 结算保存失败：上一次已落盘的预留可保守恢复，已成功的结果仍交给流水线保存。
+          control.stop('budget')
+        }
+      }
     }
+  }
+
+  /** 每次实际发出前检查，含流式和参数降级。只有 fetch 本身失败才算无 HTTP 响应。 */
+  protected async sendGeneration(url: string, options: RequestInit, opts?: AICallOptions): Promise<Response> {
+    throwIfAborted(opts?.signal)
+    opts?.control?.check()
+    const control = opts?.control
+    const reservation = opts?.reservation
+    if (control?.budget && reservation) {
+      try {
+        // 同一 operation 再次发出只能是上一尝试被拒后的参数降级。
+        if (reservation.id !== undefined) {
+          const id = reservation.id
+          delete reservation.id
+          delete reservation.usage
+          await control.budget.settle(id, null)
+          throwIfAborted(opts.signal)
+          control.check()
+        }
+        reservation.id = await control.budget.beforeSend(reservation.estimate, control.pricing)
+      } catch (error) {
+        throwIfAborted(opts.signal)
+        control.stop('budget')
+        if (error instanceof DispatchStopped) throw error
+        throw new DispatchStopped()
+      }
+    }
+    let sent = false
+    const beforeFetch = () => {
+      throwIfAborted(opts?.signal)
+      // 只有并发后续请求超额时，已经获准的这一笔仍可发出。
+      const granted = control?.reason === 'budget' && reservation?.id !== undefined
+        && control.budget?.snapshot().stopped === 'limit'
+      if (!granted) control?.check()
+      sent = true
+    }
+    try {
+      if (this.type === 'ollama') beforeFetch() // 直连覆盖了代理包装器
+      return await this.fetchWithProxy(url, options, beforeFetch)
+    } catch (error) {
+      if (!sent) {
+        if (control?.budget && reservation?.id !== undefined) {
+          const id = reservation.id
+          delete reservation.id
+          await control.budget.cancelUnsent(id).catch(() => control.stop('budget'))
+        }
+        throw error
+      }
+      if (opts?.signal?.aborted || !(error instanceof TypeError || (error instanceof Error && error.name === 'NetworkError'))) throw error
+      throw Object.assign(new TypeError('Failed to fetch'), { source: 'network' })
+    }
+  }
+
+  protected recordTokenUsage(tokens: number): void {
+    if (tokens > 0) this.onTokenUsage?.(tokens)
   }
 
   /**
    * 记录一次调用的真实用量：同时触发总数回调（兼容）与分项回调。
    * 只有总数的响应传 { total }，不要自己拆分。
    */
-  protected recordUsage(raw: RawUsage | undefined): void {
+  protected recordUsage(raw: RawUsage | undefined, opts?: AICallOptions): void {
     const report = buildUsageReport(this.model, raw)
     if (!report) return
+    if (opts?.reservation) opts.reservation.usage = report
     this.recordTokenUsage(report.total)
     this.onUsage?.(report)
   }
 
-  /**
-   * 上游接口地址（服务商 baseUrl）。子类可覆盖默认值。
-   */
+  /** 上游接口地址（服务商 baseUrl）。子类可覆盖默认值。 */
   protected get apiUrl(): string {
     return this.config.apiUrl || ''
   }
 
-  /**
-   * 代理请求包装器：把服务商 id 与端点路径交给服务端，由服务端注入 base 与凭据。
-   *
-   * 直连模式（Ollama）覆盖此方法。
-   */
-  protected async fetchWithProxy(url: string, options: RequestInit): Promise<Response> {
+  /** 服务端按服务商身份注入 base 与凭据。Ollama 覆盖此方法，直接请求本机。 */
+  protected async fetchWithProxy(url: string, options: RequestInit, beforeFetch?: () => void): Promise<Response> {
     return proxyFetch(url, options, {
       providerId: this.config.providerId,
       apiBase: this.apiUrl,
+      provider: this.config.provider,
+      beforeFetch,
     })
   }
 
-  /**
-   * 获取温度参数
-   */
   /** 「服务商 + 模型」维度的参数学习表键（跨 provider 实例、整个会话共享） */
   protected get learnedKey(): string {
     return learnedParamsKey(this.config.providerId, this.config.apiUrl, this.model)

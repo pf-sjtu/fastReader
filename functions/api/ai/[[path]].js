@@ -5,12 +5,12 @@ import {
   getAllowedOrigins,
   isAllowedOrigin,
   isSameOriginRequest,
-  corsHeaders,
   withCors,
 } from '../../_lib/origin.js'
 import { checkProxyRate } from '../../_lib/rateLimit.js'
 import { authHeadersForProtocol, resolveProvider } from '../../_lib/upstream.js'
 import { normalizeCredentialBase } from '../../../src/services/shared/credentialScope'
+import { ERROR_SOURCE_HEADER, PROVIDER_IDENTITY_HEADER, providerIdentity } from '../../../src/services/runConfig/providerIdentity'
 import { checkEgressUrl, guardPublicUrl } from '../../_lib/pageGuard.js'
 import { isFetchRedirect, isolateProxyResponse, proxyDataResponse } from '../../_lib/proxyResponse.js'
 import {
@@ -31,6 +31,9 @@ const DROP_REQUEST_HEADERS = new Set([
   'x-request-origin',
   'x-ai-base',
   'x-provider-id',
+  PROVIDER_IDENTITY_HEADER.toLowerCase(),
+  ERROR_SOURCE_HEADER.toLowerCase(),
+  'x-proxy-error',
   'authorization',
   'x-goog-api-key',
   'x-api-key',
@@ -49,7 +52,7 @@ function filterRequestHeaders(headers) {
 }
 
 function errorResponse(message, status, cors, code) {
-  const headers = { ...cors }
+  const headers = { ...cors, [ERROR_SOURCE_HEADER]: 'proxy' }
   if (code) headers['X-Proxy-Error'] = '1'
   return new Response(code ? JSON.stringify({ error: code, message }) : message, {
     status,
@@ -62,10 +65,12 @@ async function handleRequest(context) {
   const origin = request.headers.get('Origin') || ''
   const requestOrigin = request.headers.get('X-Request-Origin') || ''
   const allowedOrigins = getAllowedOrigins(env)
-  const cors = withCors({}, origin, requestOrigin, allowedOrigins)
+  const cors = withCors({}, origin, requestOrigin, allowedOrigins, 'OPTIONS, POST, GET')
+  cors['Access-Control-Allow-Headers'] += ', ' + PROVIDER_IDENTITY_HEADER
+  cors['Access-Control-Expose-Headers'] += ', ' + ERROR_SOURCE_HEADER
 
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders('OPTIONS, POST, GET') })
+    return new Response(null, { status: 204, headers: cors })
   }
 
   if (!ALLOWED_METHODS.includes(request.method)) {
@@ -77,7 +82,10 @@ async function handleRequest(context) {
   }
 
   const limited = checkProxyRate(request, env, 'ai', 'RATE_LIMIT_AI_PER_MIN', cors)
-  if (limited) return limited
+  if (limited) {
+    limited.headers.set(ERROR_SOURCE_HEADER, 'proxy')
+    return limited
+  }
 
   const url = new URL(request.url)
   const providerId = request.headers.get('X-Provider-Id') || ''
@@ -91,10 +99,17 @@ async function handleRequest(context) {
     throw error
   }
 
+  const expected = request.headers.get(PROVIDER_IDENTITY_HEADER)
+  // 只有完全缺少头的旧客户端沿用旧行为。删除、改协议、无效地址或空头都不能继续。
+  const baseUrl = normalizeCredentialBase(provider?.baseUrl)
+  if (expected !== null && (!provider || !baseUrl || expected !== await providerIdentity({
+    providerId: provider.id, apiUrl: baseUrl, provider: provider.type,
+  }))) {
+    return errorResponse('Provider settings changed', 409, cors, 'provider_changed')
+  }
   if (!provider) {
     return errorResponse('Unknown provider', 400, cors, 'unknown_provider')
   }
-  const baseUrl = normalizeCredentialBase(provider.baseUrl)
   if (!baseUrl || checkEgressUrl(baseUrl).error) {
     return errorResponse('Invalid upstream base URL', 400, cors, 'invalid_upstream_base')
   }
@@ -165,7 +180,9 @@ async function handleRequest(context) {
     sse: contentType.includes('text/event-stream'),
     clientSignal,
   })
-  return proxyDataResponse(response, cors, undefined, body)
+  const forwarded = proxyDataResponse(response, cors, undefined, body)
+  forwarded.headers.set(ERROR_SOURCE_HEADER, 'upstream')
+  return forwarded
 }
 
 export async function onRequest(context) {

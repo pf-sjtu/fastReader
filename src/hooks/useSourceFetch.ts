@@ -15,6 +15,8 @@ import {
   type SourceUnavailableReason,
 } from '@/services/source/availability'
 import { webdavService } from '@/services/webdavService'
+import { currentDavTarget, downloadSource } from '@/services/runRecovery/open'
+import type { RecoverySource } from '@/services/runRecovery/execution'
 import { useConfigStore } from '@/stores/configStore'
 import type { createGenerationCounter } from '@/utils/runGuard'
 
@@ -22,7 +24,7 @@ type GenerationRef = { current: ReturnType<typeof createGenerationCounter> }
 
 interface Options {
   generationRef: GenerationRef
-  setFile: (file: File) => void
+  setFile: (file: File, dav?: RecoverySource['dav']) => void
   /** 返回 `{ scanned: true }` 表示这是整本无文字层的扫描版 PDF */
   extractChapters: (file: File, cacheOnlyToc?: boolean) => Promise<{ scanned?: boolean } | void>
   /** 带识别补丁重新提取（扫描件）；不传则扫描件只报原因 */
@@ -41,10 +43,12 @@ const defaultLoadOcrPatch = async (file: File) => {
 export function useSourceFetch({ generationRef, setFile, extractChapters, extractWithOcr, loadOcrPatch = defaultLoadOcrPatch, hasChapters, extracting }: Options) {
   const [phase, setPhase] = useState<SourceFetchPhase>({ phase: 'idle' })
   const lastPath = useRef<string | null>(null)
+  const lastTarget = useRef<string | undefined>(undefined)
   const lastCacheOnly = useRef(false)
 
   const fetchSource = useCallback(
-    async (path: string | null | undefined, cacheOnlyToc = false, defer = false): Promise<void> => {
+    async (path: string | null | undefined, cacheOnlyToc = false, defer = false, target = currentDavTarget()): Promise<void> => {
+      lastTarget.current = target
       lastPath.current = path || null
       lastCacheOnly.current = cacheOnlyToc
       if (!path) {
@@ -67,10 +71,10 @@ export function useSourceFetch({ generationRef, setFile, extractChapters, extrac
           const init = await webdavService.initialize(useConfigStore.getState().webdavConfig)
           if (!init.success) return fail('webdav-unreachable')
         }
-        const r = await webdavService.downloadFileAsFile(path, baseName(path))
+        const r = await downloadSource(path, baseName(path), target)
         if (stale()) return
-        if (!r.success || !r.data) return fail('download-failed')
-        setFile(r.data)
+        if (!r?.success || !r.data) return fail('download-failed')
+        setFile(r.data, { path, target })
         const outcome = cacheOnlyToc ? await extractChapters(r.data, true) : await extractChapters(r.data)
         if (stale()) return
         // 扫描件：当前模型识别过全书就直接套用缓存（零调用）；没识别过不能在后台花钱，只报原因
@@ -91,7 +95,7 @@ export function useSourceFetch({ generationRef, setFile, extractChapters, extrac
   )
 
   const retrySource = useCallback(() => {
-    if (lastPath.current) void fetchSource(lastPath.current, lastCacheOnly.current)
+    if (lastPath.current) void fetchSource(lastPath.current, lastCacheOnly.current, false, lastTarget.current)
   }, [fetchSource])
 
   const resetSource = useCallback(() => {

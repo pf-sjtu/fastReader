@@ -117,15 +117,16 @@ export function RegenerationDialogs({ regen, bookSummary }: Props) {
       </Button>
     )
   } else if (dialog?.type === 'failed') {
-    title = t('regen.failedTitle', { count: regen.failedCount })
+    const count = dialog.resume ? regen.resumeCount : regen.failedCount
+    title = dialog.resume ? `继续处理 ${count} 章` : t('regen.failedTitle', { count })
     body = (
       <>
-        <p className="text-sm">{t('regen.failedBody')}</p>
+        <p className="text-sm">{dialog.resume ? '仅处理失败和未处理的章节，保留已完成结果。' : t('regen.failedBody')}</p>
         <Estimate e={regen.failedEstimate} />
       </>
     )
     footer = (
-      <Button disabled={!regen.failedCount || !!regen.running} onClick={() => void regen.retryFailed()}>
+      <Button disabled={!count || !!regen.running} onClick={() => void regen.retryFailed(dialog.resume)}>
         {t('regen.dialog.confirm')}
       </Button>
     )

@@ -11,14 +11,11 @@ export function installPricingProviders(): void {
   setExchangeRateProvider(() => useProcessingStore.getState().exchangeRateUsdToCny)
 
   setPricingProvider((model) => {
-    const providers = useAIConfigStore.getState().ai.providers
-    for (const provider of providers) {
-      const hit = provider.models.find((m) => m.id === model)
-      const meta = hit?.meta
-      if (meta && typeof meta.inputCost === 'number' && typeof meta.outputCost === 'number') {
-        return { input: meta.inputCost, output: meta.outputCost }
-      }
-    }
-    return null
+    // 与 captureRunConfig 一致，按实际运行的服务商查价；缺项交由 metadataPricing 回退内置价。
+    const { ai, aiConfig } = useAIConfigStore.getState()
+    const provider = ai.providers.find(p => p.id === aiConfig.providerId)
+    const meta = provider?.models.find(m => m.id === model)?.meta
+    return typeof meta?.inputCost === 'number' && typeof meta.outputCost === 'number'
+      ? { input: meta.inputCost, output: meta.outputCost } : null
   })
 }

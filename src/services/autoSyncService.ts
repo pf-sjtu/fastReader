@@ -1,3 +1,5 @@
+import { summaryReport, type SummaryReport } from './failure/sync'
+import { PendingStorageError } from './cloudWrite/pending'
 import { mapFiles } from './cloudWrite/maps'
 import { webdavService } from './webdavService'
 import { useConfigStore } from '../stores/configStore'
@@ -31,6 +33,7 @@ interface BookSummary {
   /** 生成这份结果的模型；有就写它，而不是同步那一刻的配置 */
   model?: string
   stepsFp?: BookStepsFp
+  stopReason?: string
 }
 
 interface BookMindMap {
@@ -64,18 +67,31 @@ export interface SyncFileInfo {
  * 必须使用全局 webdavService 单例：cloudCacheService 读写也走同一 client。
 
  */
+export type RunMetadata = Pick<ProcessResultInfo, 'pricing' | 'aiResponseInfo' | 'readingPurpose' | 'extractionVersion'
+  | 'chapterDetectionMode' | 'epubTocDepth' | 'isPartial' | 'selectedChapterCount' | 'skippedChapters'>
+
 export class AutoSyncService {
   async syncSummary(bookSummary: BookSummary, fileName: string, chapterNamingMode: 'auto' | 'numbered' = 'auto',
-    options?: { force?: boolean; start?: Start; configFp?: string; manual?: boolean }): Promise<boolean> {
+    options?: { force?: boolean; start?: Start; configFp?: string; manual?: boolean; runMetadata?: RunMetadata }): Promise<SummaryReport> {
+    const report = summaryReport()
     const { webdavConfig, processingOptions } = useConfigStore.getState()
-    if (!options?.start && (!webdavConfig.enabled || (!options?.force && !webdavConfig.autoSync))) return false
-    const start = options?.start ?? await startSummary(fileName)
-    const md = this.formatUnifiedSummary(bookSummary, fileName, chapterNamingMode, processingOptions)
+    if (!options?.start && (!webdavConfig.enabled || (!options?.force && !webdavConfig.autoSync))) return report
+    let start = options?.start ?? await startSummary(fileName)
+    if (options?.start && start.base.status === 'error') {
+      // 起跑时没有基准版本，只能在同一目标确认不存在后条件创建。已有文件留待用户明确重试。
+      const latest = await start.io.read(start.path)
+      if (latest.status === 'missing') start = { ...start, base: latest }
+    }
+    const md = this.formatUnifiedSummary(bookSummary, fileName, chapterNamingMode, processingOptions, options?.runMetadata)
     const p = await prepareSummary(md, bookSummary, options?.configFp)
-    const result = await saveWhole(start, fileName, p, { manual: options?.manual })
-    if (result !== 'saved') return false
-    useConfigStore.getState().updateWebDAVLastSyncTime()
-    return true
+    try {
+      report.outcome = await saveWhole(start, fileName, p, { manual: options?.manual, report })
+      if (report.outcome === 'saved') useConfigStore.getState().updateWebDAVLastSyncTime()
+    } catch (e) {
+      if (e instanceof PendingStorageError) report.storageError = e.message
+      report.outcome = 'failed'
+    }
+    return report
   }
 
   /**
@@ -126,7 +142,8 @@ export class AutoSyncService {
     bookSummary: BookSummary,
     fileName: string,
     chapterNamingMode: 'auto' | 'numbered' = 'auto',
-    processingOptions?: { chapterDetectionMode?: string; epubTocDepth?: number }
+    processingOptions?: { chapterDetectionMode?: string; epubTocDepth?: number },
+    runMetadata?: RunMetadata
   ): string {
     // 准备章节数据
     const chapters = bookSummary.chapters.map(chapter => ({
@@ -165,23 +182,24 @@ export class AutoSyncService {
       .filter((_, idx) => bookSummary.chapters[idx]?.summary)
 
     // 获取 AI 配置用于元数据
-    const aiConfig = useConfigStore.getState().aiConfig
 
     // 生成元数据（包含目录识别方式和层级信息）
     const metadataInput: ProcessResultInfo = {
       fileName: fileName,
+      ...(bookSummary.stopReason ? { isPartial: true } : {}),
       bookTitle: bookSummary.title,
       // 生成时的模型优先（路线图已知缺陷 9：同步时取当前配置会把单步重试 / 换模型后的同步写错）
-      model: bookSummary.model || aiConfig.model || 'unknown',
-      chapterDetectionMode: processingOptions?.chapterDetectionMode || 'normal',
-      epubTocDepth: processingOptions?.epubTocDepth,
+      model: bookSummary.model || useConfigStore.getState().aiConfig.model || 'unknown',
       selectedChapters: selectedChapters,
       chapterCount: bookSummary.chapters.length,
       originalCharCount: originalCharCount,
       processedCharCount: processedCharCount,
-      readingPurpose: useReadingPurposeStore.getState().activePurpose,
-      // 本书实际用的提取版本：下次续跑据此沿用，已处理的章节不重新付费
-      extractionVersion: getActiveExtractionVersion() ?? undefined
+      ...(runMetadata ?? {
+        chapterDetectionMode: processingOptions?.chapterDetectionMode || 'normal',
+        epubTocDepth: processingOptions?.epubTocDepth,
+        readingPurpose: useReadingPurposeStore.getState().activePurpose,
+        extractionVersion: getActiveExtractionVersion() ?? undefined,
+      }),
     }
 
     const metadata = metadataFormatter.generate(metadataInput)

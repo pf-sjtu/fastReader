@@ -1,11 +1,13 @@
 // 批量队列的开始 / 暂停 / 停止 / 清空：BatchQueuePanel 与 BatchProcessingDialog 共用（含提示文案）
 import { useState } from 'react'
+import { notificationService } from '@/services/notificationService'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { canRetryBatchItem, useBatchQueueStore, type BatchSectionData } from '../../../stores/batchQueueStore'
 import { useConfigStore } from '../../../stores/configStore'
 import { batchProcessingEngine, assertBatchModeSupported } from '../../../services/batchProcessingEngine'
-import { getBatchItemConfig } from '../batchQueueRunner'
+import { checkPendingConfig, getBatchItemConfig } from '../batchQueueRunner'
+import type { BatchRunBinding } from '@/services/runConfig/batch'
 import type { CostLimit } from '../../../services/batch/costGuard'
 import { flushSection, getSavedSection } from '../../../services/shared/sharedState'
 import { stateWriteIssue, useSyncStatusStore } from '../../../services/shared/syncStatus'
@@ -29,10 +31,12 @@ export function useBatchQueueControls() {
   }
 
   /** 开始处理待处理项；执行器按每项的模式和跳过选项确认云端缓存。 */
-  const start = async (): Promise<boolean> => {
-    const { queue, config, isProcessing } = store()
-    if (isProcessing || acquiringRunner) return false
-    const pending = queue.filter((i) => i.status === 'pending')
+  const start = async (automatic = false): Promise<boolean> => {
+    const state = store()
+    const { queue, config, isProcessing } = state
+    if (isProcessing || acquiringRunner || (automatic && state.isPaused)) return false
+    const takeover = state.runner && state.runner.clientId !== state.clientId && state.isRunnerStale()
+    const pending = queue.filter((i) => i.status === 'pending' || (takeover && i.status === 'processing'))
     if (pending.length === 0) {
       toast.info(t('batch.noPending'))
       return false
@@ -46,13 +50,14 @@ export function useBatchQueueControls() {
     }
 
     const proposed = store().runner
+    if (!automatic && useConfigStore.getState().processingOptions.enableNotification) void notificationService.requestPermission()
     acquiringRunner = true
     setStarting(true)
     try {
       const saved = await flushSection('batch').catch(() => false)
       const current = store()
       const holdsLease = current.runner?.clientId === current.clientId && current.runner.startedAt === proposed?.startedAt
-      if (!saved || current.runner?.clientId !== current.clientId) {
+      if (!saved || !holdsLease) {
         current.stopHeartbeat()
         if (holdsLease) {
           const confirmed = getSavedSection('batch') as BatchSectionData | undefined
@@ -63,11 +68,23 @@ export function useBatchQueueControls() {
         toast.error(issue ? t(issue) : saved ? t('batch.runnerBusy') : t('batch.runnerSaveFailed'))
         return false
       }
-      if (!current.getNextPendingItem()) {
+      // 观察者在租约有效时保留了 processing；仅取得租约后才能回收中断项。
+      if (takeover) {
+        for (const item of current.queue) {
+          if (item.status === 'processing') current.updateItem(item.id, { status: 'pending', progress: 0 })
+        }
+      }
+      const next = current.getNextPendingItem()
+      if (!next) {
         // 租约确认期间待处理项被清空：立即释放服务端租约，避免阻塞其他客户端
         current.releaseRunner()
         await flushSection('batch').catch(() => false)
         toast.info(t('batch.noPending'))
+        return false
+      }
+      if ((automatic && current.isPaused) || !checkPendingConfig(next)) {
+        current.releaseRunner()
+        await flushSection('batch').catch(() => false)
         return false
       }
       current.startHeartbeat()
@@ -83,6 +100,8 @@ export function useBatchQueueControls() {
 
   const togglePause = () => {
     if (store().isPaused) {
+      const next = store().getNextPendingItem()
+      if (next && !checkPendingConfig(next)) return
       store().resumeProcessing()
       batchProcessingEngine.resume()
       toast(t('batch.toast.resumed'), { description: t('batch.toast.resumedDesc') })
@@ -99,6 +118,8 @@ export function useBatchQueueControls() {
    */
   const raiseCostLimit = (amount: number, nextUnit?: CostLimit['unit']) => {
     const s = store()
+    const next = s.getNextPendingItem()
+    if (next && !checkPendingConfig(next)) return
     const unit = nextUnit ?? s.costPause?.unit
     if (!unit || !(amount > 0)) return
     const costLimit = { unit, amount }
@@ -138,5 +159,25 @@ export function useBatchQueueControls() {
     if (!state.isProcessing && !state.isPaused) void start()
   }
 
-  return { checkMode, start, starting, togglePause, raiseCostLimit, stop, clear, retry }
+  const confirmConfig = async (expected: BatchRunBinding, mode: 'legacy' | 'changed') => {
+    const state = store()
+    if (acquiringRunner || (state.isProcessing && !state.isPaused)) return
+    if (state.runner && state.runner.clientId !== state.clientId && !state.isRunnerStale()) return
+    if (!state.confirmPendingConfig(expected, mode)) return
+    if (!state.isProcessing) {
+      await start()
+      return
+    }
+    // 已在执行的队列也必须先把确认结果写回，共享冲突或失去租约时不恢复。
+    const saved = await flushSection('batch').catch(() => false)
+    const latest = store()
+    if (!saved || latest.runner?.clientId !== latest.clientId) {
+      toast.error(t(saved ? 'batch.runnerBusy' : 'batch.runnerSaveFailed'))
+      return
+    }
+    // 旧模型的预估与未知价格都已失效。按原上限、原累计重新做逐书预检，实际超支仍需调高上限。
+    if (latest.isProcessing && latest.isPaused && latest.costPause?.kind !== 'actual') togglePause()
+  }
+
+  return { checkMode, start, starting, togglePause, raiseCostLimit, stop, clear, retry, confirmConfig }
 }

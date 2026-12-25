@@ -1,3 +1,4 @@
+import type { SummaryReport } from '../failure/sync'
 import { PendingStorageError } from './pending'
 import { sha256Hex } from '../pipeline/cacheKeys'
 import { buildMetaSidecar } from '../pipeline/metaSidecar'
@@ -21,11 +22,13 @@ export async function prepareSummary(md: string, summary: SummaryData, config = 
 export type Outcome = WriteResult | 'pending' | 'superseded' | 'part-conflict'
 
 /** 先读旁路版本，再核对 MD。反过来读会把乙刚写的新旁路当成甲可覆盖的基准。 */
-export async function sendParts(io: WritebackIO, path: string, p: Packet): Promise<Outcome> {
+export async function sendParts(io: WritebackIO, path: string, p: Packet, report?: SummaryReport): Promise<Outcome> {
+  if (report) report.files.md = 'saved'
   let outcome: Outcome = 'saved'
   for (const kind of kinds) {
     const text = p.data[kind]
     if (!text) continue
+    if (report) report.files[kind] = 'failed'
     const fp = await sha256Hex(text)
     const side = pathOf(path, kind)
     for (let i = 0; i < 3; i++) {
@@ -36,14 +39,21 @@ export async function sendParts(io: WritebackIO, path: string, p: Packet): Promi
       if (md.status === 'changed') return 'changed'
       if (md.status === 'error') return 'pending'
       if (md.status !== 'ok' || partsOf(md.text)?.[kind] !== fp) {
+        if (report) report.files[kind] = 'superseded'
         outcome = 'superseded'
         break
       }
-      if (current.status === 'ok' && current.text === text) break
+      if (current.status === 'ok' && current.text === text) {
+        if (report) report.files[kind] = 'saved'
+        break
+      }
       const tag = current.status === 'ok' && strong(current.etag) ? current.etag : undefined
       if (current.status === 'ok' && !tag && p.partial) return 'pending'
       const r = await io.write(side, text, current.status === 'missing' ? 'missing' : { etag: tag })
-      if (r === 'saved') break
+      if (r === 'saved') {
+        if (report) report.files[kind] = 'saved'
+        break
+      }
       if (r === 'changed') return r
       if (r !== 'conflict') return 'pending'
       if (i === 2) return 'part-conflict'
@@ -52,7 +62,7 @@ export async function sendParts(io: WritebackIO, path: string, p: Packet): Promi
   return outcome
 }
 
-export async function commitSummary(io: WritebackIO, path: string, p: Packet, base: ReadResult, onCommitted?: () => Promise<void>): Promise<Outcome> {
+export async function commitSummary(io: WritebackIO, path: string, p: Packet, base: ReadResult, onCommitted?: () => Promise<void>, report?: SummaryReport): Promise<Outcome> {
   if (base.status === 'changed') return 'changed'
   if (base.status === 'error') return 'failed'
   let etag = base.status === 'ok' ? base.etag : undefined
@@ -72,7 +82,7 @@ export async function commitSummary(io: WritebackIO, path: string, p: Packet, ba
     if (!(e instanceof PendingStorageError)) throw e
     storageError = e
   }
-  const result = await sendParts(io, path, p)
+  const result = await sendParts(io, path, p, report)
   if (storageError && result !== 'saved' && result !== 'superseded') throw storageError
   return result
 }

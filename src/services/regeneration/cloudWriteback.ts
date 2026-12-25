@@ -12,7 +12,7 @@ import { keepPending, clearPending, fetchPending, type Pending } from '../cloudW
 export type { WritebackIO, ReadResult, WriteResult } from '../cloudWrite/io'
 
 interface Chapters { fileName: string; changes: readonly ChapterChange[]; localOrder: readonly LocalOrderItem[]; clearPartial?: boolean }
-interface Step { fileName: string; step: BookStep; value: unknown; fp: string }
+interface Step { fileName: string; step: BookStep; value: unknown; fp: string; clearPartial?: boolean }
 export type LocalUpdate = Chapters | Step
 export type SidecarWrite = 'saved' | 'conflict' | 'failed' | 'skipped'
 export type WritebackOutcome =
@@ -58,7 +58,7 @@ async function merge(md: string, data: Parts, kept: Parts, input: LocalUpdate) {
     const meta = data.meta ? JSON.parse(data.meta) : { version: 1, count: countOf(md), chapters: [], steps: {} }
     next.meta = encode({ ...meta, steps: { ...meta.steps, [input.step]: input.fp } })
     if (input.step === 'charts') next.charts = encode(input.value as object)
-    return { p: await packet(mergeStep(md, input.step, input.value), next, kept, true), replaced: new Map<number, string>() }
+    return { p: await packet(mergeStep(md, input.step, input.value, input.clearPartial), next, kept, true), replaced: new Map<number, string>() }
   }
   const m = mergeIntoCloud(md, data.meta ?? null, input.changes, input.localOrder, input.clearPartial)
   next.meta = encode(m.sidecar)

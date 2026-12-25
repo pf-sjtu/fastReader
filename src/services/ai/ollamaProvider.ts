@@ -75,7 +75,7 @@ export class OllamaProvider extends BaseAIProvider {
     let fmt: 'schema' | 'json' | null = !format || this.learned.noStructured ? null : format.schema && !this.learned.noJsonSchema ? 'schema' : 'json'
     const tentative: LearnedParams = {}
     const send = () =>
-      this.fetchWithProxy(url, {
+      this.sendGeneration(url, {
         method: 'POST',
         headers: requestHeaders,
         body: JSON.stringify({
@@ -90,10 +90,11 @@ export class OllamaProvider extends BaseAIProvider {
           }
         }),
         signal: opts?.signal
-      })
+      }, opts)
     let response = await send()
     for (let attempt = 0; attempt < 3 && !response.ok && fmt; attempt++) {
       const body = await response.clone().text().catch(() => '')
+      if (this.isRunFailure(response, body)) break
       if (!isStructuredFormatError(response.status, body)) break
       if (fmt === 'schema') {
         fmt = 'json'
@@ -112,7 +113,6 @@ export class OllamaProvider extends BaseAIProvider {
       const error = await this.createHttpError(response, 'Ollama')
       logger.error('Ollama API错误详情:', {
         status: error.status,
-        body: error.body,
         url,
         model: this.model
       })
@@ -122,7 +122,7 @@ export class OllamaProvider extends BaseAIProvider {
     if (!isEventStream(response)) {
       // 忽略 stream:true 的网关 / 老版本 Ollama：一次性 JSON
       const data = await response.json()
-      this.recordUsage({ prompt: data.prompt_eval_count, completion: data.eval_count })
+      this.recordUsage({ prompt: data.prompt_eval_count, completion: data.eval_count }, opts)
       return {
         content: data.message?.content || '',
         finishReason: data.done_reason ?? (data.done ? 'stop' : undefined),
@@ -130,7 +130,7 @@ export class OllamaProvider extends BaseAIProvider {
     }
     const stream = await parseOllamaStream(response, opts?.onDelta)
     const tokens = stream.usage?.total
-    this.recordUsage(stream.usage)
+    this.recordUsage(stream.usage, opts)
     return {
       content: stream.content,
       tokenCount: tokens,

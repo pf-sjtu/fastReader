@@ -1,4 +1,5 @@
 import { calculateCost, getExchangeRate } from './metadataPricing'
+import type { RunPricing } from './runBudget/pricing'
 
 /**
  * 处理元数据接口（用于解析 HTML 备注）
@@ -21,6 +22,8 @@ export interface ProcessingMetadata {
   costRMB?: number
   /** 价格未知：UI 展示「未计价」而不是 0 */
   pricingKnown?: boolean
+  exchangeRate?: number
+  blindTokens?: number
   skippedChapters?: number
   selectedChapterCount?: number
   isPartial?: boolean
@@ -36,6 +39,8 @@ export interface ProcessingMetadata {
 export interface AIResponseInfo {
   inputTokens: number
   outputTokens: number
+  /** 只知道总数的请求另记，不按比例拆分。 */
+  blindTokens?: number
 }
 
 /**
@@ -55,6 +60,7 @@ export interface ProcessResultInfo {
   skippedChapters?: number
   isPartial?: boolean
   aiResponseInfo?: AIResponseInfo
+  pricing?: RunPricing | null
   /** 阅读目的预设 id；不指定（'none' / 缺省）时不写入 */
   readingPurpose?: string
   /** 正文提取规则版本（PDF / EPUB）；纯文本或未知时不写入（读到缺省按版本 1） */
@@ -88,7 +94,7 @@ export function generateMetadata(result: ProcessResultInfo): ProcessingMetadata 
   const outputTokens = aiResponseInfo?.outputTokens || 0
 
   // 计算费用
-  const { costUSD, costRMB, pricingKnown } = calculateCost(model, inputTokens, outputTokens)
+  const { costUSD, costRMB, pricingKnown } = calculateCost(model, inputTokens, outputTokens, result.pricing)
 
   const metadata: ProcessingMetadata = {
     source: 'WebDAV',
@@ -107,6 +113,14 @@ export function generateMetadata(result: ProcessResultInfo): ProcessingMetadata 
     costUSD: pricingKnown ? costUSD : undefined,
     costRMB: pricingKnown ? costRMB : undefined,
     pricingKnown
+  }
+  if (result.pricing) metadata.exchangeRate = result.pricing.exchangeRate
+  if (aiResponseInfo?.blindTokens) {
+    metadata.blindTokens = aiResponseInfo.blindTokens
+    // 不能把部分请求的已知费用当作整本账单。
+    metadata.pricingKnown = false
+    delete metadata.costUSD
+    delete metadata.costRMB
   }
 
 
@@ -159,8 +173,9 @@ export function formatAsHTMLComment(metadata: ProcessingMetadata): string {
     `inputTokens: ${metadata.inputTokens}`,
     `outputTokens: ${metadata.outputTokens}`,
     `costUSD: ${metadata.costUSD ?? 'N/A'}`,
-    `costRMB: ${metadata.costRMB ?? 'N/A'} (USD/CNY: ${getExchangeRate()})`
+    `costRMB: ${metadata.costRMB ?? 'N/A'} (USD/CNY: ${metadata.exchangeRate ?? getExchangeRate()})`
   ]
+  if (metadata.blindTokens) lines.push(`blindTokens: ${metadata.blindTokens}`)
 
   if (typeof (metadata as ProcessingMetadata & { skippedChapters?: number }).skippedChapters === 'number') {
     lines.push(`skippedChapters: ${(metadata as ProcessingMetadata & { skippedChapters: number }).skippedChapters}`)
@@ -232,6 +247,7 @@ type IntField =
   | 'processedCharCount'
   | 'inputTokens'
   | 'outputTokens'
+  | 'blindTokens'
   | 'skippedChapters'
   | 'selectedChapterCount'
 
@@ -242,6 +258,7 @@ const INT_FIELDS = new Set<string>([
   'processedCharCount',
   'inputTokens',
   'outputTokens',
+  'blindTokens',
   'skippedChapters',
   'selectedChapterCount',
 ])
@@ -283,7 +300,14 @@ export function parseMetadataFromContent(content: string): ProcessingMetadata | 
     } else if (INT_FIELDS.has(key)) {
       metadata[key as IntField] = parseInt(value, 10) || 0
     } else if (key === 'costUSD' || key === 'costRMB') {
-      metadata[key] = parseFloat(value) || 0
+      if (value.startsWith('N/A')) {
+        delete metadata[key]
+        metadata.pricingKnown = false
+      } else {
+        metadata[key] = parseFloat(value) || 0
+      }
+      const rate = key === 'costRMB' && Number(value.match(/USD\/CNY:\s*([\d.]+)/)?.[1])
+      if (rate && Number.isFinite(rate)) metadata.exchangeRate = rate
     } else if (key === 'isPartial') {
       metadata.isPartial = value === 'true'
     } else if (key === 'readingPurpose') {

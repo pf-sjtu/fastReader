@@ -19,6 +19,7 @@ export interface BatchProcessingCallbacks {
 
 /** 单个文件的处理结果 */
 export interface BatchProcessingResult {
+  stopReason?: import('../services/failure/run').RunStopReason
   uploadOnly?: boolean
   success: boolean
   fileName: string
@@ -36,6 +37,7 @@ export interface BatchProcessingResult {
     skippedChapters: number
     /** AI 调用失败的章节数（失败章节不写入云端） */
     failedChapters?: number
+    unprocessedChapters?: number
     /** 命中本地缓存、未调用 AI 的章节数 */
     cachedChapters?: number
     costUSD: number

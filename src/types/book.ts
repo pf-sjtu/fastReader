@@ -13,6 +13,7 @@ export interface Chapter {
   /** 本轮采用的定制版本不能登记为默认结果 */
   excludeFromResume?: boolean
   summary?: string
+  failure?: import('@/services/failure/classify').RunFailure
   mindMap?: MindElixirData
   /** false 表示未处理或处理失败（失败时 summary 为 failedText 占位） */
   processed: boolean
@@ -44,6 +45,11 @@ export interface BookStepsFp {
 }
 
 export interface BookSummary {
+  /** 本机工作台补跑前提示原上限已结束。 */
+  endedWithLimit?: boolean
+  /** 仅在本机内存关联登录停派的恢复记录，补齐后按 id 清除。 */
+  runRecordId?: string
+  stopReason?: import('@/services/failure/run').RunStopReason
   configFp?: string
   title: string
   author: string

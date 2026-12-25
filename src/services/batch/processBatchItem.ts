@@ -1,3 +1,4 @@
+import { loadCloudResume, withCloudResume } from '../pipeline/cloudResume'
 import { webdavTargetKey } from '../webdavProxyUtils'
 import { startSummary } from '../cloudWrite/io'
 import { pendingResult, retryBatch } from '../cloudWrite/batch'
@@ -15,7 +16,10 @@ import { isAbortError } from '../../utils/runGuard'
 import { logger } from '../../lib/logger'
 import { runBookPipeline } from '../pipeline/bookPipeline'
 import { plainBookTitle } from '../pipeline/plainText'
-import { bookContextFrom, estimateSelection, hasFrozenSnapshot } from '../pipeline/bookContext'
+import { bookContextFrom } from '../pipeline/bookContext'
+import { bookIdentity, canHash } from '../pipeline/cacheKeys'
+import { estimatePipelineRun } from '../runEstimate'
+import { BATCH_CONFIG_MISMATCH, captureRunConfig, compareBatchConfig, type RunConfig } from '../runConfig'
 import { calculateCost } from '../metadataFormatter'
 import { beginBookRunWith, endBookRun, recordUsageReport } from '../usage/recorder'
 import type { RunEstimateInput } from '../../stores/usage'
@@ -49,11 +53,11 @@ const bookTitleOf = (fileName: string) =>
  * 失败尝试的花费：按服务商上报的真实输入 / 输出算价；只有总数的那部分不拆分、不计价（价格未知时金额记 0）。
  * 在失败分支里调用，自身绝不能抛：算价出错只记 token
  */
-function failedAttemptSpend(tokens: number, split: { input: number; output: number }): { rmb: number; tokens: number } {
+function failedAttemptSpend(run: RunConfig, tokens: number, split: { input: number; output: number }): { rmb: number; tokens: number } {
   try {
-    const model = useConfigStore.getState().aiConfig?.model
+    const model = run.aiConfig.model
     if (!model) return { rmb: 0, tokens }
-    return { rmb: calculateCost(model, split.input, split.output).costRMB, tokens }
+    return { rmb: calculateCost(model, split.input, split.output, run.pricing).costRMB, tokens }
   } catch {
     return { rmb: 0, tokens }
   }
@@ -87,8 +91,8 @@ interface BatchItemControls {
   throwIfStopped: (signal: AbortSignal) => void
   isStopped: () => boolean
   callbacks: () => BatchProcessingCallbacks
-  createAIService: (onTokenUsage?: (tokens: number) => void, onUsage?: (usage: UsageReport) => void) => AIService
-  extractChapters: (fileName: string, fileData: ArrayBuffer, options: ExtractionOptions) => Promise<ChapterData[]>
+  createAIService: (run: RunConfig, onTokenUsage?: (tokens: number) => void, onUsage?: (usage: UsageReport) => void) => AIService
+  extractChapters: (fileName: string, fileData: ArrayBuffer, options: ExtractionOptions, run: RunConfig) => Promise<ChapterData[]>
   getRequestThrottleMs: (config: BatchProcessingConfig) => number
   sleep: (ms: number) => Promise<void>
 }
@@ -96,19 +100,21 @@ interface BatchItemControls {
 export async function processBatchItem(
   controls: BatchItemControls,
   item: BatchQueueItem,
-  config: BatchProcessingConfig,
+  requested: BatchProcessingConfig,
   cachedFileNames?: Set<string>,
   spent?: Spent
 ): Promise<BatchProcessingResult> {
   const startTime = new Date().toISOString()
-  // 没有 WebDAV 配置时，本轮没有可用的跨书索引作用域。
-  const indexScope = useConfigStore.getState().webdavConfig ? currentIndexScope() : null
-  const currentOptions = useConfigStore.getState().processingOptions
-  const extractionOptions = {
-    ...currentOptions,
-    ...config.extractionOptions,
-    chapterDetectionMode: config.chapterDetectionMode,
+  const state = useConfigStore.getState()
+  const run = captureRunConfig(state, { batchConfig: requested })
+  if (compareBatchConfig(item, run.binding).kind !== 'match') {
+    return { success: false, fileName: item.fileName, error: BATCH_CONFIG_MISMATCH, fatal: true }
   }
+  const { aiConfig, promptConfig, processingOptions: extractionOptions } = run
+  const config = run.batchConfig!
+  const target = webdavTargetKey(state.webdavConfig)
+  // 没有 WebDAV 配置时，本轮没有可用的跨书索引作用域。
+  const indexScope = state.webdavConfig ? currentIndexScope() : null
   const { processingMode: mode, bookType, outputLanguage } = config
   const signal = controls.getSignal()
   const progress = (p: number, text: string) => controls.callbacks().onItemProgress?.(item.id, p, text)
@@ -117,18 +123,17 @@ export async function processBatchItem(
   // 放在 try 外：失败 / 停止时也要把已计费的量带回去，费用上限照样累计
   let totalTokens = 0
   // 真实输入 / 输出（服务商上报）：只有总数的调用不拆分，不进这两项
-  const split = { input: 0, output: 0 }
+  const split = { input: 0, output: 0, blindTokens: 0 }
   let usageRunKey: string | null = null
   let usageTitle = item.fileName.replace(/\.(epub|pdf|txt|mobi|azw3)$/i, '')
-  const spentOnFailure = () => (totalTokens > 0 ? failedAttemptSpend(totalTokens, split) : undefined)
+  const spentOnFailure = () => (totalTokens > 0 ? failedAttemptSpend(run, totalTokens, split) : undefined)
 
   try {
     assertBatchModeSupported(mode)
 
     const summaryMode = mode === 'summary'
     const configTarget = () => webdavTargetKey(useConfigStore.getState().webdavConfig)
-    const target = configTarget()
-    const changed = () => ({ success: false, fileName: item.fileName, error: msg('cloudWrite.changed', '同步目录已更改'), fatal: true })
+    const changed = () => ({ success: false, fileName: item.fileName, error: BATCH_CONFIG_MISMATCH, fatal: true })
     const retry = await retryBatch(item)
     if (retry) return retry
     if (target !== configTarget()) return changed()
@@ -166,13 +171,13 @@ export async function processBatchItem(
     const extraction = await extractForBatch(
       item.fileName,
       download.data,
-      (v) => controls.extractChapters(item.fileName, download.data!, { ...extractionOptions, extractionVersion: v ?? undefined }),
+      (v) => controls.extractChapters(item.fileName, download.data!, { ...extractionOptions, extractionVersion: v ?? undefined }, run),
       {
         cacheCtx: {
-          modelId: pipelineModelId(useConfigStore.getState().aiConfig),
+          modelId: pipelineModelId(aiConfig),
           outputLanguage,
           bookType,
-          promptConfig: useConfigStore.getState().promptConfig,
+          promptConfig,
         },
         kind: probeKindOf(mode),
         record: start.base.status === 'error' ? { status: 'unknown' } : start.base.status === 'ok' ? { status: 'found', version: asExtractionVersion(meta?.extractionVersion) } : { status: 'missing' },
@@ -201,32 +206,38 @@ export async function processBatchItem(
     const batchBookContext = bookContextOn
       ? bookContextFrom(bookTitleOf(item.fileName), undefined, chapters.map((c, i) => ({ ...c, id: c.id || `chapter-${i + 1}` })), outputLanguage)
       : null
-    const { aiConfig, promptConfig } = useConfigStore.getState()
+    if (target !== configTarget()) return changed()
+    const modelId = pipelineModelId(aiConfig)
+    const bookId = extraction.bookId ?? (canHash()
+      ? await bookIdentity({ size: download.data.byteLength, lastModified: 0, head: download.data }).catch(() => '') : '')
     // 缓存先于费用预估建好：预估要查本书是否已有冻结的书级快照（只读一条本机缓存）
-    const cache = await createBatchCache(download.data, {
+    const localCache = await createBatchCache(download.data, {
       // 思考强度会改变输出：auto 之外的取值进入缓存键，切换后不会命中旧结果
-      modelId: `${aiConfig.provider}:${aiConfig.model}${
-        aiConfig.reasoningEffort && aiConfig.reasoningEffort !== 'auto' ? `@${aiConfig.reasoningEffort}` : ''
-      }`,
+      modelId,
       outputLanguage,
       bookType,
       promptConfig,
       bookContext: bookContextOn,
-    })
+    }, bookId)
+    // 刷新或另一台设备接管部分结果时，按同一配置与正文指纹复用已完成章节。
+    const resume = summaryMode && meta?.isPartial && localCache?.configFp
+      ? await loadCloudResume(item.fileName, localCache.configFp, start.io, start.base) : null
+    const cache = resume ? withCloudResume(localCache, resume, bookId) : localCache
+    const bookTitle = bookTitleOf(item.fileName)
+    const selected = chapters
+      .map((chapter, i) => ({ chapter, n: i + 1 }))
+      .filter(({ n }) => selectedChapters.includes(n))
+      .map(({ chapter, n }) => ({ id: chapter.id || `chapter-${n}`, title: chapter.title, content: chapter.content }))
     // 费用上限：提取完成后、调用模型前，「已花费 + 本书预估」超限则不开始
     // 同一份预估也给用量对比用；未设上限时不为此额外估算
     let usageEstimate: RunEstimateInput | null = null
     if (hasLimit(config.costLimit) && spent) {
-      const picked = chapters
-        .map((c, i) => ({ ...c, id: c.id || `chapter-${i + 1}` }))
-        .filter((_, i) => selectedChapters.includes(i + 1))
-      // 开启书级快照且本书尚无冻结快照时，没选中的种子章（首次冻结会额外处理）也计入
-      const est = estimateSelection(
-        picked,
-        useConfigStore.getState().aiConfig.model,
-        batchBookContext,
-        { frozen: batchBookContext ? await hasFrozenSnapshot(cache) : true }
-      )
+      const est = await estimatePipelineRun({
+        chapters: selected, bookId, bookTitle, mode, bookType, outputLanguage, promptConfig, modelId,
+        model: aiConfig.model, contextWindow: aiConfig.contextWindow, maxOutputTokens: aiConfig.maxOutputTokens,
+        pricing: run.pricing, bookContext: batchBookContext,
+        loadResume: resume ? async fp => fp === localCache?.configFp ? resume : null : undefined,
+      })
       const costBlock = preflightCheck(config.costLimit, spent, {
         rmb: est.costRMB,
         tokens: est.inputTokens + est.outputTokens,
@@ -234,16 +245,22 @@ export async function processBatchItem(
       if (costBlock) return { success: false, fileName: item.fileName, costBlock: { ...costBlock, fileName: item.fileName } }
       usageEstimate = { inputTokens: est.inputTokens, outputTokens: est.outputTokens, costUSD: est.costUSD ?? null }
     }
+    if (target !== configTarget()) return changed()
+    controls.throwIfStopped(signal)
     let aiService: AIService
     try {
       aiService = controls.createAIService(
+        run,
         (n) => {
           totalTokens += n
         },
         (report) => {
-          split.input += report.input
-          split.output += report.output
-          recordUsageReport(report, { title: usageTitle })
+          if (report.onlyTotal) split.blindTokens += report.total
+          else {
+            split.input += report.input
+            split.output += report.output
+          }
+          recordUsageReport(report, { title: usageTitle }, new Date(), false, run.pricing)
         }
       )
     } catch (error) {
@@ -253,13 +270,8 @@ export async function processBatchItem(
     }
 
     // epub / pdf 保持原正则；其余（纯文本等）与单书同一规则：去掉任意扩展名
-    const bookTitle = bookTitleOf(item.fileName)
     usageTitle = bookTitle // 用量归属与书名同一口径
     const throttleMs = controls.getRequestThrottleMs(config)
-    const selected = chapters
-      .map((chapter, i) => ({ chapter, n: i + 1 }))
-      .filter(({ n }) => selectedChapters.includes(n))
-      .map(({ chapter, n }) => ({ id: chapter.id || `chapter-${n}`, title: chapter.title, content: chapter.content }))
 
     // 早于任何章节缓存写入记下提取版本（下次沿用同一版本）；云端状态不明下的临时判断不写
     if (extraction.version && extraction.persist) await writeLocalMark(extraction.bookId, extraction.version)
@@ -273,7 +285,7 @@ export async function processBatchItem(
       bookType,
       outputLanguage,
       bookContext: batchBookContext,
-      concurrency: clampConcurrency(config.chapterConcurrency ?? currentOptions.chapterConcurrency ?? 3),
+      concurrency: clampConcurrency(extractionOptions.chapterConcurrency ?? 3),
       signal,
       cache,
       afterChapterAI: throttleMs > 0 ? () => controls.sleep(throttleMs) : undefined,
@@ -296,7 +308,7 @@ export async function processBatchItem(
     progress(95, msg('batch.progress.saving', '保存结果...'))
 
     const { stats } = result
-    if (stats.usable === 0) {
+    if (!result.stopReason && stats.usable === 0) {
       throw new Error(
         `没有可用的章节${mode === 'summary' ? '摘要' : '导图'}（失败 ${stats.failed} 章、跳过 ${stats.skipped} 章），未上传结果`
       )
@@ -311,6 +323,7 @@ export async function processBatchItem(
       chapters,
       result,
       usage: split,
+      pricing: run.pricing,
       extractionVersion: extraction.version,
     })
 
@@ -319,6 +332,7 @@ export async function processBatchItem(
       processedChapters: stats.usable,
       skippedChapters: stats.skipped,
       failedChapters: stats.failed,
+      unprocessedChapters: stats.unprocessed,
       cachedChapters: stats.cached,
       preflightExcluded: plan.excluded || undefined,
       costUSD: metadata.costUSD ?? 0,
@@ -328,13 +342,15 @@ export async function processBatchItem(
       endTime: new Date().toISOString(),
       isPartial: result.isPartial,
     }
+    // 全部停止也保留部分完成状态，禁止用空书覆盖已有的云端结果。
+    if (!stats.usable) return { success: true, fileName: item.fileName, metadata: cost, stopReason: result.stopReason }
     const saved: { outputPath: string; content?: string; outcome?: import('../cloudWrite/commit').Outcome } =
       mode === 'summary'
         ? await saveBatchSummary(item.fileName, bookTitle, result, metadata, extractionOptions.chapterNamingMode, cache?.configFp, start, item.id, cost)
         : await saveBatchMindMaps(item.fileName, bookTitle, mode, result, { chapterCount: chapters.length, model: aiConfig.model, target, id: item.id, cost })
 
     if (saved.outcome && saved.outcome !== 'saved' && saved.outcome !== 'superseded') {
-      return { ...pendingResult(item.fileName, saved.outcome), spentOnFailure: spentOnFailure() }
+      return { ...pendingResult(item.fileName, saved.outcome), stopReason: result.stopReason, spentOnFailure: spentOnFailure() }
     }
     if (mode === 'summary') {
       void updateIndexedSummary(
@@ -357,6 +373,7 @@ export async function processBatchItem(
       outputPath: saved.outputPath,
       content: saved.content,
       metadata: cost,
+      stopReason: result.stopReason,
     }
   } catch (error) {
     endBookRun(usageRunKey) // 失败 / 停止：已花的用量照样提交

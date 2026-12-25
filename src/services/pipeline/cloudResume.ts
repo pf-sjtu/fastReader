@@ -87,7 +87,7 @@ export async function loadCloudResume(fileName: string, config: string, io = fix
       out.set(key, { summary: ch.summary, meta: ch.meta ?? null, sourceId: e.sourceId, ctx: e.ctx, legacy: e.legacy === true && !e.ctx, needsPosition: counts.get(e.hash)! > 1 })
     }
     const ambiguous = [...out.values()].some(v => v.needsPosition && !v.sourceId)
-    if (ambiguous || out.size !== hashes.chapters.length || out.size !== chapters.length) onMismatch?.()
+    if (ambiguous || out.size !== hashes.chapters.length || out.size !== chapters.filter(c => isUsableText(c.summary)).length) onMismatch?.()
     return out.size ? out : null
   } catch (e) {
     logger.warn('[cloudResume] 读取云端结果失败，只看本机缓存:', e)

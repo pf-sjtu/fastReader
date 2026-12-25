@@ -67,7 +67,7 @@ export async function installAiStub(context: BrowserContext) {
   const calls = { chapter: 0, connections: 0, overall: 0, charts: 0, toc: 0, study: 0, quiz: 0 }
   const external: string[] = []
   const unexpected: string[] = []
-  const failures = new Map<number, { status: number; message: string }>()
+  const failures = new Map<number, { status: number; message: string; body?: unknown; source?: 'upstream' | 'auth' | 'proxy' }>()
 
   async function answer(route: Route) {
     try {
@@ -78,7 +78,11 @@ export async function installAiStub(context: BrowserContext) {
       calls[kind]++
       const failure = response.kind === 'chapter' && failures.get(response.index)
       if (failure) {
-        await route.fulfill({ status: failure.status, json: { error: { message: failure.message } } })
+        await route.fulfill({
+          status: failure.status,
+          headers: { 'X-Juhua-Error-Source': failure.source ?? 'upstream' },
+          json: failure.body ?? { error: { message: failure.message } },
+        })
         return
       }
       await route.fulfill({

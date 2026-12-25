@@ -13,13 +13,14 @@ const h = vi.hoisted(() => ({
     success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(),
     loading: vi.fn(() => 'tid'), dismiss: vi.fn(),
   }),
+  usage: undefined as undefined | ((report: import("../src/types/ai").UsageReport) => void),
   ai: {
     summarize: vi.fn(async (title: string) => `摘要:${title}`),
     connections: vi.fn(async () => '关联'),
     overall: vi.fn(async () => '全书'),
     charts: vi.fn(async () => ({ version: 1, entityGraph: { nodes: [{ id: 'p', name: '甲' }], edges: [] } })),
   },
-  autoSync: { syncSummary: vi.fn(async () => true), syncChartsJson: vi.fn(async () => ({ success: true })), syncMindMap: vi.fn(async () => true) },
+  autoSync: { syncSummary: vi.fn(async () => ({ files: { md: 'saved' } })), syncChartsJson: vi.fn(async () => ({ success: true })), syncMindMap: vi.fn(async () => true) },
   webdav: {
     isInitialized: vi.fn(() => true),
     initialize: vi.fn(async () => ({ success: true })),
@@ -38,6 +39,7 @@ vi.mock('../src/services/notificationService', () => ({
 }))
 vi.mock('../src/services/ai', () => ({
   AIService: class {
+    constructor(_config: unknown, _prompt: unknown, options?: { onUsage?: typeof h.usage }) { h.usage = options?.onUsage }
     summarizeChapter = h.ai.summarize
     analyzeConnections = h.ai.connections
     generateOverallSummary = h.ai.overall
@@ -105,7 +107,7 @@ const S1_KEYS = [
   'cloudCacheIsPartial', 'cloudCacheStatusUnknown', 'cloudChartsFileFound', 'chartsGenerating', 'stepRunning',
   'rightPanelContent', 'currentViewingChapter', 'currentViewingChapterSummary', 'previewFontSize',
   'isPreviewFullscreen', 'previewCardRef', 'isWebDAVBrowserOpen', 'tokenUsage', 'processingMode',
-  'handleFileSelect', 'extractChapters', 'processBook', 'cancelProcessing', 'restartProcessing',
+  'handleFileSelect', 'extractChapters', 'processBook', 'resumeBook', 'cancelProcessing', 'restartProcessing',
   'handleChapterSelect', 'handleSelectAll', 'handleViewChapterContent', 'handleCloseRightPanel',
   'handleChapterExpandChange', 'clearChapterCache', 'clearChapterMindMapCache', 'clearSpecificCache',
   'regenerateKeyCharts', 'retryBookStep', 'cancelKeyCharts', 'clearBookCache', 'increasePreviewFontSize', 'decreasePreviewFontSize',
@@ -225,7 +227,9 @@ describe('useBookProcessing 组合入口', () => {
     })
     await flush()
     h.ai.summarize.mockImplementationOnce(async (title: string) => {
-      ;(useConfigStore as unknown as { setState: (s: object) => void }).setState({ tokenUsage: 12_345 })
+      ;(useConfigStore as unknown as { setState: (s: object) => void }).setState({ tokenUsage: 90_000 })
+      h.usage?.({ model: 'm', input: 10_000, output: 2_000, total: 12_000, onlyTotal: false })
+      h.usage?.({ model: 'm', input: 0, output: 0, total: 345, onlyTotal: true })
       return `摘要:${title}`
     })
     h.toast.success.mockClear()

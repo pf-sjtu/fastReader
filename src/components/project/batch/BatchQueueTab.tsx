@@ -11,16 +11,19 @@ import { Progress } from '@/components/ui/progress'
 import { canRetryBatchItem, isPartialBatchItem, useBatchQueueStore, useBatchProcessingStatus, useBatchStats, useCanClearQueue } from '../../../stores/batchQueueStore'
 import { BatchStatusBadge } from './BatchStatusBadge'
 import { BatchCostPauseBanner } from './BatchCostPauseBanner'
+import { BatchConfigBanner, type ConfirmConfig } from './BatchConfigBanner'
 import type { CostLimit } from '../../../services/batch/costGuard'
 
 export function BatchQueueTab({
   onClearQueue,
   onRetryItem,
   onRaiseCostLimit,
+  onConfirmConfig,
 }: {
   onClearQueue: () => void
   onRetryItem: (id: string) => void
   onRaiseCostLimit: (amount: number, unit: CostLimit['unit']) => void
+  onConfirmConfig: ConfirmConfig
 }) {
   const { t } = useTranslation()
   const { queue, removeFromQueue } = useBatchQueueStore(useShallow((s) => ({ queue: s.queue, removeFromQueue: s.removeFromQueue })))
@@ -51,6 +54,7 @@ export function BatchQueueTab({
       </div>
 
       <BatchCostPauseBanner onRaise={onRaiseCostLimit} />
+      <BatchConfigBanner onConfirm={onConfirmConfig} />
 
       {isProcessing && (
         <div className="space-y-2 flex-shrink-0">
@@ -117,6 +121,9 @@ export function BatchQueueTab({
                             {t('batch.chapterCount', { count: item.metadata.chapterCount })}
                             {!!item.metadata.failedChapters && (
                               <span className="text-warning">{` · ${t('batch.failedChapters', { count: item.metadata.failedChapters })}`}</span>
+                            )}
+                            {!!item.metadata.unprocessedChapters && (
+                              <span className="text-warning"> · {t('batch.unprocessedChapters', { count: item.metadata.unprocessedChapters })}</span>
                             )}
                             {!!item.metadata.preflightExcluded && (
                               <span className="text-warning">{` · ${t('preflight.batch.excluded', { count: item.metadata.preflightExcluded })}`}</span>
