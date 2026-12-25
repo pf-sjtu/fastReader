@@ -1,3 +1,5 @@
+import { mergeLedger, readLedger, withCleared, type BatchSnapshot } from '../batch/ledger'
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
@@ -68,9 +70,18 @@ export function mergeWebdavState(base: unknown, local: unknown, remote: unknown)
 // 租约的所有字段必须来自同一次申请或续约。用单元素数组让原有合并器将其视为一个值。
 export function mergeBatchState(base: unknown, local: unknown, remote: unknown): MergeResult<unknown> {
   const groupRunner = (data: unknown) => {
-    const { runner, ...rest } = (data ?? {}) as Record<string, unknown>
-    return { ...rest, runner: [runner] }
+    const { runner, ledger, ...rest } = (data ?? {}) as BatchSnapshot & Record<string, unknown>
+    return { ...rest, runner: [runner], ledger: readLedger({ queue: rest.queue, ledger }) }
   }
-  const merged = mergeThreeWay<ReturnType<typeof groupRunner>>(groupRunner(base), groupRunner(local), groupRunner(remote))
-  return { ...merged, value: { ...merged.value, runner: merged.value.runner[0] } }
+  const { ledger: prior, ...before } = groupRunner(base)
+  const { ledger: ours, ...here } = groupRunner(local)
+  const { ledger: theirs, ...there } = groupRunner(remote)
+  const merged = mergeThreeWay<typeof here>(before, here, there)
+  // 清空后再次入队产生新轮次，旧标签页不得把上一轮的账目拼回新队列。
+  const newRound = theirs.round !== prior.round ? there : ours.round !== prior.round ? here : null
+  const queue = newRound ? newRound.queue : merged.value.queue
+  const settled = newRound === there ? theirs : newRound === here ? ours : mergeLedger(ours, theirs)
+  // 换轮后只认新一轮自己的「已清空」，旧轮的标记带过来会让新一轮费用归零。
+  const ledger = withCleared(settled, queue, newRound ? settled.cleared : ours.cleared || theirs.cleared)
+  return { ...merged, value: { ...merged.value, queue, runner: merged.value.runner[0], ledger } }
 }

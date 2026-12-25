@@ -43,7 +43,7 @@ async function expectFirstChapterHighlight(cards: Locator) {
   await expect.poll(async () => (await marks.allTextContents()).join('')).toBe(summaries[0])
 }
 
-async function processAllChapters(page: Page, epub: string) {
+async function startProcessing(page: Page, epub: string) {
   const mode = page.getByRole('radio', { name: /^文字总结模式/ })
   await mode.click()
   await expect(mode).toBeChecked()
@@ -53,7 +53,10 @@ async function processAllChapters(page: Page, epub: string) {
   await page.getByRole('button', { name: '开始处理', exact: true }).click()
   // 窄屏通知会在启动按钮的位置出现，指针留在那里会暂停通知消退。
   await page.mouse.move(0, 0)
+}
 
+async function processAllChapters(page: Page, epub: string) {
+  await startProcessing(page, epub)
   const cards = page.locator(cardSelector)
   await expect(cards).toHaveCount(3)
   for (const [index, summary] of summaries.entries()) {
@@ -80,6 +83,68 @@ async function selectText(paragraph: Locator) {
     element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
   })
 }
+
+async function login(page: Page, origin: string) {
+  await page.goto(origin)
+  await page.getByPlaceholder('请输入共享密码').fill(TEST_PASSWORD)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+}
+
+for (const status of [404, 401]) {
+  test(status === 404 ? '单章 404 时其余总结可读' : '全部 401 时仍可查看失败章和设置', async ({ page, origin, epub, aiStub }) => {
+    for (const index of status === 404 ? [1] : [0, 1, 2]) {
+      aiStub.failures.set(index, { status, message: `模型错误 ${status}` })
+    }
+    await login(page, origin)
+    await startProcessing(page, epub)
+    const boundary = page.getByText('页面发生错误', { exact: true })
+    const bar = page.getByTestId('regen-failed-bar')
+    await expect(bar.or(boundary).first()).toBeVisible()
+    await expect(boundary).toHaveCount(0)
+    await expect(bar).toContainText(`有 ${aiStub.failures.size} 章失败`)
+    const cards = page.locator(cardSelector)
+    await expect(cards).toHaveCount(3)
+    for (const [i, summary] of summaries.entries()) {
+      const card = chapterCard(cards, i)
+      const title = card.getByRole('button', { name: chapters[i].title, exact: true })
+      await expect(title).toBeVisible()
+      if (await title.getAttribute('aria-expanded') === 'false') await title.press('Enter')
+      await expect(card).toContainText(aiStub.failures.has(i) ? String(status) : summary)
+    }
+    expect(aiStub.calls.chapter).toBe(3)
+    await expect(boundary).toHaveCount(0)
+    await page.getByRole('tab', { name: '设置', exact: true }).click()
+    await expect(page.getByRole('button', { name: '配置', exact: true })).toBeVisible()
+  })
+}
+
+test.describe('手机选区', () => {
+  test.use({ hasTouch: true })
+  for (const [action, tab] of [['批注', '笔记'], ['问 AI', '问书']]) {
+    test(`${action} 打开${tab}，关闭后保留滚动位置`, async ({ page, origin, epub, aiStub }) => {
+      test.skip(page.viewportSize()?.width !== 390, '仅验证手机布局')
+      await login(page, origin)
+      const cards = await processAllChapters(page, epub)
+      await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 15000 })
+      const before = { ...aiStub.calls }
+      const main = page.locator('main[data-click-delegate="workspace-body"]')
+      await selectText(chapterCard(cards, 1).locator('p').filter({ hasText: summaries[1] }))
+      const top = await main.evaluate((el) => el.scrollTop)
+      expect(top).toBeGreaterThan(0)
+      await page.getByRole('toolbar', { name: '划线与批注' }).getByRole('button', { name: action, exact: true }).tap()
+      const drawer = page.getByRole('dialog', { name: '对照', exact: true })
+      await expect(drawer).toBeVisible()
+      const panel = drawer.getByRole('tabpanel', { name: tab, exact: true })
+      await expect(panel).toBeVisible()
+      await expect(panel.getByRole('textbox')).toBeEditable()
+      await expect(panel).toContainText(summaries[1])
+      await page.keyboard.press('Escape')
+      await expect(drawer).toBeHidden()
+      expect(await main.evaluate((el) => el.scrollTop)).toBe(top)
+      expect(aiStub.calls).toEqual(before)
+    })
+  }
+})
 
 async function openNotes(page: Page, narrow: boolean) {
   if (narrow) {

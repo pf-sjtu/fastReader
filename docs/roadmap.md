@@ -174,11 +174,13 @@
 
 **2026-12-25 新增**
 
-22. **P0，已在生产构建复现**：原文就绪且有可补跑的失败章（实测 401 / 404）时整页崩溃，由 `c928037` 引入（`src/hooks/useChapterRegeneration.ts:156`、`:181`）。归 `add-failure-path-safety` 第 1 组。
-23. **P0，已在 390px 触屏模拟复现**：手机上点「批注」「问 AI」后不打开面板（`src/components/workspace/ReaderWorkspace.tsx:231`、`:237`、`:261`）。归 `update-compact-workspace-actions` 第 1 组。
-24. **已用脚本复现**：批量补跑清空已花费用，费用上限失效（`src/stores/batchQueueStore.ts:226-242`）。归 `update-run-budget-and-estimate` 第 1 组。
+22. **P0，已修**。原文就绪且有失败章时，补跑预估不再触发无限更新。桌面与窄屏均已回归单章 404 和全部 401。归 `add-failure-path-safety` 第 1 组。
+23. **P0，已修**。紧凑布局下批注、问书、命令面板及图表跳转会打开对应的对照页签。390px 触屏模拟已验证批注与问书。归 `update-compact-workspace-actions` 第 1 组。
+24. **已修**。批量补跑和移除队列项保留本轮已结算的费用与 token，清空后再次入队才重新计费。归 `update-run-budget-and-estimate` 第 1 组。
 25. 单书写进云端头部的 token 仍为 0：`src/services/autoSyncService.ts:313-329` 没有传入用量（第 8 条的残余，仅代码推断）。
 26. 富内容块等处有硬编码中文，英文界面会露出（`src/components/markdown/RichBlock.tsx`、`genui/GenUi.tsx:182-183`、`NotesPanel.tsx:70`）；关键图表失败态没有就地重试按钮（`src/charts/ChartsPanel.tsx:139-151`）。
+27. 两台设备同时改批量队列时，整个队列以先写到服务端的一份为准，另一台刚加入的书会丢失（`src/services/shared/mergeThreeWay.ts` 的数组规则，脚本复现；费用账目不受影响）。无归属。
+28. 手机上从原文预览抽屉点「批注」「问 AI」，对照抽屉会叠在原文抽屉之上（仅代码推断，待真机确认）。归 `update-compact-workspace-actions`。
 
 第 25、26 条是小修，可直接处理。
 

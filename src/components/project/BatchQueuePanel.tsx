@@ -176,10 +176,10 @@ export function BatchQueuePanel() {
               <span>{t('batch.statLine.failed', { count: stats.failed })}</span>
               <span>{t('batch.statLine.skipped', { count: stats.skipped })}</span>
             </div>
-            {stats.totalCostRMB > 0 && (
+            {(stats.totalCostRMB > 0 || !!stats.totalTokens) && (
               <div className="flex items-center gap-1">
-                <DollarSign className="h-3.5 w-3.5" />
-                <span>¥{(stats.totalCostRMB || 0).toFixed(2)}</span>
+                {stats.totalCostRMB > 0 && <DollarSign className="h-3.5 w-3.5" />}
+                <span>{stats.totalCostRMB > 0 ? `¥${stats.totalCostRMB.toFixed(2)}` : `${stats.totalTokens} tokens`}</span>
               </div>
             )}
           </div>

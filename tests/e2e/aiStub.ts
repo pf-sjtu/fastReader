@@ -57,7 +57,7 @@ function resolvePrompt(prompt: string) {
     return { kind: 'toc', content: JSON.stringify({ levels: entries.map(({ id }) => ({ id, level: 1 })) }) } as const
   }
   const index = chapters.findIndex(({ marker }) => prompt.includes(marker))
-  if (index >= 0 && prompt.includes('章节标题：')) return { kind: 'chapter', content: chapterSummary(index) } as const
+  if (index >= 0 && prompt.includes('章节标题：')) return { kind: 'chapter', index, content: chapterSummary(index) } as const
   throw new Error('未识别的模型提示词')
 }
 
@@ -67,13 +67,20 @@ export async function installAiStub(context: BrowserContext) {
   const calls = { chapter: 0, connections: 0, overall: 0, charts: 0, toc: 0, study: 0, quiz: 0 }
   const external: string[] = []
   const unexpected: string[] = []
+  const failures = new Map<number, { status: number; message: string }>()
 
   async function answer(route: Route) {
     try {
       const request = route.request()
       const body: { model: string; messages: { content: string }[] } = request.postDataJSON()
-      const { kind, content } = resolvePrompt(body.messages.map((message) => message.content).join('\n'))
+      const response = resolvePrompt(body.messages.map((message) => message.content).join('\n'))
+      const { kind, content } = response
       calls[kind]++
+      const failure = response.kind === 'chapter' && failures.get(response.index)
+      if (failure) {
+        await route.fulfill({ status: failure.status, json: { error: { message: failure.message } } })
+        return
+      }
       await route.fulfill({
         json: {
           id: 'smoke-completion',
@@ -106,5 +113,5 @@ export async function installAiStub(context: BrowserContext) {
     external.push(`${url.origin}${url.pathname}`)
     socket.close()
   })
-  return { calls, external, unexpected }
+  return { calls, external, unexpected, failures }
 }

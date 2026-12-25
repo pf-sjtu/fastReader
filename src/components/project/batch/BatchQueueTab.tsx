@@ -8,7 +8,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { ListRow } from '@/components/ui/list-row'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Progress } from '@/components/ui/progress'
-import { canRetryBatchItem, isPartialBatchItem, useBatchQueueStore, useBatchProcessingStatus, useBatchStats } from '../../../stores/batchQueueStore'
+import { canRetryBatchItem, isPartialBatchItem, useBatchQueueStore, useBatchProcessingStatus, useBatchStats, useCanClearQueue } from '../../../stores/batchQueueStore'
 import { BatchStatusBadge } from './BatchStatusBadge'
 import { BatchCostPauseBanner } from './BatchCostPauseBanner'
 import type { CostLimit } from '../../../services/batch/costGuard'
@@ -26,6 +26,7 @@ export function BatchQueueTab({
   const { queue, removeFromQueue } = useBatchQueueStore(useShallow((s) => ({ queue: s.queue, removeFromQueue: s.removeFromQueue })))
   const { isProcessing, isPaused, currentItem } = useBatchProcessingStatus()
   const stats = useBatchStats()
+  const canClear = useCanClearQueue()
   const settled = stats.completed + stats.partial + stats.failed + stats.skipped
   const [expanded, setExpanded] = useState(true)
 
@@ -35,7 +36,7 @@ export function BatchQueueTab({
     { value: stats.partial, label: t('batch.partial'), cls: 'text-warning' },
     { value: stats.failed, label: t('batch.stats.failed'), cls: 'text-destructive' },
     { value: stats.skipped, label: t('batch.stats.skipped'), cls: 'text-warning' },
-    { value: `¥${(stats.totalCostRMB || 0).toFixed(2)}`, label: t('batch.stats.cost'), cls: 'text-primary' },
+    { value: stats.totalCostRMB > 0 ? `¥${stats.totalCostRMB.toFixed(2)}` : `${stats.totalTokens ?? 0} tokens`, label: t('batch.stats.cost'), cls: 'text-primary' },
   ]
 
   return (
@@ -80,7 +81,7 @@ export function BatchQueueTab({
             </Button>
             <span className="text-sm font-medium">{t('batch.queueTitle', { count: queue.length })}</span>
           </div>
-          <Button variant="ghost" size="sm" onClick={onClearQueue} disabled={queue.length === 0}>
+          <Button variant="ghost" size="sm" onClick={onClearQueue} disabled={!canClear}>
             <Trash2 className="h-4 w-4 mr-1" />
             {t('batch.clear')}
           </Button>

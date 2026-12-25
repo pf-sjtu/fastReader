@@ -69,6 +69,7 @@ interface Deps {
 export function useChapterRegeneration(deps: Deps) {
   const { t } = useTranslation()
   const { generationRef, bookSummary, setBookSummary, extractedChapters, sourceState, processing } = deps
+  const { getBookId, resolveUploadKey, customPrompt, retryBookStep } = deps
   const [dialog, setDialog] = useState<RegenDialog | null>(null)
   const [running, setRunning] = useState<string | null>(null)
   const [localOnly, setLocalOnly] = useState(false)
@@ -140,20 +141,20 @@ export function useChapterRegeneration(deps: Deps) {
   /** 本机章节缓存上下文：动作与补跑预估共用，保证预估查的就是补跑会用的键 */
   const resolveCacheCtx = useCallback(async (): Promise<LocalCacheContext | null> => {
     const { aiConfig, processingOptions, promptConfig } = useConfigStore.getState()
-    const cloudKey = deps.resolveUploadKey(null)
-    const bookId = (await deps.getBookId()) ?? (cloudKey && canHash() ? await nameBookId(cloudKey) : null)
+    const cloudKey = resolveUploadKey(null)
+    const bookId = (await getBookId()) ?? (cloudKey && canHash() ? await nameBookId(cloudKey) : null)
     if (!bookId) return null
     return {
       bookId,
       modelId: pipelineModelId(aiConfig),
       bookType: processingOptions.bookType,
       outputLanguage: processingOptions.outputLanguage,
-      customPrompt: deps.customPrompt,
+      customPrompt,
       readingPurpose: useReadingPurposeStore.getState().activePurpose,
       promptConfig,
       ...(processingOptions.bookContextSnapshot === true ? { bookContext: true } : {}),
     }
-  }, [deps])
+  }, [getBookId, resolveUploadKey, customPrompt])
 
   // 补跑预估：书级快照开启且尚未冻结时，补跑会先跑种子章——不在补跑范围、本机缓存也没有的种子章计入。
   // 先给不低估的保守值（种子章都算），查完本机缓存再收紧；关闭时与从前的 estimateRun 相同
@@ -194,14 +195,14 @@ export function useChapterRegeneration(deps: Deps) {
     async (signal: AbortSignal, isCurrent: () => boolean): Promise<ActionContext | null> => {
       if (!bookSummary || !bookKey) return null
       const { aiConfig, aiServiceOptions, processingOptions, promptConfig } = useConfigStore.getState()
-      const cloudKey = deps.resolveUploadKey(null)
+      const cloudKey = resolveUploadKey(null)
       const cacheCtx = await resolveCacheCtx()
       const readingPurpose = useReadingPurposeStore.getState().activePurpose
       const settings = {
         model: aiConfig.model,
         bookType: processingOptions.bookType,
         outputLanguage: processingOptions.outputLanguage,
-        customPrompt: deps.customPrompt,
+        customPrompt,
         readingPurpose,
         promptConfig,
         concurrency: clampConcurrency(processingOptions.chapterConcurrency ?? 3),
@@ -223,7 +224,7 @@ export function useChapterRegeneration(deps: Deps) {
         signal,
       }
     },
-    [bookSummary, bookKey, sources, mappings, revisions, deps, resolveCacheCtx]
+    [bookSummary, bookKey, sources, mappings, revisions, resolveUploadKey, customPrompt, resolveCacheCtx]
   )
 
   /** 跑一个动作：同一时间只跑一个；换书后丢弃结果；结果写回界面并给出提示 */
@@ -295,9 +296,9 @@ export function useChapterRegeneration(deps: Deps) {
   const confirmStep = useCallback(
     (kind: BookStepKind) => {
       setDialog(null)
-      void deps.retryBookStep(kind)
+      void retryBookStep(kind)
     },
-    [deps]
+    [retryBookStep]
   )
 
   /** 用户清掉某章缓存 = 想要全新的一版：同时取消它的钉选 */

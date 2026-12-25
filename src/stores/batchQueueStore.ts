@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { ledgerTotals, newLedger, settle } from '../services/batch/ledger'
 import { markDirty } from '../services/shared/sharedState'
 import { BATCH_SECTION, bindBatchQueuePersistence } from './batchQueuePersistence'
 import { createBatchRunnerActions } from './batchQueueRunner'
@@ -37,6 +38,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
   (set, get) => ({
       // 初始状态
       queue: [],
+      ledger: newLedger(),
       config: null,
       isProcessing: false,
       isPaused: false,
@@ -51,7 +53,8 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
         failed: 0,
         skipped: 0,
         totalCostUSD: 0,
-        totalCostRMB: 0
+        totalCostRMB: 0,
+        totalTokens: 0,
       },
 
       // 设置配置
@@ -69,7 +72,8 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
             progress: 0,
           }))
           const queue = [...state.queue, ...newItems]
-          return { queue, stats: { ...state.stats, ...queueCounts(queue) } }
+          const ledger = state.ledger.cleared && newItems.length ? newLedger(newClientId()) : state.ledger
+          return { queue, ledger, stats: { ...ledgerTotals(ledger), ...queueCounts(queue) } }
         })
         markDirty(BATCH_SECTION, 0)
       },
@@ -87,21 +91,15 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
 
       // 清空队列
       clearQueue: () =>
-        set({
+        set((state) => ({
           queue: [],
+          ledger: { ...state.ledger, cleared: true },
+          costPause: null,
           currentItemIndex: -1,
           isProcessing: false,
           isPaused: false,
-          stats: {
-            total: 0,
-            completed: 0,
-            partial: 0,
-            failed: 0,
-            skipped: 0,
-            totalCostUSD: 0,
-            totalCostRMB: 0
-          }
-        }),
+          stats: { ...state.stats, ...queueCounts([]) },
+        })),
 
       // 开始处理
       startProcessing: () => {
@@ -140,18 +138,29 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
 
       // 更新项
       updateItem: (id, updates) => {
-        set((state) => ({
-          queue: state.queue.map((item) =>
-            item.id === id ? { ...item, ...updates } : item
-          )
-        }))
+        set((state) => {
+          const queue = state.queue.map((item) => item.id === id ? { ...item, ...updates } : item)
+          const spend = updates.failedSpend
+          if (!spend) return { queue }
+          const item = state.queue.find((entry) => entry.id === id)
+          if (!item) return state
+          // failedSpend 为旧客户端保留累计值，本轮账目只结算增量。
+          const rmb = spend.rmb - (item.failedSpend?.rmb ?? 0)
+          const tokens = spend.tokens - (item.failedSpend?.tokens ?? 0)
+          if (rmb <= 0 && tokens <= 0) return { queue }
+          const ledger = settle(state.ledger, id, { rmb, tokens })
+          return { queue, ledger, stats: { ...state.stats, ...ledgerTotals(ledger) } }
+        })
       },
 
       // 标记项完成
       markItemCompleted: (id, metadata) => {
         set((state) => {
           const item = state.queue.find((i) => i.id === id)
-          if (!item) return state
+          if (!item || item.status === 'completed') return state
+          const ledger = settle(state.ledger, id, {
+            rmb: metadata?.costRMB ?? 0, tokens: metadata?.totalTokens ?? 0,
+          }, metadata?.costUSD)
 
           const newQueue = state.queue.map((i) =>
             i.id === id
@@ -169,11 +178,10 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
 
           return {
             queue: newQueue,
+            ledger,
             stats: {
-              ...state.stats,
+              ...ledgerTotals(ledger),
               ...queueCounts(newQueue),
-              totalCostUSD: state.stats.totalCostUSD + (metadata?.costUSD || 0),
-              totalCostRMB: state.stats.totalCostRMB + (metadata?.costRMB || 0)
             }
           }
         })
@@ -316,8 +324,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
             partial: 0,
             failed: 0,
             skipped: 0,
-            totalCostUSD: 0,
-            totalCostRMB: 0
+            ...ledgerTotals(get().ledger),
           }
         })
   })
@@ -328,6 +335,9 @@ bindBatchQueuePersistence(useBatchQueueStore)
 // 选择器hooks
 export const useBatchQueue = () => useBatchQueueStore((state) => state.queue)
 export const useBatchStats = () => useBatchQueueStore((state) => state.stats)
+/** 队列已空但本轮花费还没清时，仍可点「清空」来结束这一轮 */
+export const useCanClearQueue = () => useBatchQueueStore(({ queue, ledger, stats }) =>
+  queue.length > 0 || (!ledger.cleared && !!(stats.totalCostRMB || stats.totalTokens)))
 export const useIsProcessing = () => useBatchQueueStore((state) => state.isProcessing)
 export const useIsPaused = () => useBatchQueueStore((state) => state.isPaused)
 export const useCurrentItem = () => useBatchQueueStore((state) =>

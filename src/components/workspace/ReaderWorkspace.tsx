@@ -160,6 +160,13 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
   const [showTop, setShowTop] = useState(false)
   const [navOpen, setNavOpen] = useState(false)
   const [dockSheetOpen, setDockSheetOpen] = useState(false)
+  // 图谱、时间线与事件跳转都会递增 jumpNonce，同一页签再次跳转也要打开抽屉。
+  useEffect(() => {
+    if (!compact) return
+    return useReadingFocusStore.subscribe((next, prev) => {
+      if (next.jumpNonce !== prev.jumpNonce) setDockSheetOpen(true)
+    })
+  }, [compact])
 
   // 进来先有东西可读：章节卡是外部受控的，从历史/云缓存打开时 expandedChapters 为空，
   // 26 章全是只有标题的空壳。每本书自动展开第一个有可用总结的章节（只做一次，之后听用户的）
@@ -224,18 +231,17 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     onClearSpecificCache, onRegenerateKeyCharts, onCancelKeyCharts, onRetryStep, stepRunning,
     mergedCharts, link, handleNavClick, stale, textIndex,
   }
-  // 选中正文 → 划线 / 批注；点「批注」后打开对照栏的笔记页签（紧凑布局里是抽屉）
-  const openNotes = useCallback(() => {
-    setCompanionTab('notes')
-    setCompanionOpen(true)
-    if (narrow) setDockSheetOpen(true)
-  }, [setCompanionTab, setCompanionOpen, narrow])
+  const openTab = useCallback(
+    (tab: CompanionTab) => {
+      setCompanionTab(tab)
+      setCompanionOpen(true)
+      if (compact) setDockSheetOpen(true)
+    },
+    [setCompanionTab, setCompanionOpen, compact]
+  )
+  const openNotes = useCallback(() => openTab('notes'), [openTab])
   // 选区「问 AI / 解释」（总结正文与原文页签）：带着选区打开问书页签，不发送
-  const openAsk = useCallback(() => {
-    setCompanionTab('ask')
-    setCompanionOpen(true)
-    if (narrow) setDockSheetOpen(true)
-  }, [setCompanionTab, setCompanionOpen, narrow])
+  const openAsk = useCallback(() => openTab('ask'), [openTab])
   useSelectionAskListener(openAsk)
   // 原文面板上点「批注」：同样打开笔记页签
   useEffect(() => {
@@ -254,14 +260,6 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
   const tabs = useWorkspaceTabs(tabsOptions)
 
   // 命令面板（Ctrl/⌘+K）、j/k [ ] ? 快捷键、断点续读
-  const openTab = useCallback(
-    (tab: CompanionTab) => {
-      setCompanionTab(tab)
-      setCompanionOpen(true)
-      if (narrow) setDockSheetOpen(true)
-    },
-    [setCompanionTab, setCompanionOpen, narrow]
-  )
   const commandLayer = useReadingCommands({
     book: bookSummary,
     chapters,

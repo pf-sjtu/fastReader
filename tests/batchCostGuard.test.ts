@@ -33,6 +33,7 @@ const baseConfig: BatchProcessingConfig = {
 
 function reset() {
   useBatchQueueStore.setState({
+    ...useBatchQueueStore.getInitialState(),
     queue: [],
     config: null,
     isProcessing: false,
@@ -105,6 +106,53 @@ describe('批量队列费用上限（runner）', () => {
     reset()
     vi.clearAllMocks()
     fetchStatus.mockResolvedValue({ status: 'ok', names: new Set<string>() })
+  })
+
+  it('部分完成后补跑沿用本轮 18 元，预估 3 元触发 20 元上限', async () => {
+    const state = useBatchQueueStore.getState
+    const limit = { unit: 'rmb', amount: 20 } as const
+    enqueue(['a.epub'], limit)
+    const id = state().queue[0].id
+    state().markItemCompleted(id, { isPartial: true, costRMB: 18, totalTokens: 180 })
+    state().retryItem(id)
+    processItem.mockImplementationOnce(async (_item, _config, _names, spent) => ({
+      success: false, costBlock: preflightCheck(limit, spent, { rmb: 3, tokens: 30 }),
+    }))
+    state().startProcessing()
+    await runBatchQueue({ current: null })
+    expect(processItem.mock.calls[0][3]).toEqual({ rmb: 18, tokens: 180 })
+    expect(state()).toMatchObject({ isPaused: true, costPause: { kind: 'preflight', spent: 18, estimate: 3, limit: 20 } })
+  })
+
+  it('自动重排、移除与连续两次手动补跑都保留已结算用量', async () => {
+    const state = useBatchQueueStore.getState
+    enqueue(['a.epub', 'b.epub'], { unit: 'tokens', amount: 1000 })
+    const [a, b] = state().queue
+    state().markItemCompleted(b.id, { costRMB: 4, totalTokens: 40 })
+    state().removeFromQueue(b.id)
+    for (const costRMB of [5, 2]) {
+      state().markItemCompleted(a.id, { costRMB, totalTokens: costRMB * 10, isPartial: true })
+      state().retryItem(a.id)
+    }
+    processItem.mockResolvedValueOnce({ success: false, error: '超时', spentOnFailure: { rmb: 0, tokens: 30 } })
+      .mockResolvedValueOnce(done('a.epub', 1, 10))
+    state().startProcessing()
+    await runBatchQueue({ current: null })
+    expect(processItem.mock.calls.map((args) => args[3])).toEqual([{ rmb: 11, tokens: 110 }, { rmb: 11, tokens: 140 }])
+  })
+
+  it.each(['成功', '失败'])('处理途中合并进同一本书的结算，%s后状态照常流转且两笔都计入', async (outcome) => {
+    const state = useBatchQueueStore.getState
+    enqueue(['a.epub'], { unit: 'rmb', amount: 100 })
+    const id = state().queue[0].id
+    processItem.mockImplementationOnce(async () => {
+      useBatchQueueStore.setState((s) => ({ ledger: { ...s.ledger, entries: { ['#' + id]: [1, 1, 10, 0] } } }))
+      return outcome === '成功' ? done('a.epub', 5, 50) : { success: false, error: '解析失败', spentOnFailure: { rmb: 5, tokens: 50 } }
+    })
+    state().startProcessing()
+    await runBatchQueue({ current: null })
+    expect(state().queue[0].status).toBe(outcome === '成功' ? 'completed' : 'failed')
+    expect(state().stats).toMatchObject({ totalCostRMB: 6, totalTokens: 60 })
   })
 
   it('逐书预估超限：这本不开始、放回 pending、队列暂停并给出原因；已完成的不动', async () => {

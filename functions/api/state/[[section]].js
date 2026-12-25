@@ -5,6 +5,7 @@ import { appendSection, isSection, readAllSections, readSection, stateStorage, S
 import { CredentialBindingError, maskSecrets, mergeSectionSecrets } from '../../_lib/secrets.js'
 import { jsonResponse } from '../../_lib/origin.js'
 import { mergeUsage } from '../../_lib/usageMerge.js'
+import { protectBatchLedger } from '../../../src/services/batch/ledger'
 import { BODY_LIMITS, BodyBudgetError, readBoundedJson } from '../../_lib/bodyBudget.js'
 
 /** 追加型数据的合并规则 */
@@ -131,7 +132,10 @@ export async function onRequest(context) {
         return jsonResponse({ error: 'invalid_body' }, 400)
       }
 
-      const result = await writeSection(env, section, (data) => mergeSectionSecrets(section, body.data, data), expectedRev)
+      const result = await writeSection(env, section, (data) => {
+        const incoming = mergeSectionSecrets(section, body.data, data)
+        return section === 'batch' ? protectBatchLedger(incoming, data) : incoming
+      }, expectedRev)
       if (!result.ok) {
         return jsonResponse(
           {

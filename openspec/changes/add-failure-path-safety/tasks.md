@@ -1,8 +1,8 @@
 ## 1. 修复崩溃（缺陷，可先行）
 
-- [ ] 1.1 先写失败用例：真实 `useChapterRegeneration`、原文就绪、有一个可补跑的失败章，断言渲染次数有界
-- [ ] 1.2 `resolveCacheCtx` 改为依赖具体字段（`getBookId`、`resolveUploadKey`、`customPrompt`），不依赖整个 `deps`
-- [ ] 1.3 检查同文件其余 `[deps]` 依赖是否会进入 effect
+- [x] 1.1 先写失败用例：真实 `useChapterRegeneration`、原文就绪、有一个可补跑的失败章，断言渲染次数有界
+- [x] 1.2 `resolveCacheCtx` 改为依赖具体字段（`getBookId`、`resolveUploadKey`、`customPrompt`），不依赖整个 `deps`
+- [x] 1.3 检查同文件其余 `[deps]` 依赖是否会进入 effect
 
 ## 2. 原因
 

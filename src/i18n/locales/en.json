@@ -1529,7 +1529,7 @@
       "completed": "Done",
       "failed": "Failed",
       "skipped": "Skipped",
-      "cost": "Cost"
+      "cost": "Spent this batch"
     },
     "paused": "Paused",
     "queueTitle_one": "Queue ({{count}} item)",

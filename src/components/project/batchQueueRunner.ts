@@ -5,7 +5,7 @@ import { useBatchQueueStore, type BatchProcessingConfig, type BatchQueueItem } f
 import { useConfigStore } from '../../stores/configStore'
 import { batchProcessingEngine, type BatchProcessingResult } from '../../services/batchProcessingEngine'
 import { cloudCacheService } from '../../services/cloudCacheService'
-import { actualCheck, hasLimit, spentFromQueue, type CostLimit, type CostPause } from '../../services/batch/costGuard'
+import { actualCheck, hasLimit, spentThisRound, type CostLimit, type CostPause } from '../../services/batch/costGuard'
 import { formatCount } from '../../services/runEstimate'
 
 /** 暂停原因的一句话说明（toast 与队列页共用） */
@@ -39,7 +39,7 @@ function pauseIfOverrun(limit: CostLimit | undefined) {
   const s = useBatchQueueStore.getState()
   // 用户已停止：不再弹「费用上限暂停」，也不留横幅
   if (!s.isProcessing || s.costPause || !hasPending()) return
-  const overrun = actualCheck(limit, spentFromQueue(s.queue))
+  const overrun = actualCheck(limit, spentThisRound(s))
   if (!overrun) return
   s.setCostPause(overrun)
   s.pauseProcessing()
@@ -152,7 +152,8 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
 
   try {
     // 只有设了上限才传「已花费」，未设上限时调用形态与之前完全一致
-    const spentArg = hasLimit(batchConfig.costLimit) ? [spentFromQueue(useBatchQueueStore.getState().queue)] : []
+    const current = useBatchQueueStore.getState()
+    const spentArg = hasLimit(batchConfig.costLimit) ? [spentThisRound(current)] : []
     const result = await batchProcessingEngine.processItem(nextPending, batchConfig, cachedNames.current ?? undefined, ...spentArg)
     const { markItemCompleted, markItemFailed, markItemSkipped } = useBatchQueueStore.getState()
 

@@ -1529,7 +1529,7 @@
       "completed": "完成",
       "failed": "失败",
       "skipped": "跳过",
-      "cost": "成本"
+      "cost": "本轮已花费"
     },
     "paused": "已暂停",
     "queueTitle_one": "处理队列 ({{count}} 项)",

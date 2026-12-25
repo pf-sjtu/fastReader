@@ -131,6 +131,7 @@ export function SourceSelectionToolbar({ hostRef, ready, chapter, pdf }: Props) 
       className="fixed z-50 flex gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
       style={{ left: pending.left, top: pending.top }}
       // 点按钮不能让选区丢失
+      onPointerDown={(e) => e.preventDefault()}
       onMouseDown={(e) => e.preventDefault()}
     >
       <Button size="xs" variant="ghost" onClick={() => commit(false)}>

@@ -1,7 +1,8 @@
 import i18n from '../../src/i18n'
 import { describe, it, expect, vi, afterEach, beforeAll, afterAll, beforeEach } from 'vitest'
 import { act } from 'react'
-import { mount, flush } from '../uiTestUtils'
+import { mount, flush, click } from '../uiTestUtils'
+import { SourceSelectionToolbar } from '@/components/notes/SourceSelectionToolbar'
 import { ReaderWorkspace } from '@/components/workspace/ReaderWorkspace'
 import { BODY_MIN_WIDTH, COMPACT_BELOW, containerWidth, fitColumns, isCompactWidth, wideBonus } from '@/components/workspace/columns'
 import { COMPANION_DEFAULT_WIDTH, COMPANION_MIN_WIDTH, NAV_DEFAULT_WIDTH, NAV_MIN_WIDTH, useReadingFocusStore } from '@/stores/readingFocus'
@@ -129,6 +130,59 @@ afterEach(() => {
   mounted?.unmount()
   mounted = null
   setViewport(realWidth)
+})
+
+describe('紧凑布局对照抽屉', () => {
+  it.each([
+    [390, '图谱', 'graph'], [390, '时间线', 'timeline'], [390, '事件', 'timeline'],
+    [800, '图谱', 'graph'], [800, '时间线', 'timeline'], [800, '事件', 'timeline'],
+  ] as const)('%i 跳到%s时显示目标页签', async (width, action, tab) => {
+    setViewport(width)
+    useReadingFocusStore.setState({ companionTab: tab })
+    mounted = mount(<ReaderWorkspace {...props} isMobile={width === 390} skipAutoStudy />)
+    await flush()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    const focus = useReadingFocusStore.getState()
+    act(() => action === '事件' ? focus.focusEvent('e1') : focus.focusEntity('p1', { tab }))
+    await flush()
+    const active = document.querySelector('[role="dialog"] [role="tab"][aria-selected="true"]')
+    expect(active?.getAttribute('aria-label') ?? active?.textContent).toBe(tab === 'graph' ? '实体关系' : '实体时间线')
+  })
+
+  it('手机命令面板切换页签时打开对照抽屉', async () => {
+    setViewport(390)
+    mounted = mount(<ReaderWorkspace {...props} isMobile skipAutoStudy />)
+    await flush()
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true })) })
+    await flush()
+    click(document.querySelector('#cmd-tab-notes'))
+    await flush()
+    const active = document.querySelector('[role="dialog"] [role="tab"][aria-selected="true"]')
+    expect(active?.getAttribute('aria-label') ?? active?.textContent).toBe('笔记')
+  })
+
+  it('原文工具条阻止指针按下时清空文本层选区', async () => {
+    const host = document.createElement('div')
+    host.innerHTML = '<div data-pdf-text-layer>选中的原文</div>'
+    document.body.appendChild(host)
+    try {
+      mounted = mount(<SourceSelectionToolbar hostRef={{ current: host }} ready pdf={{ pageIndex: 0 }}
+        chapter={{ id: 'c1', title: '第一章', content: '选中的原文' }} />)
+      const range = document.createRange()
+      range.selectNodeContents(host.firstElementChild!)
+      range.getBoundingClientRect = () => new DOMRect(30, 40, 50, 20)
+      document.getSelection()!.removeAllRanges()
+      document.getSelection()!.addRange(range)
+      host.dispatchEvent(new Event('touchend'))
+      await flush()
+      const button = mounted.container.querySelector('[role="toolbar"] button')
+      expect(button).toBeTruthy()
+      expect(button!.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true }))).toBe(false)
+    } finally {
+      document.getSelection()?.removeAllRanges()
+      host.remove()
+    }
+  })
 })
 
 describe('ReaderWorkspace 布局', () => {

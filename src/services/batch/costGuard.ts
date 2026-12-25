@@ -1,11 +1,12 @@
 /**
  * 批量费用上限（纯函数）：只做判定，不碰 store / 引擎。
  *
- * 口径：「本轮」= 当前队列里已完成项的实际花费之和（清空队列即重新计）。
+ * 本轮累计来自独立账目，清空队列后再次入队才重新计。
  * 上限单位：模型价格已知按人民币，价格未知按 token（无法给金额就不能按金额设限）。
  * 两道闸：开书前用逐书预估拦（不开始），书完成后用实际累计拦（不中断正在处理的书）。
  */
-import type { BatchQueueItem } from '../../stores/batchQueueStore'
+import type { BatchProcessingState, BatchQueueItem } from '../../stores/batchQueueStore'
+import { ledgerTotals, readLedger } from './ledger'
 
 export interface CostLimit {
   unit: 'rmb' | 'tokens'
@@ -35,18 +36,14 @@ export interface CostPause {
   fileName?: string
 }
 
+export function spentThisRound({ stats }: BatchProcessingState): Spent {
+  return { rmb: stats.totalCostRMB, tokens: stats.totalTokens ?? 0 }
+}
+
+/** 旧快照没有独立账目时的可见用量。运行中的费用上限一律读 spentThisRound。 */
 export function spentFromQueue(queue: readonly BatchQueueItem[]): Spent {
-  let rmb = 0
-  let tokens = 0
-  for (const item of queue) {
-    // 失败 / 重试的尝试也已计费：不论这本书最终状态如何都计入
-    rmb += item.failedSpend?.rmb ?? 0
-    tokens += item.failedSpend?.tokens ?? 0
-    if (item.status !== 'completed') continue
-    rmb += item.metadata?.costRMB ?? 0
-    tokens += item.metadata?.totalTokens ?? 0
-  }
-  return { rmb, tokens }
+  const totals = ledgerTotals(readLedger({ queue }))
+  return { rmb: totals.totalCostRMB, tokens: totals.totalTokens }
 }
 
 const pick = (unit: CostLimit['unit'], v: Spent) => (unit === 'rmb' ? v.rmb : v.tokens)

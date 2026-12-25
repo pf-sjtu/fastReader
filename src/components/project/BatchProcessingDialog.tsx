@@ -9,7 +9,7 @@ import { FolderOpen, Play, Pause, Square, Trash2, Settings, Clock } from 'lucide
 import { toast } from 'sonner'
 import { useConfigStore, useProcessingOptions } from '../../stores/configStore'
 import { limitUnitFor, toCostLimit } from '../../services/batch/costLimitInput'
-import { useBatchQueueStore, useBatchProcessingStatus } from '../../stores/batchQueueStore'
+import { useBatchQueueStore, useBatchProcessingStatus, useCanClearQueue } from '../../stores/batchQueueStore'
 import { useBatchFileSelection } from './batch/useBatchFileSelection'
 import { useBatchQueueControls } from './batch/useBatchQueueControls'
 import { BatchFileTab, type BatchOptions } from './batch/BatchFileTab'
@@ -33,6 +33,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
   const { isProcessing, isPaused } = useBatchProcessingStatus()
   const processingOptions = useProcessingOptions()
   const controls = useBatchQueueControls()
+  const canClear = useCanClearQueue()
 
   const [isOpen, setIsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'config' | 'queue'>('config')
@@ -138,7 +139,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
             </>
           ) : (
             <>
-              <Button variant="outline" onClick={controls.clear} disabled={queueLength === 0}>
+              <Button variant="outline" onClick={controls.clear} disabled={!canClear}>
                 <Trash2 className="h-4 w-4 mr-2" />
                 {t('batch.clearQueue')}
               </Button>

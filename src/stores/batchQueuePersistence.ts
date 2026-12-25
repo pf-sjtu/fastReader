@@ -12,6 +12,7 @@ import {
 /** 共享分区 `batch` 的数据形态 */
 export interface BatchSectionData {
   queue: BatchQueueItem[]
+  ledger?: BatchProcessingState['ledger']
   config: BatchProcessingConfig | null
   isPaused: boolean
   runner: BatchRunnerLease | null
@@ -27,8 +28,8 @@ export function bindBatchQueuePersistence(store: StoreApi<BatchProcessingState>)
     BATCH_SECTION,
     {
       getData: () => {
-        const { queue, config, isPaused, runner } = store.getState()
-        return { queue, config, isPaused, runner }
+        const { queue, ledger, config, isPaused, runner } = store.getState()
+        return { queue, ledger, config, isPaused, runner }
       },
       setData: (data) => {
         const current = store.getState()
@@ -56,6 +57,10 @@ export function bindBatchQueuePersistence(store: StoreApi<BatchProcessingState>)
 
   // 队列变化（进度更新很频繁）→ 15s 防抖写回服务端
   store.subscribe((state, prev) => {
+    if (state.ledger !== prev.ledger) {
+      markDirty(BATCH_SECTION, 0)
+      return
+    }
     if (
       state.queue !== prev.queue ||
       state.config !== prev.config ||

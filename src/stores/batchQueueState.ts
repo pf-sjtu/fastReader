@@ -1,6 +1,7 @@
 import type { ExtractionOptions } from '../services/pipeline/extract'
 import type { ProcessingOptions } from './types'
 import type { CostLimit, CostPause } from '../services/batch/costGuard'
+import { ledgerTotals, readLedger, type BatchLedger } from '../services/batch/ledger'
 
 /**
  * 队列项状态
@@ -74,6 +75,7 @@ export interface BatchProcessingConfig {
 export interface BatchProcessingState {
   // 队列
   queue: BatchQueueItem[]
+  ledger: BatchLedger
 
   // 配置
   config: BatchProcessingConfig | null
@@ -94,6 +96,7 @@ export interface BatchProcessingState {
     skipped: number
     totalCostUSD: number
     totalCostRMB: number
+    totalTokens?: number
   }
 
   // Actions
@@ -181,6 +184,7 @@ export function restoreBatchQueue(
 ): BatchProcessingState {
   if (!persisted) return current
   const p = persisted as Partial<BatchProcessingState>
+  const ledger = readLedger(p)
   // 有活跃执行者时不能把 processing 降级成 pending：否则只读观察者每 60s 轮询一次，
   // 执行者的进度就会被他自己也归零（两边都看不到真实进度）。
   const queue = (Array.isArray(p.queue) ? p.queue : []).map((item) =>
@@ -191,12 +195,14 @@ export function restoreBatchQueue(
   return {
     ...current,
     queue,
+    ledger,
     config: p.config ?? current.config,
     isPaused: typeof p.isPaused === 'boolean' ? p.isPaused : current.isPaused,
     isProcessing: options.keepProcessing ? current.isProcessing : false,
     currentItemIndex: options.keepProcessing ? current.currentItemIndex : -1,
     stats: {
       ...current.stats,
+      ...ledgerTotals(ledger),
       ...queueCounts(queue),
     }
   }

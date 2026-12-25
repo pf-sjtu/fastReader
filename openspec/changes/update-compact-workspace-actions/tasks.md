@@ -1,9 +1,9 @@
 ## 1. 抽屉联动（缺陷，可先行）
 
-- [ ] 1.1 先写 390px 用例：点「批注」「问 AI」后抽屉打开并停在对应页签
-- [ ] 1.2 `openNotes`、`openAsk`、`openTab` 的条件由 `narrow` 改为 `compact`
-- [ ] 1.3 图谱、时间线、事件跳转在紧凑布局下同样打开抽屉
-- [ ] 1.4 `SourceSelectionToolbar` 补 `onPointerDown` 拦截，避免触屏丢选区
+- [x] 1.1 先写 390px 用例：点「批注」「问 AI」后抽屉打开并停在对应页签
+- [x] 1.2 `openNotes`、`openAsk`、`openTab` 的条件由 `narrow` 改为 `compact`
+- [x] 1.3 图谱、时间线、事件跳转在紧凑布局下同样打开抽屉
+- [x] 1.4 `SourceSelectionToolbar` 补 `onPointerDown` 拦截，避免触屏丢选区
 
 ## 2. 可见入口
 
