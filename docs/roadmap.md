@@ -1,6 +1,6 @@
 # 路线图与差距
 
-> 最后更新：2026-12-06 20:05 +08:00。实时进度用 `openspec list` 看，本文只记不会被工具自动维护的内容：定位、取舍、依赖与理由。
+> 最后更新：2026-12-25 11:22 +08:00。实时进度用 `openspec list` 看，本文只记不会被工具自动维护的内容：定位、取舍、依赖与理由。
 
 ## 定位
 
@@ -104,6 +104,30 @@
 
 可并行起步：`update-cache-identity`、`add-extraction-preflight`、`add-extraction-eval`（先不接核验）、`update-cli-chapter-parity`、`add-batch-cost-guard`、`add-reading-purpose` 的修复部分。
 
+### 第六波候选（2026-12-25 探索后新建，均未批准、未实现）
+
+来源：真实浏览器走查（桌面与 390px，模型用替身，零费用）加机制、界面两路代码取证。每条提案写明了证据与未验证项。
+
+| 优先级 | change | 解决什么 | 依赖 |
+|---|---|---|---|
+| **P0** | `add-failure-path-safety` | 有失败章时整页崩溃；失败不说原因；密钥失效仍继续派发 | 无，第 1 组是缺陷修复，可先行 |
+| **P0** | `update-compact-workspace-actions` | 手机上点「批注」「问 AI」没有反应；搜索没有按钮；热区过小 | 无，第 1 组是缺陷修复，可先行 |
+| **P0** | `update-cloud-write-consistency` | 重做图表等操作整份覆盖云端；断写后错代混用；同步目标漂移 | chapter-regeneration、cache-identity 先归档 |
+| P1 | `update-run-budget-and-estimate` | 单书费用上限；预估计入重复提示词并扣除缓存；补跑清零已花费用 | 第 1 组是缺陷修复，可先行；上限部分用 failure-path-safety、run-config-snapshot |
+| P1 | `update-run-config-snapshot` | 处理或排队期间改模型、提示词、上游地址造成混用与误发 | 无 |
+| P1 | `add-run-recovery` | 处理中刷新后继续；断网暂停；离开确认与通知 | failure-path-safety、run-config-snapshot |
+| P1 | `update-run-setup-flow` | 主按钮与预估常驻；缺前提时直达设置；新用户默认总结 | 预估内容用 run-budget-and-estimate |
+| P1 | `add-view-navigation` | 后退离开应用；刷新丢失位置；书库筛选清空 | 无 |
+| P1 | `update-destructive-actions` | 一键清掉付费结果与手写笔记；原生确认框 | 无 |
+| P1 | `add-local-data-safety` | 本机写失败无提示；笔记等没有整体备份 | 无 |
+| P1 | `update-source-file-identity` | 同名不同书误读、误跳过、互相覆盖（只拦截与询问，不自动另存） | cloud-write-consistency；batch-plain-text 先归档；批准前先统计规模 |
+| P2 | `update-workspace-status-feedback` | 当前步骤、页签文字、导出分组、无障碍 | 无 |
+| P2 | `update-pdf-page-rendering` | PDF 先画完整章才显示 | pdf-text-layer |
+| P2 | `update-cli-run-accounting` | CLI 续跑把旧用量算进本轮 | 无 |
+| P2 待拍板 | `add-step-model-choice` | 重做综述或图表时临时选模型 | chapter-regeneration |
+
+建议顺序：先修三处缺陷（崩溃、手机抽屉、补跑清零），再做云端写回一致性；运行类按「停派 → 配置冻结 → 费用上限 → 任务恢复」；其余互不依赖。`useProcessingRun.ts`（371 行）被 failure-path、run-config-snapshot、run-budget、run-recovery 四项改动，须串行，并先拆出子模块以守住 400 行上限。
+
 ### 实施时要串行的地方
 
 - **超限文件拆分**：`update-quality-gates` 要拆的 `EpubReader.tsx`、`pdfProcessor.ts`、`epubProcessor.ts` 也是 source-locator、traceback、PDF 提取等 change 的改动对象。要么先拆再做这些 change，要么首批拆分不碰这几个文件。
@@ -145,10 +169,20 @@
 17. 孤儿代码：**已删除** `src/services/epub/textExtractor.ts`（违反现行 `lint-quality-gates`）、`src/services/epub/anchorExtractor.ts`；`library.connectingCached` 等 4 个文案键无人引用。归 `update-quality-gates`。
 18. **已修**：前端把 v1 提示词声明归一到 v2，命令行改用 v3，两端不一致（`promptLoader.ts:36-38`、`src/cli/prompts.py:194-201`）。
 19. 评测脚本直接解析 `.env`（`tests/tour/eval_*.py`）。归 `add-extraction-eval`。
-20. 打开 PDF 的一章会先把整章所有页渲染成画布（`src/services/pdfProcessor.ts:622-635`）。
+20. 打开 PDF 的一章会先把整章所有页渲染成画布（`src/services/pdfProcessor.ts:194-208`）。归 `update-pdf-page-rendering`。
 21. **已修**：过时注释：`src/stores/prompts/index.ts:2`、`src/services/epubProcessor.ts:755`。
 
-第 3、4、6、13–16、18、20、21 条没有归属的 change，都是小修，可作为普通缺陷直接处理。
+**2026-12-25 新增**
+
+22. **P0，已在生产构建复现**：原文就绪且有可补跑的失败章（实测 401 / 404）时整页崩溃，由 `c928037` 引入（`src/hooks/useChapterRegeneration.ts:156`、`:181`）。归 `add-failure-path-safety` 第 1 组。
+23. **P0，已在 390px 触屏模拟复现**：手机上点「批注」「问 AI」后不打开面板（`src/components/workspace/ReaderWorkspace.tsx:231`、`:237`、`:261`）。归 `update-compact-workspace-actions` 第 1 组。
+24. **已用脚本复现**：批量补跑清空已花费用，费用上限失效（`src/stores/batchQueueStore.ts:226-242`）。归 `update-run-budget-and-estimate` 第 1 组。
+25. 单书写进云端头部的 token 仍为 0：`src/services/autoSyncService.ts:313-329` 没有传入用量（第 8 条的残余，仅代码推断）。
+26. 富内容块等处有硬编码中文，英文界面会露出（`src/components/markdown/RichBlock.tsx`、`genui/GenUi.tsx:182-183`、`NotesPanel.tsx:70`）；关键图表失败态没有就地重试按钮（`src/charts/ChartsPanel.tsx:139-151`）。
+
+第 25、26 条是小修，可直接处理。
+
+第 3、4、6、13–16、18、21 条没有归属的 change，都是小修，可作为普通缺陷直接处理。
 
 ## 待你拍板
 
@@ -158,7 +192,7 @@
 - **`add-library-collections`**：书单与标签是否只做标签。
 - **`add-scanned-pdf-ocr`**：要改四个模型接入并扩展目录元数据。若扫描书很少，「提示先在外部识别再导入」可能就够。
 - **`add-review-scheduling`**：学习闭环未被选为优先方向，是否保留。
-- **分步模型**（章节用便宜模型、书级用强模型）：未立项，价值取决于你常用的模型。
+- **分步模型**：已提案 `add-step-model-choice`（只在重做综述或图表时临时选模型）；常驻的书级模型设置未立项。
 - **Readwise 导出**：未立项。
 
 ## 不建议做
@@ -178,7 +212,7 @@
 
 ## 探查项
 
-- **大书性能**：千章或 50MB 的书在主线程解析是否卡顿、646 本书架是否需要虚拟滚动。先跑基准，有数据再决定是否立项。
+- **大书性能**：千章或 50MB 的书在主线程解析是否卡顿、646 本书架是否需要虚拟滚动。先跑基准，有数据再决定是否立项。2026-12-25 在 Node 上测得 50MB、千章 Markdown 的解码加切章中位数为 351 与 555 毫秒（两轮，不含读取、预检与渲染）；浏览器内是否卡顿未测；EPUB、PDF 与浏览器内的表现仍未测。书架已按 24 本起、每次 48 本追加，暂不做虚拟滚动。
 
 ## 待用户
 
