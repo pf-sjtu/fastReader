@@ -1,25 +1,18 @@
 import React, { useState } from 'react'
-import { Upload, Cloud, Check, AlertCircle } from 'lucide-react'
+import { Upload, Cloud, Check } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from './ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from './ui/dialog'
-import { Alert, AlertDescription } from './ui/alert'
 import { useWebDAVConfig, useAIConfig, useProcessingOptions } from '../stores/configStore'
-import { webdavService } from '../services/webdavService'
+
 import { cloudCacheService } from '../services/cloudCacheService'
-import { buildMetaSidecar } from '../services/pipeline/metaSidecar'
+import { startSummary, fixedIO } from '../services/cloudWrite/io'
+import { prepareSummary } from '../services/cloudWrite/commit'
+import { saveWhole } from '../services/cloudWrite/upload'
 import { metadataFormatter } from '../services/metadataFormatter'
 import { getActiveExtractionVersion } from '../services/extraction/version'
 import { toast } from 'sonner'
 import type { BookSummary } from '../hooks/useBookProcessing'
-import { logger } from '../lib/logger'
+
 
 interface UploadToWebDAVButtonProps {
   bookSummary: BookSummary
@@ -39,9 +32,9 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
   const aiConfig = useAIConfig()
   const processingOptions = useProcessingOptions()
   const [isUploading, setIsUploading] = useState(false)
-  const [showConfirmDialog, setShowConfirmDialog] = useState(false)
+
   const [uploadStatus, setUploadStatus] = useState<'idle' | 'exists' | 'uploaded' | 'error'>('idle')
-  const [fileName, setFileName] = useState('')
+
 
   // 生成处理元数据
   const generateMetadata = () => {
@@ -67,7 +60,7 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
     return metadataFormatter.generate({
       fileName: file.name,
       bookTitle: bookSummary.title,
-      model: aiConfig.model,
+      model: bookSummary.model || aiConfig.model,
       chapterDetectionMode: processingOptions.chapterDetectionMode,
       epubTocDepth: processingOptions.epubTocDepth,
       selectedChapters: selectedChapters,
@@ -108,7 +101,7 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
   const generateFileName = () => (file ? cloudCacheService.getCacheFileName(file.name) : '')
 
   // 上传文件到WebDAV
-  const uploadToWebDAV = async (forceOverwrite = false) => {
+  const uploadToWebDAV = async () => {
     if (!webdavConfig.enabled) {
       toast.error(t('webdav.notEnabled'))
       return
@@ -123,58 +116,24 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
     setUploadStatus('idle')
 
     try {
-      const markdownContent = generateMarkdownContent()
+      const start = await startSummary(file.name)
+      if (start.base.status === 'error') {
+        toast.error(t('upload.existsUnknown'))
+        return
+      }
       const fileName = generateFileName()
-      const remotePath = `${webdavConfig.syncPath}/${fileName}`
-
-      // 检查是否需要覆盖确认
-      if (!forceOverwrite) {
-        const status = await webdavService.existsStatus(remotePath)
-        if (status === 'unknown') {
-          // 无法确认是否已有同名文件：不冒险覆盖
-          toast.error(t('upload.existsUnknown'))
-          setIsUploading(false)
-          return
-        }
-        if (status === 'exists') {
-          setFileName(fileName)
-          setShowConfirmDialog(true)
-          setIsUploading(false)
-          return
-        }
-      }
-
-      logger.debug('开始上传到 WebDAV:', remotePath, 'len=', markdownContent.length)
-      const uploadResult = await webdavService.uploadFile(remotePath, markdownContent)
-      if (!uploadResult.success) {
-        throw new Error(uploadResult.error || t('upload.failed'))
-      }
-
-      const verifyStatus = await webdavService.existsStatus(remotePath)
-      if (verifyStatus === 'missing') {
-        throw new Error(t('upload.verifyMissing'))
-      }
-      if (verifyStatus === 'unknown') {
-        toast.warning(t('upload.verifyUnknown'))
-      }
-
-      // 有关键图表则上传同名 JSON（{name}-完整摘要.json）
-      let chartsNote = ''
-      if (bookSummary.charts) {
-        const chartsUp = await cloudCacheService.uploadChartsJson(file.name, bookSummary.charts)
-        chartsNote = chartsUp.success ? t('upload.chartsIncluded') : t('upload.chartsFailed')
-        if (!chartsUp.success) {
-          console.warn('图表 JSON 上传失败:', chartsUp.error)
-        }
-      }
-
-      // v3 章节旁路（别名等）单独存；失败不打扰用户
-      const sidecar = buildMetaSidecar(bookSummary.chapters)
-      if (sidecar) {
-        const metaUp = await cloudCacheService.uploadMetaJson(file.name, sidecar)
-        if (!metaUp.success) console.warn('章节旁路上传失败:', metaUp.error)
-      }
-
+      const p = await prepareSummary(generateMarkdownContent(), bookSummary)
+      let verifyUpload = () => start.io.read(start.path)
+      const r = await saveWhole(start, file.name, p, {
+        manual: true, destination: (io, path) => { verifyUpload = () => io.read(path) }
+      })
+      if (r === 'conflict' || r === 'changed') return
+      if (r === 'failed' || r === 'unsupported') throw new Error(t('upload.failed'))
+      const verify = await verifyUpload()
+      if (verify.status === 'missing') throw new Error(t('upload.verifyMissing'))
+      if (verify.status !== 'ok') toast.warning(t('upload.verifyUnknown'))
+      const chartsNote = bookSummary.charts ? t(r === 'saved' ? 'upload.chartsIncluded' : 'upload.chartsFailed') : ''
+      if (r !== 'saved') toast.warning(t('cloudWrite.pending'))
       setUploadStatus('uploaded')
       toast.success(t('upload.success', { fileName, note: chartsNote }))
     } catch (error) {
@@ -186,24 +145,16 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
     }
   }
 
-  // 确认覆盖上传
-  const confirmOverwrite = async () => {
-    setShowConfirmDialog(false)
-    await uploadToWebDAV(true)
-  }
-
   // 书目或同步目录变化时检查云端是否已有同名文件（三态：unknown 不能当成不存在）。
   // 依赖派生出的远程路径而不是 bookSummary 对象：处理中摘要对象频繁变化，不应反复探测
   const remotePath = webdavConfig.enabled && bookSummary && file ? `${webdavConfig.syncPath}/${generateFileName()}` : null
   React.useEffect(() => {
     if (!remotePath) return
     let cancelled = false
-    webdavService
-      .existsStatus(remotePath)
+    fixedIO().read(remotePath).then(r => r.status === 'ok' ? 'exists' : r.status === 'missing' ? 'missing' : 'unknown')
       .then((status) => {
         if (cancelled) return
         setUploadStatus(status === 'exists' ? 'exists' : 'idle')
-        if (status === 'exists') setFileName(remotePath.slice(remotePath.lastIndexOf('/') + 1))
       })
       .catch((error) => {
         console.error('检查文件存在失败:', error)
@@ -276,49 +227,5 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
     )
   }
 
-  return (
-    <>
-      {renderButton()}
-
-      {/* 覆盖确认对话框 */}
-      <Dialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <AlertCircle className="h-5 w-5 text-warning" />
-              {t('upload.confirmOverwrite')}
-            </DialogTitle>
-          </DialogHeader>
-          <Alert className="mt-2">
-            <AlertDescription className="space-y-2">
-              <DialogDescription className="text-foreground">
-                {fileName ? t('upload.existsQuestionNamed', { fileName }) : t('upload.existsQuestion')}
-              </DialogDescription>
-              {fileName && (
-                <div className="text-sm text-muted-foreground">
-                  {t('upload.remotePath', { path: `${webdavConfig.syncPath}/${fileName}` })}
-                </div>
-              )}
-            </AlertDescription>
-          </Alert>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setShowConfirmDialog(false)}
-              disabled={isUploading}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button
-              onClick={confirmOverwrite}
-              disabled={isUploading}
-            >
-              <Upload className={`h-4 w-4 mr-1 ${isUploading ? 'animate-spin' : ''}`} />
-              {isUploading ? t('upload.uploading') : t('upload.overwrite')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
-  )
+  return renderButton()
 }

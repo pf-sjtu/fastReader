@@ -1,10 +1,11 @@
+import { prepareSummary, sendParts } from '@/services/cloudWrite/commit'
 /**
  * 书身份只由内容决定 + 迁移期旧键兜底 + 以云端结果续跑（只 mock WebDAV 边界）
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const { webdavMock, davConfig } = vi.hoisted(() => ({
-  webdavMock: { getFileContents: vi.fn(), existsStatus: vi.fn(), uploadFile: vi.fn() },
+  webdavMock: { isInitialized: () => true, getFileContents: vi.fn(), existsStatus: vi.fn(), uploadFile: vi.fn() },
   davConfig: { syncPath: '/fr', enabled: true },
 }))
 
@@ -27,7 +28,6 @@ import {
   loadCloudResume,
   matchCloudChapters,
   parseChapterHashes,
-  uploadChapterHashes,
   withCloudResume,
 } from '../src/services/pipeline/cloudResume'
 import { buildMetaSidecar } from '../src/services/pipeline/metaSidecar'
@@ -298,15 +298,18 @@ describe('以云端结果续跑', () => {
     expect(await cache.getChapter('summary', chs[1])).toBeNull()
   })
 
-  it('uploadChapterHashes：写到旁路路径；上传失败不抛', async () => {
-    webdavMock.uploadFile.mockResolvedValue({ success: true })
-    await uploadChapterHashes('a.epub', done, 'cfg')
-    expect(webdavMock.uploadFile.mock.calls[0][0]).toMatch(/\.hash\.json$/)
-    expect(JSON.parse(webdavMock.uploadFile.mock.calls[0][1]).config).toBe('cfg')
-    // 没有配置指纹（本机缓存不可用）不写：写了也证明不了是同一配置
-    await uploadChapterHashes('a.epub', done, undefined)
-    expect(webdavMock.uploadFile).toHaveBeenCalledTimes(1)
-    webdavMock.uploadFile.mockRejectedValue(new Error('x'))
-    await expect(uploadChapterHashes('a.epub', done, 'cfg')).resolves.toBeUndefined()
+  it('提交匹配的哈希旁路；没有配置不登记；上传失败不抛', async () => {
+    const md = formatUnifiedMarkdown({ title: '书', chapters: done })
+    const p = await prepareSummary(md, { chapters: done }, 'cfg')
+    const path = getChapterHashPath('a.epub').replace('.hash.json', '.md')
+    const io = { read: async (key: string) => key === path ? { status: 'ok' as const, text: p.md } : { status: 'missing' as const }, write: vi.fn().mockResolvedValue('saved') }
+    expect(await sendParts(io, path, p)).toBe('saved')
+    expect(io.write.mock.calls[0][0]).toMatch(/\.hash\.json$/)
+    expect(JSON.parse(io.write.mock.calls[0][1])).toMatchObject({ config: 'cfg', v2: true })
+    const empty = await prepareSummary(md, { chapters: done })
+    expect(empty.data.hash).toBeUndefined()
+    expect(io.write.mock.calls.filter(([k]) => k.endsWith('.hash.json'))).toHaveLength(1)
+    io.write.mockResolvedValue('failed')
+    await expect(sendParts(io, path, p)).resolves.toBe('pending')
   })
 })

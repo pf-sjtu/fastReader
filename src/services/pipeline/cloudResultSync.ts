@@ -1,12 +1,15 @@
 import { autoSyncService } from '@/services/autoSyncService'
-import { cloudCacheService } from '@/services/cloudCacheService'
-import { webdavService } from '@/services/webdavService'
+import { mapFiles, retainMaps, sendMaps } from '../cloudWrite/maps'
+import { targetKey } from '../cloudWrite/io'
+import type { Pending } from '../cloudWrite/pending'
 import { useConfigStore } from '@/stores/configStore'
 import type { BookMindMap, BookSummary, ProcessingMode } from '@/types/book'
 import { logger } from '@/lib/logger'
-import { uploadChapterHashes } from './cloudResume'
+import type { Start } from '../cloudWrite/io'
+import { PendingStorageError } from '../cloudWrite/pending'
 
 export interface SummarySyncOutcome {
+  storageError?: string
   /** MD 同步抛错（autoSync 关闭返回 false 不算失败，与旧行为一致） */
   mdFailed: boolean
   /** 图表 JSON 未保存原因；null 表示无需保存或已保存 */
@@ -14,59 +17,60 @@ export interface SummarySyncOutcome {
 }
 
 /**
- * 单书 summary 结果上云：MD 受 autoSync 开关控制；图表 JSON 在 WebDAV 开启时强制落盘
+ * 单书 summary 结果上云：MD 受 autoSync 开关控制，图表与摘要共用一次提交
  */
 export async function syncSummaryResult(
   summary: BookSummary,
   fileName: string,
   namingMode: 'auto' | 'numbered',
-  opts: { webdavEnabled: boolean; hasUsableChapters: boolean; configFp?: string }
+  opts: { webdavEnabled: boolean; hasUsableChapters: boolean; configFp?: string; start?: Start }
 ): Promise<SummarySyncOutcome> {
   const outcome: SummarySyncOutcome = { mdFailed: false, chartsError: null }
-  if (opts.hasUsableChapters) {
+  if (opts.hasUsableChapters && opts.webdavEnabled && opts.start) {
     try {
-      const synced = await autoSyncService.syncSummary(summary, fileName, namingMode)
-      // 章节哈希旁路：让换设备 / 清本机缓存后的续跑能认出云端已有的章（带配置指纹，换配置不误命中）
-      if (synced) await uploadChapterHashes(fileName, summary.chapters, opts.configFp)
+      outcome.mdFailed = !await autoSyncService.syncSummary(summary, fileName, namingMode, { start: opts.start, configFp: opts.configFp })
     } catch (e) {
       logger.error('[persistence] 自动同步失败:', e)
+      if (e instanceof PendingStorageError) outcome.storageError = e.message
       outcome.mdFailed = true
-    }
-  }
-  if (summary.charts && opts.webdavEnabled) {
-    try {
-      const saved = await autoSyncService.syncChartsJson(fileName, summary.charts)
-      if (!saved.success) outcome.chartsError = saved.error || 'unknown'
-    } catch (e) {
-      outcome.chartsError = e instanceof Error ? e.message : String(e)
     }
   }
   return outcome
 }
 
 /**
- * 单书导图结果上云（autoSync 控制）；返回是否失败。
+ * 单书导图结果上云（autoSync 控制）；返回是否失败，目标变更时返回待传记录供用户选择。
  * 传入 manifest 时，在导图真正上传成功后补写「已处理」标记，使批量 skipProcessed 能识别单书产物
  */
 export async function syncMindMapResult(
   mindMap: BookMindMap,
   fileName: string,
-  manifest?: MindMapManifest
-): Promise<boolean> {
+  manifest?: MindMapManifest,
+  target = targetKey()
+): Promise<boolean | Pending> {
+  const enabled = () => {
+    const config = useConfigStore.getState().webdavConfig
+    return config.enabled && config.autoSync
+  }
+  if (!enabled()) return false
+  const base = fileName.replace(/\.[^/.]+$/, '')
+  const keep = async () => {
+    if (!enabled()) return false
+    return retainMaps(fileName, { files: mapFiles(mindMap, base), manifest: JSON.stringify(manifest, null, 2) }, target)
+  }
   try {
-    const ok = await autoSyncService.syncMindMap(mindMap, fileName.replace(/\.[^/.]+$/, ''))
+    if (target !== targetKey()) return await keep()
+    const ok = await autoSyncService.syncMindMap(mindMap, base, target)
+    if (ok === 'changed' || target !== targetKey()) return await keep()
     if (!ok) return true
-    // autoSync 关闭时 syncMindMap 也返回 true 但并未上传，此时不能写标记
-    const { enabled, autoSync } = useConfigStore.getState().webdavConfig
-    if (manifest && enabled && autoSync) {
-      const up = await webdavService.uploadFile(
-        cloudCacheService.getMindMapManifestPath(fileName),
-        JSON.stringify(manifest, null, 2)
-      )
+    if (manifest && enabled()) {
+      const up = await sendMaps(fileName, { files: [], manifest: JSON.stringify(manifest, null, 2) }, target)
+      if (up.status === 409) return await keep()
       if (!up.success) return true
     }
     return false
   } catch (e) {
+    if (e instanceof PendingStorageError) throw e
     logger.error('[persistence] 导图同步失败:', e)
     return true
   }
@@ -90,25 +94,12 @@ export interface MindMapManifest {
 export async function uploadMindMapBundle(
   mindMap: BookMindMap,
   fileName: string,
-  manifest: MindMapManifest
-): Promise<{ success: boolean; error?: string }> {
-  const base = fileName.replace(/\.[^/.]+$/, '')
-  const files: Array<{ name: string; content: string; path: string }> = []
-  mindMap.chapters.forEach((ch, index) => {
-    if (!ch.mindMap) return
-    const name = `${base}_chapter_${index + 1}_mindmap.json`
-    files.push({ name, content: JSON.stringify(ch.mindMap, null, 2), path: `${base}/mindmaps/${name}` })
-  })
-  if (mindMap.combinedMindMap) {
-    const name = `${base}_combined_mindmap.json`
-    files.push({ name, content: JSON.stringify(mindMap.combinedMindMap, null, 2), path: `${base}/${name}` })
-  }
-  // manifest 最后写：只有导图文件都写成功才落「已处理」标记
-  const sync = await webdavService.syncFiles(files)
-  if (!sync.success) return { success: false, error: sync.error }
-  const up = await webdavService.uploadFile(
-    cloudCacheService.getMindMapManifestPath(fileName),
-    JSON.stringify(manifest, null, 2)
-  )
-  return up.success ? { success: true } : { success: false, error: up.error }
+  manifest: MindMapManifest,
+  target = targetKey(),
+  queue?: Pick<Pending, 'id' | 'batch'>
+) {
+  const maps = { files: mapFiles(mindMap, fileName.replace(/\.[^/.]+$/, '')), manifest: JSON.stringify(manifest, null, 2) }
+  const result = await sendMaps(fileName, maps, target)
+  if (result.status === 409) await retainMaps(fileName, maps, target, queue)
+  return result
 }

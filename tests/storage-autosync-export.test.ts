@@ -1,3 +1,5 @@
+import 'fake-indexeddb/auto'
+import { listPending } from '@/services/cloudWrite/pending'
 /**
  * storage：autoSyncService 与 configExportService
  * webdavService / cloudCacheService 的网络方法用 spy 替身，其余为真实逻辑
@@ -41,9 +43,21 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('autoSyncService.syncSummary', () => {
+  const up = vi.fn(), charts = vi.fn(), metaUp = vi.fn()
+  beforeEach(() => {
+    const files = new Map<string, string>()
+    for (const fn of [up, charts, metaUp]) fn.mockReset().mockResolvedValue(ok)
+    vi.spyOn(webdavService, 'getFileContents').mockImplementation(async p => files.has(p) ? { success: true, data: files.get(p)!, etag: '"1"' } : { success: false, status: 404 })
+    vi.spyOn(webdavService, 'putFileContents').mockImplementation(async (p, text, overwrite, match, target) => {
+      expect(target).toMatch(/^[a-f0-9]{64}$/)
+      expect(overwrite).toBe(files.has(p))
+      expect(match).toBe(files.has(p) ? '"1"' : undefined)
+      const r = p.endsWith('.md') ? await up(p, text) : p.endsWith('.meta.json') ? await metaUp('b.epub', JSON.parse(String(text))) : await charts(p, text)
+      if (r.success) files.set(p, String(text))
+      return r
+    })
+  })
   it('上传 MD 到 cloudCache 路径并更新同步时间；有图表时写 JSON', async () => {
-    const up = vi.spyOn(webdavService, 'uploadFile').mockResolvedValue(ok)
-    const charts = vi.spyOn(cloudCacheService, 'uploadChartsJson').mockResolvedValue({ success: true, path: '/p.json' })
     expect(await autoSyncService.syncSummary({ ...book, charts: { a: 1 } }, 'b.epub')).toBe(true)
     expect(up.mock.calls[0][0]).toBe(cloudCacheService.getCacheFilePath('b.epub'))
     expect(String(up.mock.calls[0][1])).toContain('S1')
@@ -52,8 +66,6 @@ describe('autoSyncService.syncSummary', () => {
   })
 
   it('.meta.json：已处理章写原文标识、带旁路章写 meta（序号 + 章节总数）；都没有不写；旁路失败不影响 MD 成功', async () => {
-    vi.spyOn(webdavService, 'uploadFile').mockResolvedValue(ok)
-    const metaUp = vi.spyOn(cloudCacheService, 'uploadMetaJson').mockResolvedValue({ success: true })
     type Sidecar = { count: number; chapters: { index: number; meta?: unknown; source?: { id: string } }[] }
 
     // 无旁路：只给已处理的第 0 章写 source（原文章 id + 哈希），未处理章不写
@@ -80,19 +92,21 @@ describe('autoSyncService.syncSummary', () => {
     expect(metaUp).toHaveBeenCalledTimes(2)
 
     metaUp.mockResolvedValue({ success: false, error: 'x' })
-    expect(await autoSyncService.syncSummary(withMeta, 'b.epub')).toBe(true)
+    // 同字节会跳过 PUT，先构造一份真正需要更新的旁路。
+    expect(await autoSyncService.syncSummary(book, 'b.epub')).toBe(false)
+    expect(metaUp).toHaveBeenCalledTimes(3)
+    expect((await listPending()).at(-1)?.committed).toBe(true)
   })
 
   it('图表 JSON 失败不影响 MD 成功', async () => {
-    vi.spyOn(webdavService, 'uploadFile').mockResolvedValue(ok)
-    vi.spyOn(cloudCacheService, 'uploadChartsJson').mockResolvedValue({ success: false, error: 'x' })
-    expect(await autoSyncService.syncSummary({ ...book, charts: {} }, 'b.epub', 'numbered')).toBe(true)
+    charts.mockResolvedValue({ success: false })
+    expect(await autoSyncService.syncSummary({ ...book, charts: {} }, 'b.epub', 'numbered')).toBe(false)
+    expect(up).toHaveBeenCalledOnce()
+    expect((await listPending()).some(job => job.committed && job.packet?.data.charts)).toBe(true)
   })
 
   it('未启用 / 关闭 autoSync（非 force）→ false；force 时忽略 autoSync', async () => {
-    const up = vi.spyOn(webdavService, 'uploadFile').mockResolvedValue(ok)
     // 旁路 .meta.json 另走 uploadMetaJson，这里只数 MD 上传
-    vi.spyOn(cloudCacheService, 'uploadMetaJson').mockResolvedValue({ success: true })
     useWebDAVStore.getState().setWebDAVAutoSync(false)
     expect(await autoSyncService.syncSummary(book, 'b.epub')).toBe(false)
     expect(await autoSyncService.syncSummary(book, 'b.epub', 'auto', { force: true })).toBe(true)
@@ -104,30 +118,10 @@ describe('autoSyncService.syncSummary', () => {
   it('初始化失败 / 上传失败 / 抛异常 → false', async () => {
     vi.mocked(webdavService.initialize).mockResolvedValueOnce({ success: false, error: 'e' })
     expect(await autoSyncService.syncSummary(book, 'b.epub')).toBe(false)
-    vi.spyOn(webdavService, 'uploadFile').mockResolvedValueOnce({ success: false, error: 'e' })
+    up.mockResolvedValueOnce({ success: false })
     expect(await autoSyncService.syncSummary(book, 'b.epub')).toBe(false)
     vi.mocked(webdavService.initialize).mockRejectedValueOnce(new Error('boom'))
     expect(await autoSyncService.syncSummary(book, 'b.epub')).toBe(false)
-  })
-})
-
-describe('autoSyncService.syncChartsJson', () => {
-  it('参数校验', async () => {
-    expect((await autoSyncService.syncChartsJson('b.epub', null)).error).toBe('无图表数据')
-    expect((await autoSyncService.syncChartsJson('  ', {})).error).toBe('文件名为空')
-    useWebDAVStore.getState().setWebDAVEnabled(false)
-    expect((await autoSyncService.syncChartsJson('b.epub', {})).error).toBe('WebDAV 未启用')
-  })
-
-  it('成功、失败、初始化失败、异常', async () => {
-    const charts = vi.spyOn(cloudCacheService, 'uploadChartsJson').mockResolvedValueOnce({ success: true, path: '/p' })
-    expect(await autoSyncService.syncChartsJson('b.epub', {})).toEqual({ success: true, path: '/p' })
-    charts.mockResolvedValueOnce({ success: false, error: 'x' })
-    expect((await autoSyncService.syncChartsJson('b.epub', {})).success).toBe(false)
-    vi.mocked(webdavService.initialize).mockResolvedValueOnce({ success: false })
-    expect((await autoSyncService.syncChartsJson('b.epub', {})).error).toBe('WebDAV 初始化失败')
-    charts.mockRejectedValueOnce(new Error('boom'))
-    expect((await autoSyncService.syncChartsJson('b.epub', {})).error).toBe('boom')
   })
 })
 

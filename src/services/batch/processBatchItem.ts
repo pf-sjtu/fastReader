@@ -1,7 +1,13 @@
+import { webdavTargetKey } from '../webdavProxyUtils'
+import { startSummary } from '../cloudWrite/io'
+import { pendingResult, retryBatch } from '../cloudWrite/batch'
+import { asExtractionVersion } from '../extraction/version'
+import { parseMetadataFromContent } from '../metadataHeader'
 import type { AIService } from '../ai'
 import type { ChapterData } from '../epubProcessor'
 import { matchesDefaultUnselectTitle } from '../constants'
 import { useConfigStore } from '../../stores/configStore'
+import { PendingStorageError } from '../cloudWrite/pending'
 import type { BatchQueueItem, BatchProcessingConfig } from '../../stores/batchQueueStore'
 import type { BatchProcessingCallbacks, BatchProcessingResult } from '../../types/batch'
 import { clampConcurrency } from '../../utils/async'
@@ -119,8 +125,23 @@ export async function processBatchItem(
   try {
     assertBatchModeSupported(mode)
 
+    const summaryMode = mode === 'summary'
+    const configTarget = () => webdavTargetKey(useConfigStore.getState().webdavConfig)
+    const target = configTarget()
+    const changed = () => ({ success: false, fileName: item.fileName, error: msg('cloudWrite.changed', '同步目录已更改'), fatal: true })
+    const retry = await retryBatch(item)
+    if (retry) return retry
+    if (target !== configTarget()) return changed()
+    if (summaryMode && !useConfigStore.getState().webdavConfig?.enabled) {
+      return { success: false, fileName: item.fileName, error: BATCH_CACHE_STATUS_UNKNOWN_ERROR, fatal: true }
+    }
+    const start = await startSummary(item.fileName)
+    if (start.base.status === 'changed' || target !== configTarget()) return changed()
+    if (summaryMode && start.base.status === 'error') return { success: false, fileName: item.fileName, error: BATCH_CACHE_STATUS_UNKNOWN_ERROR, fatal: true }
+    const meta = start.base.status === 'ok' ? parseMetadataFromContent(start.base.text) : null
     if (config.skipProcessed) {
-      const decision = await resolveBatchSkip(item.fileName, mode, cachedFileNames)
+      const decision = summaryMode ? (start.base.status === 'ok' && !meta?.isPartial ? 'skip' : 'process') : await resolveBatchSkip(item.fileName, mode, cachedFileNames, target)
+      if (decision === 'changed' || target !== configTarget()) return changed()
       if (decision === 'skip') {
         logger.info(`[BatchEngine] 文件已有缓存，跳过: ${item.fileName}`)
         controls.callbacks().onItemSkip?.(item, '已有缓存')
@@ -133,7 +154,8 @@ export async function processBatchItem(
     controls.throwIfStopped(signal)
 
     progress(5, msg('batch.progress.downloading', '下载文件中...'))
-    const download = await downloadBookData(item.filePath)
+    const download = await downloadBookData(item.filePath, target)
+    if (download.changed || target !== configTarget()) return changed()
     if (!download.success || !download.data) {
       throw new Error(download.error || '下载文件失败')
     }
@@ -153,6 +175,7 @@ export async function processBatchItem(
           promptConfig: useConfigStore.getState().promptConfig,
         },
         kind: probeKindOf(mode),
+        record: start.base.status === 'error' ? { status: 'unknown' } : start.base.status === 'ok' ? { status: 'found', version: asExtractionVersion(meta?.extractionVersion) } : { status: 'missing' },
       }
     )
     const { chapters } = extraction
@@ -291,11 +314,28 @@ export async function processBatchItem(
       extractionVersion: extraction.version,
     })
 
-    const saved: { outputPath: string; content?: string } =
+    const cost = {
+      chapterCount: chapters.length,
+      processedChapters: stats.usable,
+      skippedChapters: stats.skipped,
+      failedChapters: stats.failed,
+      cachedChapters: stats.cached,
+      preflightExcluded: plan.excluded || undefined,
+      costUSD: metadata.costUSD ?? 0,
+      costRMB: metadata.costRMB ?? 0,
+      totalTokens,
+      startTime,
+      endTime: new Date().toISOString(),
+      isPartial: result.isPartial,
+    }
+    const saved: { outputPath: string; content?: string; outcome?: import('../cloudWrite/commit').Outcome } =
       mode === 'summary'
-        ? await saveBatchSummary(item.fileName, bookTitle, result, metadata, extractionOptions.chapterNamingMode, cache?.configFp)
-        : await saveBatchMindMaps(item.fileName, bookTitle, mode, result, { chapterCount: chapters.length, model: aiConfig.model })
+        ? await saveBatchSummary(item.fileName, bookTitle, result, metadata, extractionOptions.chapterNamingMode, cache?.configFp, start, item.id, cost)
+        : await saveBatchMindMaps(item.fileName, bookTitle, mode, result, { chapterCount: chapters.length, model: aiConfig.model, target, id: item.id, cost })
 
+    if (saved.outcome && saved.outcome !== 'saved' && saved.outcome !== 'superseded') {
+      return { ...pendingResult(item.fileName, saved.outcome), spentOnFailure: spentOnFailure() }
+    }
     if (mode === 'summary') {
       void updateIndexedSummary(
         item.fileName,
@@ -316,23 +356,16 @@ export async function processBatchItem(
       fileName: item.fileName,
       outputPath: saved.outputPath,
       content: saved.content,
-      metadata: {
-        chapterCount: chapters.length,
-        processedChapters: stats.usable,
-        skippedChapters: stats.skipped,
-        failedChapters: stats.failed,
-        cachedChapters: stats.cached,
-        preflightExcluded: plan.excluded || undefined,
-        costUSD: metadata.costUSD ?? 0,
-        costRMB: metadata.costRMB ?? 0,
-        totalTokens,
-        startTime,
-        endTime: new Date().toISOString(),
-        isPartial: result.isPartial,
-      },
+      metadata: cost,
     }
   } catch (error) {
     endBookRun(usageRunKey) // 失败 / 停止：已花的用量照样提交
+    if (error instanceof PendingStorageError) {
+      return {
+        success: false, fileName: item.fileName, uploadOnly: true, spentOnFailure: spentOnFailure(),
+        error: msg('cloudWrite.quota', '本机空间不足，请勿刷新页面，清理后重传')
+      }
+    }
     if (isAbortError(error) || controls.isStopped()) {
       return { success: false, fileName: item.fileName, error: STOPPED_ERROR, spentOnFailure: spentOnFailure() }
     }

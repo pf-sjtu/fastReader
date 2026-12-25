@@ -38,9 +38,13 @@ export function stampRunResult(
   ctx: { model: string; promptFp: string; now: number; hits?: ReadonlyMap<string, ChapterVersion> }
 ): BookSummary {
   const base: ChapterProvenance = { model: ctx.model, promptFp: ctx.promptFp, at: ctx.now }
-  const chapters = summary.chapters.map((c) =>
-    c.processed && isUsableText(c.summary) ? { ...c, provenance: ctx.hits?.get(c.id)?.provenance ?? base } : c
-  )
+  const chapters = summary.chapters.map(c => {
+    if (!c.processed || !isUsableText(c.summary)) return c
+    // pinLookupOf 已比对本轮配置。旧钉选缺指纹时仍可本机采用，但不能据此登记默认配置。
+    const hit = ctx.hits?.get(c.id)
+    const exclude = hit && (!hit.configFp || hit.rolledBack || hit.provenance.instruction || hit.provenance.model !== ctx.model)
+    return { ...c, ...(exclude ? { excludeFromResume: true } : {}), provenance: hit?.provenance ?? base }
+  })
   const steps: BookStep[] = []
   if (isUsableText(summary.connections)) steps.push('connections')
   if (isUsableText(summary.overallSummary)) steps.push('overall')

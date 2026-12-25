@@ -158,7 +158,8 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
         set((state) => {
           const item = state.queue.find((i) => i.id === id)
           if (!item || item.status === 'completed') return state
-          const ledger = settle(state.ledger, id, {
+          // 待传项在首次失败时已结算人民币与 token，重传仍保留每本书的原始费用。
+          const ledger = settle(state.ledger, id, item.uploadOnly ? { rmb: 0, tokens: 0 } : {
             rmb: metadata?.costRMB ?? 0, tokens: metadata?.totalTokens ?? 0,
           }, metadata?.costUSD)
 
@@ -167,6 +168,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
               ? {
                   ...i,
                   status: 'completed' as QueueItemStatus,
+                  uploadOnly: undefined,
                   progress: 100,
                   error: undefined,
                   skipReason: undefined,

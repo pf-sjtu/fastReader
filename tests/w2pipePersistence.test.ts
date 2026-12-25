@@ -8,12 +8,13 @@ const { autoSyncMock, webdavMock, davConfig } = vi.hoisted(() => ({
     syncMindMap: vi.fn(),
   },
   webdavMock: {
+    isInitialized: () => true,
     syncFiles: vi.fn(),
     uploadFile: vi.fn(),
     getFileContents: vi.fn(),
     existsStatus: vi.fn(),
   },
-  davConfig: { syncPath: '/fr', enabled: true },
+  davConfig: { syncPath: '/fr', enabled: true, autoSync: true },
 }))
 
 vi.mock('../src/services/autoSyncService', () => ({ autoSyncService: autoSyncMock }))
@@ -189,21 +190,21 @@ describe('云同步与历史', () => {
     title: '书', author: '', chapters: [], connections: '', overallSummary: '', charts: charts as never,
   }
 
-  it('syncSummaryResult：MD 异常标记失败；图表按 WebDAV 开关保存', async () => {
+  it('syncSummaryResult：MD 异常标记失败；图表禁止绕过摘要写入', async () => {
     autoSyncMock.syncSummary.mockRejectedValueOnce(new Error('net'))
     autoSyncMock.syncChartsJson.mockResolvedValueOnce({ success: false, error: 'quota' })
-    expect(await syncSummaryResult(summary, 'a.epub', 'auto', { webdavEnabled: true, hasUsableChapters: true })).toEqual({
+    expect(await syncSummaryResult(summary, 'a.epub', 'auto', { webdavEnabled: true, hasUsableChapters: true, start: {} as never })).toEqual({
       mdFailed: true,
-      chartsError: 'quota',
+      chartsError: null,
     })
     autoSyncMock.syncChartsJson.mockRejectedValueOnce(new Error('boom'))
-    expect((await syncSummaryResult(summary, 'a.epub', 'auto', { webdavEnabled: true, hasUsableChapters: false })).chartsError).toBe('boom')
+    expect((await syncSummaryResult(summary, 'a.epub', 'auto', { webdavEnabled: true, hasUsableChapters: false })).chartsError).toBeNull()
     expect(autoSyncMock.syncSummary).toHaveBeenCalledTimes(1)
     expect(await syncSummaryResult(summary, 'a.epub', 'auto', { webdavEnabled: false, hasUsableChapters: true })).toEqual({
       mdFailed: false,
       chartsError: null,
     })
-    expect(autoSyncMock.syncChartsJson).toHaveBeenCalledTimes(2)
+    expect(autoSyncMock.syncChartsJson).not.toHaveBeenCalled()
   })
 
   it('syncMindMapResult：去扩展名，返回是否失败', async () => {
@@ -224,10 +225,11 @@ describe('云同步与历史', () => {
     }
     webdavMock.uploadFile.mockReset()
 
-    // autoSync 关闭：syncMindMap 返回 true 但未上传，不能写标记
+    // autoSync 关闭：在构建待传记录之前就跳过同步，也不能写标记
     cfg.autoSync = false
-    autoSyncMock.syncMindMap.mockResolvedValueOnce(true)
+    autoSyncMock.syncMindMap.mockClear()
     expect(await syncMindMapResult(mm, 'a.epub', manifest)).toBe(false)
+    expect(autoSyncMock.syncMindMap).not.toHaveBeenCalled()
     expect(webdavMock.uploadFile).not.toHaveBeenCalled()
 
     // autoSync 开启：写到批量判定读取的同一路径
@@ -242,7 +244,7 @@ describe('云同步与历史', () => {
     autoSyncMock.syncMindMap.mockResolvedValueOnce(true)
     webdavMock.uploadFile.mockResolvedValueOnce({ success: false, error: 'x' })
     expect(await syncMindMapResult(mm, 'a.epub', manifest)).toBe(true)
-    delete cfg.autoSync
+    cfg.autoSync = true
   })
 
   it('uploadMindMapBundle：沿用单书目录布局，导图写成功后才写 manifest', async () => {

@@ -1,3 +1,4 @@
+import { prepareSummary, sendParts } from '@/services/cloudWrite/commit'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const { webdavMock, davConfig } = vi.hoisted(() => ({
@@ -96,37 +97,27 @@ describe('cloudCacheService 读写', () => {
     ])
   })
 
-  it('uploadChartsJson：空数据 / 未启用 / 初始化失败 / 上传失败 / 校验路径', async () => {
-    expect((await cloudCacheService.uploadChartsJson('a.epub', null)).error).toBe('无图表数据')
-
-    webdavMock.isInitialized.mockReturnValue(false)
-    davConfig.enabled = false
-    expect((await cloudCacheService.uploadChartsJson('a.epub', {})).error).toBe('WebDAV 未启用')
-    davConfig.enabled = true
-    webdavMock.initialize.mockResolvedValueOnce({ success: false, error: 'auth' })
-    expect((await cloudCacheService.uploadChartsJson('a.epub', {})).error).toBe('auth')
-    webdavMock.isInitialized.mockReturnValue(true)
-
-    webdavMock.uploadFile.mockResolvedValueOnce({ success: false, error: 'quota' })
-    expect((await cloudCacheService.uploadChartsJson('a.epub', {})).error).toBe('quota')
-
-    webdavMock.uploadFile.mockResolvedValue({ success: true })
-    webdavMock.getFileContents.mockResolvedValueOnce({ success: true, data: '{}' })
-    expect(await cloudCacheService.uploadChartsJson('a.epub', {})).toEqual({
-      success: true,
-      path: '/fr/a-完整摘要.json',
-    })
-
-    webdavMock.getFileContents.mockResolvedValueOnce({ success: false })
-    webdavMock.fileExists.mockResolvedValueOnce(true)
-    expect((await cloudCacheService.uploadChartsJson('a.epub', {})).success).toBe(true)
-
-    webdavMock.getFileContents.mockResolvedValueOnce({ success: false, error: 'stale' })
-    webdavMock.fileExists.mockResolvedValueOnce(false)
-    expect((await cloudCacheService.uploadChartsJson('a.epub', {})).error).toBe('stale')
-
-    webdavMock.uploadFile.mockRejectedValueOnce(new Error('x'))
-    expect((await cloudCacheService.uploadChartsJson('a.epub', {})).error).toBe('x')
+  it('图表上传校验登记与路径，读取或写入失败保留待传', async () => {
+    const path = '/fr/a-完整摘要.md'
+    const p = await prepareSummary('# 书', { chapters: [], charts: { title: '图' } })
+    const empty = await prepareSummary('# 书', { chapters: [], charts: null })
+    expect(empty.data.charts).toBeUndefined()
+    const io = { read: vi.fn(async (k: string) => k === path ? { status: 'ok', text: p.md } : { status: 'missing' }), write: vi.fn().mockResolvedValue('saved') }
+    expect(await sendParts(io, path, p)).toBe('saved')
+    expect(io.write).toHaveBeenCalledWith('/fr/a-完整摘要.json', p.data.charts, 'missing')
+    expect(JSON.parse(p.data.charts!)).toEqual({ title: '图', v2: true })
+    io.read.mockResolvedValueOnce({ status: 'error' })
+    expect(await sendParts(io, path, p)).toBe('pending')
+    io.read.mockResolvedValueOnce({ status: 'missing' }).mockResolvedValueOnce({ status: 'ok', text: empty.md })
+    expect(await sendParts(io, path, p)).toBe('superseded')
+    expect(io.write).toHaveBeenCalledTimes(1)
+    io.write.mockResolvedValueOnce('failed')
+    expect(await sendParts(io, path, p)).toBe('pending')
+    io.read.mockResolvedValueOnce({ status: 'ok', text: p.data.charts })
+    expect(await sendParts(io, path, p)).toBe('saved')
+    expect(io.write).toHaveBeenCalledTimes(2)
+    io.read.mockResolvedValueOnce({ status: 'changed' })
+    expect(await sendParts(io, path, p)).toBe('changed')
   })
 })
 

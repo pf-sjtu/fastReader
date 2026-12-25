@@ -112,7 +112,7 @@
 |---|---|---|---|
 | **P0** | `add-failure-path-safety` | 有失败章时整页崩溃；失败不说原因；密钥失效仍继续派发 | 无，第 1 组是缺陷修复，可先行 |
 | **P0** | `update-compact-workspace-actions` | 手机上点「批注」「问 AI」没有反应；搜索没有按钮；热区过小 | 无，第 1 组是缺陷修复，可先行 |
-| **P0** | `update-cloud-write-consistency` | 重做图表等操作整份覆盖云端；断写后错代混用；同步目标漂移 | chapter-regeneration、cache-identity 先归档 |
+| **P0** | `update-cloud-write-consistency` | 已接入条件提交、旁路指纹校验、目标固定与本机待传，待归档 | chapter-regeneration、cache-identity 先归档 |
 | P1 | `update-run-budget-and-estimate` | 单书费用上限；预估计入重复提示词并扣除缓存；补跑清零已花费用 | 第 1 组是缺陷修复，可先行；上限部分用 failure-path-safety、run-config-snapshot |
 | P1 | `update-run-config-snapshot` | 处理或排队期间改模型、提示词、上游地址造成混用与误发 | 无 |
 | P1 | `add-run-recovery` | 处理中刷新后继续；断网暂停；离开确认与通知 | failure-path-safety、run-config-snapshot |
@@ -181,6 +181,7 @@
 26. 富内容块等处有硬编码中文，英文界面会露出（`src/components/markdown/RichBlock.tsx`、`genui/GenUi.tsx:182-183`、`NotesPanel.tsx:70`）；关键图表失败态没有就地重试按钮（`src/charts/ChartsPanel.tsx:139-151`）。
 27. 两台设备同时改批量队列时，整个队列以先写到服务端的一份为准，另一台刚加入的书会丢失（`src/services/shared/mergeThreeWay.ts` 的数组规则，脚本复现；费用账目不受影响）。无归属。
 28. 手机上从原文预览抽屉点「批注」「问 AI」，对照抽屉会叠在原文抽屉之上（仅代码推断，待真机确认）。归 `update-compact-workspace-actions`。
+29. 局部更新（单章或单步）刚保存的待传副本，在转到同步目录后发现目标没有结果或没有强 ETag 时，会留下一条不会自动上传的副本（不丢数据，可在 WebDAV 设置的待传列表删除）。见 `src/services/regeneration/cloudWriteback.ts` 的 `attemptLocal`，第三轮审计 S2。
 
 第 25、26 条是小修，可直接处理。
 

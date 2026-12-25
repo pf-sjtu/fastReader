@@ -26,7 +26,8 @@ function toRelativeFilename(raw: string, serverUrl: string): string {
 export function getDirectoryContents(
   ctx: DavContext,
   path: string,
-  deep: boolean
+  deep: boolean,
+  target?: string
 ): Promise<WebDAVOperationResult<WebDAVFileInfo[]>> {
   // 不加锁：真实路径放在「这一次请求」自己的头里（webdav 库的 headers 选项会覆盖 client 上的共享头），
   // 不依赖共享 client 的可变头，所以列目录可以并行（书库兜底遍历 6 路并发靠它）。
@@ -40,6 +41,7 @@ export function getDirectoryContents(
         deep,
         headers: {
           'X-WebDAV-Path': encodeDavHeaderPath(headerPath),
+          ...(target ? { 'X-WebDAV-Target': target } : {}),
           'X-Request-Origin': window.location.origin,
         },
       })) as FileStat[] | FileStat

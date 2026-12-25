@@ -42,6 +42,22 @@ function makeServer(initial: string[] = ['/base']) {
 describe('putFileContents：祖先目录逐级创建', () => {
   beforeEach(() => resetConfirmedDirs())
 
+  it.each(['PROPFIND', 'MKCOL', 'PUT'])('目标核对覆盖所有目录操作，在 %s 的代理 409 处立即停止', async stop => {
+    const { ctx } = makeServer()
+    const calls: string[] = []
+    const target = 'a'.repeat(64)
+    ctx.proxyFetch = async (method, _path, opts) => {
+      calls.push(method)
+      expect(opts?.extraHeaders?.['X-WebDAV-Target']).toBe(target)
+      if (method === stop) return new Response(null, { status: 409, headers: { 'X-Proxy-Error': '1' } })
+      return new Response(null, { status: method === 'PROPFIND' ? 404 : 201 })
+    }
+    expect(await putFileContents(ctx, '/dir/file.md', 'text', false, undefined, target))
+      .toMatchObject({ success: false, status: 409 })
+    const order = ['PROPFIND', 'MKCOL', 'PUT']
+    expect(calls).toEqual(order.slice(0, order.indexOf(stop) + 1))
+  })
+
   it('两级都不存在时自顶向下创建，PUT 成功', async () => {
     const { ctx, dirs, log } = makeServer()
     const res = await putFileContents(ctx, '/base/book/mindmaps/m1.json', '{}', true)

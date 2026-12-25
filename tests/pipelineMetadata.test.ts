@@ -138,11 +138,13 @@ describe('cloudCacheService 三态', () => {
     })
     const ok = await cloudCacheService.fetchCacheFileNamesStatus()
     expect(ok.status === 'ok' && [...ok.names]).toEqual(['a-完整摘要.md'])
+    expect(webdavMock.getDirectoryContents).toHaveBeenCalledWith(expect.any(String), false, expect.stringMatching(/^[a-f0-9]{64}$/))
 
     webdavMock.getDirectoryContents.mockResolvedValueOnce({ success: false, error: '404' })
     webdavMock.existsStatus.mockResolvedValueOnce('missing')
     const empty = await cloudCacheService.fetchCacheFileNamesStatus()
     expect(empty.status === 'ok' && empty.names.size).toBe(0)
+    expect(webdavMock.existsStatus).toHaveBeenLastCalledWith(expect.any(String), webdavMock.getDirectoryContents.mock.lastCall?.[2])
 
     webdavMock.getDirectoryContents.mockResolvedValueOnce({ success: false, error: '401' })
     webdavMock.existsStatus.mockResolvedValueOnce('unknown')

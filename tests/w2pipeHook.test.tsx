@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
   },
 }))
 
+vi.mock('../src/services/cloudWrite/syncStep', () => ({ syncStep: (_io: unknown, summary: unknown, name: string, kind: string) => kind === 'charts' ? h.autoSync.syncChartsJson(name, summary).then(() => null) : Promise.resolve(null) }))
 vi.mock('sonner', () => ({ toast: h.toast }))
 vi.mock('../src/services/autoSyncService', () => ({ autoSyncService: h.autoSync }))
 vi.mock('../src/services/webdavService', () => ({ webdavService: h.webdav }))
@@ -162,7 +163,7 @@ describe('useBookProcessing 组合入口', () => {
     expect(api().progress).toBe(100)
     expect(h.ai.summarize).toHaveBeenCalledTimes(2)
     expect(h.autoSync.syncSummary).toHaveBeenCalledTimes(1)
-    expect(h.autoSync.syncChartsJson).toHaveBeenCalledTimes(1)
+    expect(h.autoSync.syncChartsJson).not.toHaveBeenCalled()
 
     vi.clearAllMocks()
     await act(async () => {

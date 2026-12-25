@@ -1,3 +1,4 @@
+import { accepts, partsOf } from '../cloudWrite/parts'
 import type { WebDAVFileInfo, WebDAVOperationResult } from '@/services/webdav/types'
 import { gunzipToText, isGzip } from '@/services/library/gzip'
 import { parseMetaSidecar } from '@/services/pipeline/metaSidecar'
@@ -115,15 +116,21 @@ export async function buildIndex(
   for (const { md, meta, before, mdChanged, metaChanged } of plan.books) {
     await control.beforeRequest()
     try {
-      const row = mdChanged ? recordFromMarkdown(md.basename, String(await download(md, 'text'))) : before
+      const content = mdChanged || (meta && metaChanged) ? String(await download(md, 'text')) : ''
+      const parts = partsOf(content)
+      const metaBinding = parts ? parts.meta ?? '' : null
+      const row = mdChanged ? recordFromMarkdown(md.basename, content) : before
       if (!row) throw new Error(md.basename + ': 无法读取摘要')
       let sidecar = before?.sidecar ?? null
-      if (metaChanged && meta) {
-        sidecar = parseMetaSidecar(String(await download(meta, 'text')))
-        if (!sidecar) throw new Error(meta.basename + ': 无法读取章节旁路')
+      if (meta && (metaChanged || before?.metaBinding !== metaBinding)) {
+        const raw = String(await download(meta, 'text'))
+        const valid = await accepts(content, 'meta', raw)
+        sidecar = valid ? parseMetaSidecar(raw) : null
+        if (valid && !sidecar) throw new Error(meta.basename + ': 无法读取章节旁路')
       } else if (!meta) sidecar = null
       const book = fingerprintBook({
         ...withSidecar(row, sidecar),
+        metaBinding,
         mdVersion: fileVersion(md),
         metaVersion: meta && fileVersion(meta),
       })

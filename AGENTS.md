@@ -176,7 +176,7 @@ git push -u origin HEAD
 - **单章重生成**（`src/services/regeneration/`，`useChapterRegeneration`）：只把选中的章送进章节阶段（`runBookPipeline({ chaptersOnly: true })`），其它章键与结果不动（锁 `tests/regeneration/regenerationE2e.test.ts`）。指示（≤200 字）与阅读目的同一拼法接在附加说明后；**指示为空时缓存键逐字不变**（`cacheKeyCompat.test.ts`）。
   不带指示的重生成既不读也不写默认键（新版只进钉选表）；带指示时不查旧语义键。
   上一版与用户采用版存独立库 `juhua-revisions`（不进 LRU），按 `书名|作者` + 原文章哈希分章；`LocalCacheContext.pins(ch, configFp)` **只在采用版记录的配置指纹与本轮一致时**生效（不一致走正常缓存、结束后提示），回退不发请求；取消钉选写**墓碑**并推送。
-  单章写云端走 `cloudWriteback.ts`：带 ETag 读 → `cloudMerge` **文本级**只替换目标章正文（头部与别的章逐字节保留，`isPartial` 只在补跑补齐全书时改 false）→ `If-Match`，412 重读合并最多 3 轮；无 ETag / 读失败一律不写云端，旁路成败单独上报；**整书同步仍整文件覆盖**。
+  单章与书级单步由 `cloudWriteback.ts` 按强 ETag 合并目标段，412 最多重读合并 3 轮。整书、批量、手动上传与局部更新共用 `cloudWrite/commit.ts`，固定目标，先条件提交带 `parts` 登记的 MD，再按「读旁路版本 → 核对 MD 登记 → 条件写」补传。待传副本保存在本机，兼容规则见 `docs/artifact-store.md`。
   统一摘要 MD 解析一律走 `src/services/unifiedMdScan.ts`（跳过闭合围栏、只认已知二级标题、章节按 `## 章节摘要` 内恰好三个 `#` 切分），改规则跑 `tests/regeneration/unifiedMdParse.test.ts`。旁路可选 `provenance` / `steps`（书级产物的章节指纹，用于过期判定）。速读 / 自测指纹改 `study2:`（标题 + 总结哈希），旧 `study:` 按旧算法比对后迁移。
 - **原文词法索引**（`src/services/textIndex/`）：CJK 二元组 + 拉丁词（截 8 字），与问书总结检索共用分词；只存「排序后的词项 → 块号 + 词频」，不直接存正文与位置——这只是为了不重复存一份正文，**不是保密手段**（按块收集二元组走欧拉路径仍能拼回大部分原句）。改分词或格式就把 `TOKENIZER_VERSION` 加一（整本重建，零成本）。独立库 `juhua-text-index`（64MB 按书 LRU、单书 >16MB 只留内存），Worker 构建、无 Worker 退主线程。书内 / 跨书搜索复用 `queryBookIndex`。
   问书材料（`study/askMaterials.ts`）按原文片段 50% / 总结 30% / 综述 15% / 历史 5% 分配；回答里「〔原n〕」点击走 `jumpToSource`，无片段时标「仅依据总结」。问书不走章节缓存，改 `ask-book.md` 不会让旧书重新付费。

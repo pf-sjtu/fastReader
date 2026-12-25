@@ -198,10 +198,11 @@ export class WebDAVService {
    */
   async getDirectoryContents(
     path: string = '/',
-    deep: boolean = false
+    deep: boolean = false,
+    target?: string
   ): Promise<WebDAVOperationResult<WebDAVFileInfo[]>> {
     if (!this.client) return { success: false, error: NOT_INITIALIZED }
-    return getDirectoryContents(this.ctx(), path, deep)
+    return getDirectoryContents(this.ctx(), path, deep, target)
   }
 
   /** 获取支持的文件类型（epub、pdf等） */
@@ -246,9 +247,10 @@ export class WebDAVService {
   async uploadFile(
     filePath: string,
     data: string | ArrayBuffer | Blob,
-    overwrite: boolean = true
+    overwrite: boolean = true,
+    target?: string
   ): Promise<WebDAVOperationResult<boolean>> {
-    return this.putFileContents(filePath, data, overwrite)
+    return this.putFileContents(filePath, data, overwrite, undefined, target)
   }
 
   /** 创建目录 */
@@ -275,8 +277,8 @@ export class WebDAVService {
    * 代理自身错误（X-Proxy-Error）不当作上游状态：除 502 可重试外一律 unknown。
    * 调用方应把 unknown 当「不确定」，不要等同于不存在。
    */
-  async existsStatus(path: string): Promise<DavExistsStatus> {
-    return (await existsDetail(this.ctx(), path)).status
+  async existsStatus(path: string, target?: string): Promise<DavExistsStatus> {
+    return (await existsDetail(this.ctx(), path, target)).status
   }
 
   /**
@@ -312,9 +314,10 @@ export class WebDAVService {
   /** 同步文件到WebDAV */
   async syncFiles(
     localFiles: Array<{ name: string, content: string | ArrayBuffer, path: string }>,
-    onProgress?: UploadProgressCallback
+    onProgress?: UploadProgressCallback,
+    target?: string
   ): Promise<WebDAVOperationResult<boolean>> {
-    return syncFiles(this, localFiles, onProgress)
+    return syncFiles(this, localFiles, onProgress, target)
   }
 
   /** 下载文件并转换为File对象（fileName 可选，用于避免特殊字符问题） */

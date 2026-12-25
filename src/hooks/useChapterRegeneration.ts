@@ -1,3 +1,4 @@
+import { fixedIO } from '@/services/cloudWrite/io'
 /**
  * 单章重生成 / 回退 / 只补跑失败章 / 书级步骤确认：状态与提示。流程在 services/regeneration/chapterActions。
  *
@@ -196,6 +197,8 @@ export function useChapterRegeneration(deps: Deps) {
       if (!bookSummary || !bookKey) return null
       const { aiConfig, aiServiceOptions, processingOptions, promptConfig } = useConfigStore.getState()
       const cloudKey = resolveUploadKey(null)
+      const writebackIO = fixedIO()
+      const artifacts = syncContextFor(bookKey)
       const cacheCtx = await resolveCacheCtx()
       const readingPurpose = useReadingPurposeStore.getState().activePurpose
       const settings = {
@@ -220,7 +223,7 @@ export function useChapterRegeneration(deps: Deps) {
         cacheCtx,
         settings,
         cloudKey: useConfigStore.getState().webdavConfig.enabled ? cloudKey : null,
-        artifacts: syncContextFor(bookKey),
+        artifacts, writebackIO,
         signal,
       }
     },

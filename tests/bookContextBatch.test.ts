@@ -8,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const { runBookPipeline, frozen } = vi.hoisted(() => ({ runBookPipeline: vi.fn(), frozen: { value: null as unknown } }))
 const body = (t: string) => `${t}的合成正文，用来凑足篇幅，不含任何真书内容。`.repeat(12)
 
+vi.mock('../src/services/cloudWrite/batch', () => ({ retryBatch: async () => null }))
+vi.mock('../src/services/cloudWrite/io', () => ({ startSummary: async () => ({ io: {}, base: { status: 'missing' } }) }))
 vi.mock('../src/stores/configStore', () => ({
   useConfigStore: {
     getState: () => ({
@@ -15,7 +17,7 @@ vi.mock('../src/stores/configStore', () => ({
       aiServiceOptions: { maxRetries: 1, baseRetryDelay: 1 },
       promptConfig: {},
       processingOptions: { chapterConcurrency: 1 },
-      webdavConfig: { enabled: false },
+      webdavConfig: { enabled: true },
     }),
   },
 }))

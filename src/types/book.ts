@@ -9,6 +9,9 @@ export interface Chapter {
   id: string
   title: string
   content: string
+  bookContext?: string
+  /** 本轮采用的定制版本不能登记为默认结果 */
+  excludeFromResume?: boolean
   summary?: string
   mindMap?: MindElixirData
   /** false 表示未处理或处理失败（失败时 summary 为 failedText 占位） */
@@ -41,6 +44,7 @@ export interface BookStepsFp {
 }
 
 export interface BookSummary {
+  configFp?: string
   title: string
   author: string
   chapters: Chapter[]

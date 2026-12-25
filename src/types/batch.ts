@@ -19,6 +19,7 @@ export interface BatchProcessingCallbacks {
 
 /** 单个文件的处理结果 */
 export interface BatchProcessingResult {
+  uploadOnly?: boolean
   success: boolean
   fileName: string
   outputPath?: string

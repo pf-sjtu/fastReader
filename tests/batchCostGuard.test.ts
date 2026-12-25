@@ -108,6 +108,20 @@ describe('批量队列费用上限（runner）', () => {
     fetchStatus.mockResolvedValue({ status: 'ok', names: new Set<string>() })
   })
 
+  it('上传冲突产生的实际支出超限也要立即暂停，不启动下一本', async () => {
+    enqueue(['a.epub', 'b.epub'], { unit: 'rmb', amount: 1 })
+    processItem.mockResolvedValueOnce({ success: false, fileName: 'a.epub', uploadOnly: true,
+      spentOnFailure: { rmb: 5, tokens: 1000 } }).mockResolvedValue(done('b.epub', 1))
+    useBatchQueueStore.getState().startProcessing()
+    await runBatchQueue({ current: null })
+    const s = useBatchQueueStore.getState()
+    expect(s.costPause).toMatchObject({ kind: 'actual', spent: 5 })
+    expect(s.queue.map(i => i.status)).toEqual(['failed', 'pending'])
+    expect(s.isPaused).toBe(true)
+    expect(processItem).toHaveBeenCalledOnce()
+    processItem.mockReset()
+  })
+
   it('部分完成后补跑沿用本轮 18 元，预估 3 元触发 20 元上限', async () => {
     const state = useBatchQueueStore.getState
     const limit = { unit: 'rmb', amount: 20 } as const

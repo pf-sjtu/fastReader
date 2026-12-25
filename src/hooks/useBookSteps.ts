@@ -6,7 +6,8 @@ import { useCallback, useRef, useState, type Dispatch, type SetStateAction } fro
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { AIService } from '@/services/ai'
-import { autoSyncService } from '@/services/autoSyncService'
+import { fixedIO } from '@/services/cloudWrite/io'
+import { syncStep } from '@/services/cloudWrite/syncStep'
 import { buildEntityTable } from '@/services/prompts/chapterMeta'
 import { stampSteps } from '@/services/regeneration/fingerprint'
 import { useConfigStore } from '@/stores/configStore'
@@ -45,6 +46,8 @@ export function useBookSteps({ generationRef, bookSummary, setBookSummary, resol
         toast.info(t('results.step.needConnections'))
         return
       }
+      const dav = useConfigStore.getState().webdavConfig
+      const io = fixedIO()
       const generation = generationRef.current.current
       const isStale = () => !generationRef.current.isCurrent(generation)
       busyRef.current = true
@@ -74,10 +77,9 @@ export function useBookSteps({ generationRef, bookSummary, setBookSummary, resol
         const next: BookSummary = { ...bookSummary, ...field, stepsFp }
         setBookSummary((prev) => (prev ? { ...prev, ...field, stepsFp: stampSteps(prev.stepsFp, bookSummary.chapters, [kind]) } : next))
         const cacheName = resolveUploadKey(null)
-        const dav = useConfigStore.getState().webdavConfig
         if (cacheName && dav.enabled) {
-          const synced = await autoSyncService.syncSummary(next, cacheName, processingOptions.chapterNamingMode, { force: true })
-          if (!synced) toast.warning(t('progress.syncFailed'))
+          const reason = await syncStep(io, next, cacheName, kind)
+          if (reason) toast.warning(reason)
         }
         toast.success(t('results.step.done'), { id: toastId })
       } catch (err) {

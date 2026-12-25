@@ -1,3 +1,4 @@
+import { prepareSummary, sendParts } from '@/services/cloudWrite/commit'
 /**
  * 章节旁路云存档：纯函数（构建 / 解析 / 还原）+ 真实 cloudCacheService/buildCloudBook（只 mock WebDAV 边界）
  */
@@ -159,15 +160,17 @@ describe('cloudCacheService 旁路读写（真实实现 + mock WebDAV）', () =>
     expect(await cloudCacheService.readMetaJson('书.epub')).toBeNull()
   })
 
-  it('uploadMetaJson：写到旁路路径；失败返回 error 而不抛', async () => {
-    webdavMock.uploadFile.mockResolvedValueOnce({ success: true })
-    const ok = await cloudCacheService.uploadMetaJson('书.epub', { version: 1 })
-    expect(ok).toEqual({ success: true, path: '/fr/书-完整摘要.meta.json' })
-    expect(webdavMock.uploadFile).toHaveBeenCalledWith('/fr/书-完整摘要.meta.json', '{"version":1}')
-    webdavMock.uploadFile.mockResolvedValueOnce({ success: false, error: '403' })
-    expect((await cloudCacheService.uploadMetaJson('书.epub', {})).success).toBe(false)
-    webdavMock.uploadFile.mockRejectedValueOnce(new Error('boom'))
-    expect((await cloudCacheService.uploadMetaJson('书.epub', {})).error).toBe('boom')
+  it('meta 只写已登记的字节，失败保留为待传', async () => {
+    const p = await prepareSummary('# 书', { chapters: [{ id: 'a', content: '原文', title: '标题', summary: '摘要' }] })
+    const path = '/fr/书-完整摘要.md'
+    const io = { read: async (k: string) => k === path ? { status: 'ok' as const, text: p.md } : { status: 'missing' as const }, write: vi.fn().mockResolvedValue('saved') }
+    expect(await sendParts(io, path, p)).toBe('saved')
+    expect(io.write).toHaveBeenCalledWith('/fr/书-完整摘要.meta.json', p.data.meta, 'missing')
+    expect(JSON.parse(p.data.meta!)).toMatchObject({ version: 1, v2: true })
+    io.write.mockResolvedValue('failed')
+    expect(await sendParts(io, path, p)).toBe('pending')
+    io.write.mockResolvedValue('conflict')
+    expect(await sendParts(io, path, p)).toBe('part-conflict')
   })
 })
 

@@ -1,3 +1,5 @@
+import 'fake-indexeddb/auto'
+import { CloudWriteDialog } from '@/components/CloudWriteDialog'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../src/i18n'
 import { mount, click, findButton, flush, waitFor, type Mounted } from './uiTestUtils'
@@ -11,7 +13,20 @@ const { existsStatus, uploadFile, uploadChartsJson, uploadMetaJson, toastFn } = 
   uploadMetaJson: vi.fn(async () => ({ success: true })),
   toastFn: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
 }))
-vi.mock('../src/services/webdavService', () => ({ webdavService: { existsStatus, uploadFile } }))
+vi.mock('../src/services/webdavService', () => ({
+  webdavService: {
+    isInitialized: () => true, getFileContents: async (path: string, _format: string, opts: { target: string }) => {
+      expect(opts.target).toHaveLength(64)
+      if (!path.endsWith('.md')) return { success: false, status: 404 }
+      const state = await existsStatus(path)
+      return state === 'exists' ? { success: true, etag: '"one"', data: '# Book' } : { success: false, status: state === 'missing' ? 404 : 500 }
+    }, putFileContents: async (path: string, text: string, overwrite: boolean, tag: string, target: string) => {
+      expect(target).toHaveLength(64)
+      if (path.endsWith('.md')) return uploadFile(path, text, overwrite, tag)
+      return path.endsWith('.meta.json') ? uploadMetaJson() : uploadChartsJson()
+    }
+  }
+}))
 vi.mock('../src/services/cloudCacheService', () => ({
   cloudCacheService: { getCacheFileName: (n: string) => `${n.replace(/\.[^/.]+$/, '')}-完整摘要.md`, uploadChartsJson, uploadMetaJson },
 }))
@@ -52,7 +67,7 @@ afterEach(() => {
 describe('UploadToWebDAVButton', () => {
   it('WebDAV 未启用时不渲染', () => {
     useConfigStore.getState().setWebDAVEnabled(false)
-    m = mount(<UploadToWebDAVButton bookSummary={summary()} file={file} />)
+    m = mount(<><CloudWriteDialog /><UploadToWebDAVButton bookSummary={summary()} file={file} /></>)
     expect(m.container.innerHTML).toBe('')
   })
 
@@ -65,21 +80,21 @@ describe('UploadToWebDAVButton', () => {
   it('挂载时探测云端文件：已存在则提示覆盖，确认后强制上传', async () => {
     existsStatus.mockResolvedValue('exists')
     uploadFile.mockResolvedValue({ success: true })
-    m = mount(<UploadToWebDAVButton bookSummary={summary()} file={file} />)
+    m = mount(<><CloudWriteDialog /><UploadToWebDAVButton bookSummary={summary()} file={file} /></>)
     await waitFor(() => expect(findButton(t('upload.exists'))).toBeTruthy())
     expect(existsStatus).toHaveBeenCalledWith('/sync/Book-完整摘要.md')
     click(findButton(t('upload.exists')))
-    await waitFor(() => expect(document.body.textContent).toContain(t('upload.existsQuestionNamed', { fileName: 'Book-完整摘要.md' })))
-    expect(document.body.textContent).toContain(t('upload.remotePath', { path: '/sync/Book-完整摘要.md' }))
-    click(findButton(t('upload.overwrite')))
+    await waitFor(() => expect(document.body.textContent).toContain(t('cloudWrite.conflict')))
+    expect(document.body.textContent).toContain('/sync/Book-完整摘要.md')
+    click(findButton(t('cloudWrite.conflictYes')))
     await waitFor(() => expect(toastFn.success).toHaveBeenCalledWith(t('upload.success', { fileName: 'Book-完整摘要.md', note: '' })))
-    expect(uploadFile).toHaveBeenCalledWith('/sync/Book-完整摘要.md', expect.stringContaining('摘要'))
+    expect(uploadFile).toHaveBeenCalledWith('/sync/Book-完整摘要.md', expect.stringContaining('摘要'), true, '"one"')
     expect(findButton(t('upload.uploaded'))).toBeTruthy()
   })
 
   it('存在性未知时不冒险覆盖', async () => {
     existsStatus.mockResolvedValueOnce('missing').mockResolvedValueOnce('unknown')
-    m = mount(<UploadToWebDAVButton bookSummary={summary()} file={file} />)
+    m = mount(<><CloudWriteDialog /><UploadToWebDAVButton bookSummary={summary()} file={file} /></>)
     await flush()
     click(findButton(t('upload.upload')))
     await waitFor(() => expect(toastFn.error).toHaveBeenCalledWith(t('upload.existsUnknown')))
@@ -100,7 +115,7 @@ describe('UploadToWebDAVButton', () => {
     )
 
     existsStatus.mockReset()
-    existsStatus.mockResolvedValueOnce('missing').mockResolvedValueOnce('unknown')
+    existsStatus.mockResolvedValueOnce('missing').mockResolvedValue('unknown')
     click(findButton(t('upload.upload')))
     await waitFor(() => expect(toastFn.warning).toHaveBeenCalledWith(t('upload.verifyUnknown')))
     await waitFor(() =>

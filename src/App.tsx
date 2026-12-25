@@ -1,3 +1,4 @@
+import { CloudWriteDialog } from './components/CloudWriteDialog'
 import { lazy, Suspense } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -299,6 +300,7 @@ function App() {
           {isMobile && rightPanelContent && <MobilePreviewSheet open={previewSheetOpen} onOpenChange={setPreviewSheetOpen} book={book} sourceProps={previewSourceProps} />}
         </Suspense>
 
+        <CloudWriteDialog />
         {/* 页脚：构建号（YYYYMMDD.bN，提交前自动 bump）；典故已在页头副标题里，这里不重复 */}
         {!workspaceMode && (
           <footer className="pt-8 pb-2 text-center select-none">

@@ -1,10 +1,12 @@
+import { accepts } from './cloudWrite/parts'
+import { webdavTargetKey, webdavTargetToken } from './webdavProxyUtils'
 import { webdavService } from './webdavService'
 import { useConfigStore } from '../stores/configStore'
 import { metadataFormatter } from './metadataFormatter'
 import type { ProcessingMetadata } from './metadataHeader'
 import { logger } from '../lib/logger'
 import {
-  readChartsJson, readMetaJson, readMindMapManifest, uploadChartsJson, uploadMetaJson,
+  readChartsJson, readMetaJson, readMindMapManifest,
 } from './cloudCacheSidecars'
 
 export type { ProcessingMetadata } from './metadataHeader'
@@ -114,13 +116,7 @@ export class CloudCacheService {
     return readMetaJson(() => this.webdavService, () => this.getMetaCacheFilePath(fileName))
   }
 
-  /** 上传章节旁路 JSON（锦上添花：失败只返回 error，由调用方记日志） */
-  uploadMetaJson(
-    fileName: string,
-    sidecar: unknown
-  ): Promise<{ success: boolean; path?: string; error?: string }> {
-    return uploadMetaJson(() => this.webdavService, () => this.getMetaCacheFilePath(fileName), sidecar)
-  }
+
 
   /**
    * 检查缓存是否存在
@@ -179,19 +175,20 @@ export class CloudCacheService {
   /**
    * 批量导图的「已处理」标记：与单书 syncMindMap 同目录（{syncPath}/{书名}/）
    */
-  getMindMapManifestPath(fileName: string): string {
+  getMindMapManifestPath(fileName: string, target = webdavTargetKey(useConfigStore.getState().webdavConfig)): string {
     const base = fileName.replace(/\.[^/.]+$/, '')
-    const syncPath = useConfigStore.getState().webdavConfig.syncPath || '/fastReader'
+    const syncPath = JSON.parse(target)[2]
     return `${syncPath}/${base}/${base}_mindmap_manifest.json`
   }
 
   /** 读取导图 manifest：missing / ok（含 isPartial、mode）/ unknown */
-  readMindMapManifest(fileName: string): Promise<
+  readMindMapManifest(fileName: string, token?: string, target?: string): Promise<
+    | { status: 'changed' }
     | { status: 'missing' }
     | { status: 'ok'; manifest: { mode?: string; isPartial?: boolean } }
     | { status: 'unknown'; error: string }
   > {
-    return readMindMapManifest(() => this.webdavService, () => this.getMindMapManifestPath(fileName))
+    return readMindMapManifest(() => this.webdavService, () => this.getMindMapManifestPath(fileName, target), token)
   }
 
   /**
@@ -205,15 +202,7 @@ export class CloudCacheService {
     return readChartsJson(() => this.webdavService, () => this.getChartsCacheFilePath(fileName))
   }
 
-  /**
-   * 上传关键图表 JSON（与完整摘要同名）
-   */
-  uploadChartsJson(
-    fileName: string,
-    charts: unknown
-  ): Promise<{ success: boolean; path?: string; error?: string }> {
-    return uploadChartsJson(() => this.webdavService, () => this.getChartsCacheFilePath(fileName), charts)
-  }
+
 
   /**
    * 读取缓存文件内容（MD + 并行尝试同名 JSON）
@@ -250,7 +239,7 @@ export class CloudCacheService {
         success: true,
         content,
         metadata: metadata || undefined,
-        chartsJson: chartsResult.content,
+        chartsJson: await accepts(content, 'charts', chartsResult.content) ? chartsResult.content : null,
         chartsFileFound: chartsResult.found,
       }
     } catch (error) {
@@ -349,10 +338,11 @@ export class CloudCacheService {
     const webdavConfig = useConfigStore.getState().webdavConfig
     const syncPath = webdavConfig.syncPath || '/fastReader'
     try {
-      const result = await this.webdavService.getDirectoryContents(syncPath)
+      const target = await webdavTargetToken(webdavTargetKey(webdavConfig))
+      const result = await this.webdavService.getDirectoryContents(syncPath, false, target)
       if (!result.success || !result.data) {
         // 同步目录尚不存在 = 确实没有缓存
-        if (await this.isMissingPath(syncPath)) {
+        if (result.status !== 409 && await this.isMissingPath(syncPath, target)) {
           return { status: 'ok', names: new Set() }
         }
         console.warn('[CloudCache] 获取缓存列表失败:', result.error)
@@ -373,9 +363,9 @@ export class CloudCacheService {
     }
   }
 
-  private async isMissingPath(path: string): Promise<boolean> {
+  private async isMissingPath(path: string, target: string): Promise<boolean> {
     try {
-      return (await this.webdavService.existsStatus(path)) === 'missing'
+      return (await this.webdavService.existsStatus(path, target)) === 'missing'
     } catch {
       return false
     }

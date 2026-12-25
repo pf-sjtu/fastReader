@@ -150,17 +150,17 @@ describe('条件写回', () => {
   })
 
   it('MD 已写上、旁路一直 412：状态如实上报为「MD 已上云、旁路冲突」，不说成只在本机', async () => {
-    let mdWrites = 0
+    let mdWrites = 0, current = baseMd()
     const io: WritebackIO = {
-      read: async (p) => ({ status: 'ok', text: p === MD_PATH ? baseMd() : '{"version":1,"count":4,"chapters":[]}', etag: '"1"' }),
-      write: async (p) => (p === MD_PATH ? (mdWrites++, 'saved') : 'conflict'),
+      read: async (p) => p === MD_PATH ? { status: 'ok', text: current, etag: '"1"' } : { status: 'missing' },
+      write: async (p, text) => p === MD_PATH ? (current = text, mdWrites++, 'saved') : 'conflict',
     }
     const r = await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '新')], localOrder: order }, io)
     expect(r.status === 'saved' && r.sidecar).toBe('conflict')
     expect(mdWrites).toBe(1)
   })
 
-  it('旁路读不准时插入了新章：不写旁路（下标会错位），如实上报 skipped', async () => {
+  it('旁路读不准时插入了新章：不提交摘要或旁路（下标会错位），如实上报读失败', async () => {
     const md = formatUnifiedMarkdown({ title: '书', chapters: [1, 2, 4].map((i) => ({ id: `${i}`, title: `第${i}章`, summary: `第${i}章旧总结` })) })
     const writes: string[] = []
     const io: WritebackIO = {
@@ -168,12 +168,12 @@ describe('条件写回', () => {
       write: async (p) => (writes.push(p), 'saved'),
     }
     const r = await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '补上的第3章')], localOrder: order }, io)
-    expect(r.status === 'saved' && r.sidecar).toBe('skipped')
-    expect(writes).toEqual([MD_PATH])
+    expect(r).toEqual({ status: 'local-only', reason: 'read-failed' })
+    expect(writes).toEqual([])
   })
 
   it('连接不支持条件写：只保存在本机', async () => {
-    const io: WritebackIO = { read: async () => ({ status: 'ok', text: baseMd(), etag: '"1"' }), write: async () => 'unsupported' }
+    const io: WritebackIO = { read: async p => p === MD_PATH ? { status: 'ok', text: baseMd(), etag: '"1"' } : { status: 'missing' }, write: async () => 'unsupported' }
     expect(await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '新')], localOrder: order }, io)).toEqual({ status: 'local-only', reason: 'unsupported' })
   })
 })

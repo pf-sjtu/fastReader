@@ -264,7 +264,7 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
     const kind = mode === 'summary' ? 'summary' : 'mindmap'
     const hit = cache ? await safe(() => cache.getChapter(kind, chapter)) : null
     throwIfAborted()
-    const base = { id: chapter.id, title: chapter.title, content: chapter.content }
+    const base = { ...(chapter.bookContext ? { bookContext: chapter.bookContext } : {}), id: chapter.id, title: chapter.title, content: chapter.content }
     const hitSplit = kind === 'summary' && typeof hit === 'string' ? splitChapterMeta(hit) : null
     if (kind === 'summary' ? isUsableText(hitSplit?.text) : isMindMap(hit)) {
       if (index >= 0) {

@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { BatchProcessingConfig, BatchQueueItem } from '../src/stores/batchQueueStore'
 import i18n from '../src/i18n'
@@ -12,7 +13,7 @@ const {
   cacheFactory,
 } = vi.hoisted(() => ({
   mockState: {
-    webdavConfig: { enabled: false },
+    webdavConfig: { enabled: true },
     aiConfig: {
       provider: 'openai',
       apiKey: 'test-key',
@@ -59,6 +60,7 @@ const {
     syncFiles: vi.fn(),
   },
   cloudCacheServiceMock: {
+    getCacheFileName: (name: string) => name,
     fetchCacheFileNamesStatus: vi.fn(),
     checkCacheStatus: vi.fn(),
     isCachedByFileName: vi.fn(),
@@ -97,8 +99,37 @@ vi.mock('../src/services/cloudCacheService', () => ({
   cloudCacheService: cloudCacheServiceMock
 }))
 
-vi.mock('../src/services/metadataFormatter', () => ({
-  metadataFormatter: metadataFormatterMock
+vi.mock('../src/services/metadataFormatter', async original => ({
+  ...await original<typeof import('../src/services/metadataFormatter')>(), metadataFormatter: metadataFormatterMock
+}))
+vi.mock('../src/services/cloudWrite/io', async original => ({
+  ...await original<typeof import('../src/services/cloudWrite/io')>(),
+  startSummary: async (name: string) => {
+    const path = cloudCacheServiceMock.getCacheFilePath(name)
+    const status = cloudCacheServiceMock.isCachedByFileName(name) ? 'exists' : await cloudCacheServiceMock.checkCacheStatus(name)
+    if (status === 'unknown') return { base: { status: 'error' } }
+    const exists = status === 'exists'
+    let text: string | undefined
+    if (exists) {
+      const meta = await cloudCacheServiceMock.readCacheMetadata(name)
+      text = '<!--\nsource: WebDAV\nmodel: M\nisPartial: ' + !!meta.metadata?.isPartial + '\n-->\n# 书'
+    }
+    const io = {
+      target: JSON.stringify(['server', 'user', '/cache']),
+      read: async (p: string) => p === path && text ? { status: 'ok', text, etag: '"1"' } : { status: 'missing' },
+      write: async (p: string, t: string, c: unknown) => {
+        if (p === path) {
+          expect(c).toEqual(text ? { etag: '"1"' } : 'missing')
+          const r = await webdavServiceMock.uploadFile(p, t)
+          if (!r.success) return 'failed'
+          text = t
+        } else if (p.endsWith('.meta.json')) await cloudCacheServiceMock.uploadMetaJson(p, t)
+        else if (!p.endsWith('.hash.json')) await cloudCacheServiceMock.uploadChartsJson(p, t)
+        return 'saved'
+      }
+    }
+    return { io, path, base: await io.read(path) }
+  }
 }))
 
 vi.mock('../src/services/pipeline/persistence', async (importOriginal) => {
@@ -545,6 +576,10 @@ describe('BatchProcessingEngine 行为测试', () => {
       expect(webdavServiceMock.syncFiles).toHaveBeenCalledTimes(1)
       const manifest = JSON.parse(webdavServiceMock.uploadFile.mock.calls[0][1])
       expect(manifest).toMatchObject({ mode: 'mindmap', isPartial: true, failedChapters: 1 })
+      const token = webdavServiceMock.getFileContents.mock.calls[0][2]?.target
+      expect(token).toMatch(/^[a-f0-9]{64}$/)
+      expect(cloudCacheServiceMock.readMindMapManifest.mock.calls[0][1]).toBe(token)
+      expect(webdavServiceMock.uploadFile.mock.calls[0][3]).toBe(token)
       const ai = aiInstances[0] as MockAI
       expect(ai.generateCombinedMindMap).not.toHaveBeenCalled()
     })
@@ -613,7 +648,7 @@ describe('BatchProcessingEngine 行为测试', () => {
       expect((await engine.processItem(baseItem, baseConfig)).error).toBe('未能提取到任何章节')
       webdavServiceMock.uploadFile.mockResolvedValueOnce({ success: false, error: '满了' })
       vi.spyOn(internals(engine), 'extractChapters').mockResolvedValue(twoChapters)
-      expect((await engine.processItem(baseItem, baseConfig)).error).toBe('满了')
+      expect(await engine.processItem(baseItem, baseConfig)).toMatchObject({ success: false, uploadOnly: true, error: i18n.t('cloudWrite.failed') })
     })
 
     it('pause / resume / getRequestThrottleMs 默认值', () => {

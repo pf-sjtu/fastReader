@@ -14,9 +14,15 @@ import { findUniqueIndexByTitle } from '@/services/source/chapterMatch'
 import type { SourceRef } from '@/services/source/mapping'
 import type { ChapterProvenance } from '@/types/book'
 import { scanUnifiedMarkdown } from '@/services/unifiedMdScan'
+import type { BookStep } from './fingerprint'
 import { META_SIDECAR_VERSION, applyMetaSidecar, parseMetaSidecar, type MetaSidecar, type MetaSidecarEntry } from '@/services/pipeline/metaSidecar'
 
 export interface ChapterChange {
+  config?: string
+  content?: string
+  sourceTitle?: string
+  contentHash?: string
+  bookContext?: string
   title: string
   summary: string
   meta?: ChapterMeta | null
@@ -27,6 +33,27 @@ export interface ChapterChange {
 export interface LocalOrderItem {
   title: string
   hash?: string
+}
+
+/** 不重新序列化整本书。未出现过的段落放在章节之前，保留原有换行、标题和其余字节。 */
+export function mergeStep(md: string, step: BookStep, value: unknown) {
+  const name = ({ charts: '关键图表', overall: '全书总结', connections: '章节关联分析' } as const)[step]
+  const scan = scanUnifiedMarkdown(md, md.length - stripMetadataFromContent(md).length)
+  const nl = md.includes('\r\n') ? '\r\n' : '\n'
+  const body = (step === 'charts' ? '```json\n' + JSON.stringify(value, null, 2) + '\n```' : String(value).trim()).replace(/\r?\n/g, nl)
+  const span = scan.sections[name]?.body
+  if (span && step === 'charts') {
+    // 图表段里可能有用户的图注或附记，只改导出器写入的 JSON 围栏。
+    const section = md.slice(span.start, span.end)
+    const fence = /^```json[ \t]*\r?\n[\s\S]*?^```[ \t]*$/im.exec(section)
+    if (fence) {
+      const at = span.start + fence.index
+      return md.slice(0, at) + body + md.slice(at + fence[0].length)
+    }
+  }
+  if (span) return md.slice(0, span.start) + body + (span.start === span.end ? nl + nl : '') + md.slice(span.end)
+  const at = scan.sections['章节摘要']?.block.start ?? md.length
+  return md.slice(0, at) + nl + nl + '## ' + name + nl + nl + body + nl + nl + md.slice(at)
 }
 
 interface CloudChapter {
@@ -44,12 +71,17 @@ export interface MergedCloud {
   replaced: Map<number, string>
   /** 有没有插入云端原本没有的章（插入会让旁路下标整体移动） */
   inserted: boolean
+  order: Array<{ old?: number; change?: number }>
 }
 
-function locate(chapters: readonly CloudChapter[], item: { title: string; hash?: string }): number {
+function locate(chapters: readonly CloudChapter[], item: { title: string; hash?: string; id?: string }): number {
   if (item.hash) {
-    const byHash = chapters.findIndex((c) => c.source?.hash === item.hash)
-    if (byHash >= 0) return byHash
+    const same = chapters.filter(c => c.source?.hash === item.hash)
+    if (same.length === 1) return chapters.indexOf(same[0])
+    if (same.length > 1 && item.id) {
+      const at = same.filter(c => c.source?.id === item.id)
+      if (at.length === 1) return chapters.indexOf(at[0])
+    }
   }
   return findUniqueIndexByTitle(item.title, chapters)
 }
@@ -85,6 +117,7 @@ export function mergeIntoCloud(
     sidecar
   )
   const chapters = [...original]
+  const changed = new Map<CloudChapter, number>()
   const replaced = new Map<number, string>()
   const edits: Edit[] = []
   /** 插入：锚点（原云端章下标，-1 = 最前）→ 按本机顺序排好的新章 */
@@ -99,15 +132,17 @@ export function mergeIntoCloud(
       ...(change.source ? { source: change.source } : {}),
       ...(change.provenance ? { provenance: change.provenance } : {}),
     }
-    const at = locate(original, { title: change.title, hash: change.source?.hash })
+    const at = locate(original, { title: change.title, hash: change.source?.hash, id: change.source?.id })
     if (at >= 0) {
       const old = original[at]
       replaced.set(ci, joinChapterMeta(old.summary, old.meta ?? null))
       // 只换正文：云端标题可能是「第01章」这类编号命名，标题行原样保留
       edits.push({ start: scan.chapters[at].body.start, end: scan.chapters[at].body.end, text: next.summary })
       chapters[at] = { ...next, title: old.title, source: change.source ?? old.source }
+      changed.set(chapters[at], ci)
       return
     }
+    changed.set(next, ci)
     const pos = localOrder.findIndex((l) => (change.source?.hash && l.hash === change.source.hash) || l.title === change.title)
     let anchor = -1
     for (let i = pos - 1; i >= 0; i--) {
@@ -172,6 +207,7 @@ export function mergeIntoCloud(
     md,
     sidecar: { version: META_SIDECAR_VERSION, count: logical.length, chapters: entries, ...(sidecar?.steps ? { steps: sidecar.steps } : {}) },
     replaced,
+    order: logical.map(c => changed.has(c) ? { change: changed.get(c) } : { old: original.indexOf(c) }),
     inserted: inserts.length > 0,
   }
 }

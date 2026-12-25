@@ -29,6 +29,8 @@ export interface ChapterVersion {
    * 缺失 = 不知道（第三波写下的钉选，或重生成前屏幕上那版）：整书重跑时照常采用，不算「配置不同」。
    */
   configFp?: string
+  /** 已回退的版本只供本机采用，不登记成默认配置的整书结果。 */
+  rolledBack?: true
 }
 
 export interface ChapterRevision {
@@ -87,7 +89,7 @@ export function rollbackVersion(book: RevisionBook, hash: string, now: number): 
   const cur = book.chapters[hash]
   if (!cur?.previous) return null
   // 对调后的「当前」带上回退时刻，跨设备合并时它才是更新的那份
-  const restored: ChapterVersion = { ...cur.previous, provenance: { ...cur.previous.provenance, at: Math.max(now, cur.current.provenance.at + 1) } }
+  const restored: ChapterVersion = { ...cur.previous, rolledBack: true, provenance: { ...cur.previous.provenance, at: Math.max(now, cur.current.provenance.at + 1) } }
   return { ...book, chapters: { ...book.chapters, [hash]: { title: cur.title, current: restored, previous: cur.current } } }
 }
 
@@ -170,6 +172,7 @@ function coerceVersion(raw: unknown): ChapterVersion | null {
       at: p.at,
       ...(typeof p.instruction === 'string' && p.instruction ? { instruction: p.instruction } : {}),
     },
+    ...(v.rolledBack === true ? { rolledBack: true as const } : {}),
     ...(typeof v.configFp === 'string' && v.configFp ? { configFp: v.configFp } : {}),
   }
 }

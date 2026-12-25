@@ -1,3 +1,4 @@
+import { accepts, partsOf } from '../cloudWrite/parts'
 /**
  * 云端统一摘要 MD → BookSummary（云缓存加载与历史记录加载共用）
  */
@@ -79,7 +80,7 @@ export async function refreshChartsJson(
 async function loadMetaSidecar(snapshot: CloudSnapshot, fileName: string | null): Promise<MetaSidecar | null> {
   try {
     const text = snapshot.metaJson !== undefined ? snapshot.metaJson : fileName ? await cloudCacheService.readMetaJson(fileName) : null
-    return parseMetaSidecar(text)
+    return await accepts(snapshot.content, 'meta', text) ? parseMetaSidecar(text) : null
   } catch (e) {
     logger.warn('[cloudLoad] 读取章节旁路失败:', e)
     return null
@@ -95,7 +96,8 @@ export async function buildCloudBook(
   if (!parsed.chapters.length && !parsed.overallSummary) return null
 
   const metadata = snapshot.metadata ?? parsed.metadata ?? null
-  const charts = await resolveCloudCharts(parsed.charts, snapshot.chartsJson, opts.fileName)
+  const chartsJson = await accepts(snapshot.content, 'charts', snapshot.chartsJson) ? snapshot.chartsJson : null
+  const charts = await resolveCloudCharts(parsed.charts, chartsJson, partsOf(snapshot.content) ? null : opts.fileName)
   const sidecar = await loadMetaSidecar(snapshot, opts.fileName)
   const summary: BookSummary = {
     title: parsed.title || opts.fallbackTitle,
@@ -110,7 +112,7 @@ export async function buildCloudBook(
     ...(sidecar?.steps ? { stepsFp: sidecar.steps } : {}),
   }
   const partial = isPartialCache({ metadata, ...summary })
-  const chartsFileFound = !!snapshot.chartsFileFound
+  const chartsFileFound = !!snapshot.chartsFileFound || !!partsOf(snapshot.content)?.charts
   const notices: CloudLoadNotice[] = []
   // JSON 文件在但解析失败：不自动重跑，避免覆盖好文件
   if (!charts && chartsFileFound) notices.push('chartsParseFailed')
@@ -119,7 +121,7 @@ export async function buildCloudBook(
   return {
     summary,
     partial,
-    chartsJson: snapshot.chartsJson ?? null,
+    chartsJson: chartsJson ?? null,
     chartsFileFound,
     chapterCount: parsed.chapters.length,
     autoCharts:

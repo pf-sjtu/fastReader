@@ -40,7 +40,7 @@ export function getFileContents(
           return { success: false, error: '下载文件失败: Invalid response: 404 Not Found', ...(opts?.versioned ? { status: 404 } : {}) }
         }
         if (!res.ok) {
-          return { success: false, error: await failureText('下载文件失败', res, 80) }
+          return { success: false, ...(opts?.target && res.status === 409 && isProxyErrorResponse(res) ? { status: 409 } : {}), error: await failureText('下载文件失败', res, 80) }
         }
         // 二进制（书）走流式读取以回报进度；文本（摘要 / 索引）体积小，照旧一次读完
         const data = format === 'text' ? await res.text() : await readBodyWithProgress(res, opts)
@@ -110,10 +110,12 @@ async function ensureParentDir(ctx: DavContext, dirPath: string, tolerant: boole
       current += `/${segment}`
       if (known.has(current)) continue
       const probe = await probeStatus(ctx, current, target)
+      if (target && probe.status === 409 && probe.proxyError) throw new Error('target-changed')
       const kind = classifyExistsStatus(probe.status, !!probe.proxyError)
       if (kind === 'missing') {
         if (target) {
           const result = await ctx.proxyFetch('MKCOL', current, { extraHeaders: { 'X-WebDAV-Target': target } })
+          if (result.status === 409 && isProxyErrorResponse(result)) throw new Error('target-changed')
           if (!result.ok) continue
         } else {
           ctx.setDavHeader(buildHeaderPath(current))
@@ -130,6 +132,7 @@ async function ensureParentDir(ctx: DavContext, dirPath: string, tolerant: boole
   try {
     await create()
   } catch (e) {
+    if (errMsg(e) === 'target-changed') throw e
     console.warn('[WebDAV] 确保目录存在失败（继续 PUT）:', dirPath, e)
   }
 }
@@ -173,7 +176,7 @@ export function putFileContents(
         if (res.status === 403 || res.status === 404 || res.status === 409) confirmedSet(ctx).clear()
         const error = await failureText('上传文件失败', res, 120)
         console.warn(`[WebDAV:proxy] PUT fail status=${res.status} path=${normalizedPath}`, error.slice(0, 200))
-        return { success: false, error, ...(res.status === 412 && !isProxyErrorResponse(res) ? { status: 412 } : {}) }
+        return { success: false, error, ...(target && res.status === 409 && isProxyErrorResponse(res) ? { status: 409 } : {}), ...(res.status === 412 && !isProxyErrorResponse(res) ? { status: 412 } : {}) }
       }
 
       if (!ctx.client) {
@@ -189,7 +192,7 @@ export function putFileContents(
       })
       return { success: true, data: result }
     } catch (error) {
-      return { success: false, error: `上传文件失败: ${errMsg(error)}` }
+      return { success: false, ...(errMsg(error) === 'target-changed' ? { status: 409 } : {}), error: `上传文件失败: ${errMsg(error)}` }
     }
   })
 }

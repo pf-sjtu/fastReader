@@ -42,10 +42,10 @@ export interface ExistsDetail {
 }
 
 /** existsStatus 的详细版：5xx/429/网络错误指数退避重试，附带最后一次状态与原因 */
-export async function existsDetail(ctx: DavContext, path: string): Promise<ExistsDetail> {
+export async function existsDetail(ctx: DavContext, path: string, target?: string): Promise<ExistsDetail> {
   if (!ctx.client || !ctx.config) return { status: 'unknown', reason: '客户端未初始化' }
   for (let attempt = 1; ; attempt++) {
-    const probe = await ctx.runExclusive(() => probeStatus(ctx, path))
+    const probe = await ctx.runExclusive(() => probeStatus(ctx, path, target))
     const kind = classifyExistsStatus(probe.status, !!probe.proxyError)
     if (kind === 'exists' || kind === 'missing') return { status: kind, httpStatus: probe.status }
     if (kind === 'unknown' || attempt >= EXISTS_MAX_ATTEMPTS) {

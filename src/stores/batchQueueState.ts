@@ -12,6 +12,8 @@ export type QueueItemStatus = 'pending' | 'processing' | 'completed' | 'failed' 
  * 批量队列项
  */
 export interface BatchQueueItem {
+  /** 付费产物仅在原设备待传，禁止重新调用模型。 */
+  uploadOnly?: boolean
   id: string
   fileName: string
   filePath: string

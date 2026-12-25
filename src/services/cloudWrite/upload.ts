@@ -1,0 +1,119 @@
+import { sendMaps } from './maps'
+import { cloudCacheService } from '../cloudCacheService'
+import { webdavService } from '../webdavService'
+import { useConfigStore } from '@/stores/configStore'
+import { commitSummary, sendParts, type Outcome } from './commit'
+import { fixedIO, mdPath, refreshTarget, targetKey, type Start, type WritebackIO } from './io'
+import { clearPending, fetchPending, keepPending, type Pending } from './pending'
+import type { Packet } from './parts'
+import { ask, type Choice } from './decision'
+import { parseUnifiedMarkdown } from '../metadataFormatter'
+import { writeLocal } from '../regeneration/cloudWriteback'
+
+type Destination = (io: WritebackIO, path: string) => void
+type Prompt = (choice: Choice) => Promise<boolean>
+export const delivered = (r: Outcome) => r === 'saved' || r === 'superseded'
+
+/** 每次确认只授权刚刚读到的那一版，确认后服务端又变了就重新展示。 */
+export async function upload(job: Pending, start: Start, prompt?: Prompt, confirmExisting = false, moved = false): Promise<Outcome> {
+  const { io, path } = start
+  const p = job.packet!
+  let base = start.base
+  let conflicted = false
+  if (job.committed) return finish(job, await sendParts(io, path, p))
+  for (; ;) {
+    if (confirmExisting && base.status === 'ok') {
+      if (!conflicted && base.text === p.md) {
+        await keepPending({ ...job, committed: true })
+        return finish(job, await sendParts(io, path, p))
+      }
+      const info = parseUnifiedMarkdown(base.text).metadata
+      const detail = [path, info?.processedAt, info?.model, base.etag].filter(Boolean).join(' · ')
+      if (!await prompt?.({ kind: 'conflict', name: job.name, detail })) return 'conflict'
+    }
+    // 用户确认同名覆盖以后、首次 PUT 以前再持久化新目录。拒绝时保留原记录。
+    if (moved && !conflicted) await keepPending(job)
+    const result = await commitSummary(io, path, p, base, () => keepPending({ ...job, committed: true }))
+    if (result !== 'conflict' || !prompt) return finish(job, result)
+    conflicted = true
+    base = await io.read(path)
+    if (base.status === 'missing' && !await prompt({ kind: 'conflict', name: job.name })) return 'conflict'
+    confirmExisting = true
+  }
+}
+
+async function finish(job: Pending, r: Outcome) {
+  if (delivered(r)) await clearPending(job.id)
+  return r
+}
+
+export async function saveWhole(start: Start, name: string, packet: Packet, options: { manual?: boolean; destination?: Destination; batch?: Pending['batch']; id?: string } = {}): Promise<Outcome> {
+  const job: Pending = { name, id: options.id ?? crypto.randomUUID(), target: start.io.target!, path: start.path, packet, batch: options.batch }
+  await keepPending(job)
+  // 只有本次新建、仍在页面中的整书结果允许在拒绝时回收。重试没有这个权限。
+  const firstUpload: Prompt = async choice => {
+    const accepted = await ask(choice)
+    if (!accepted && !(await fetchPending(job.id))?.committed) await clearPending(job.id)
+    return accepted
+  }
+  const r = await upload(job, start, options.id ? undefined : firstUpload, options.manual)
+  if (r === 'changed' && !options.id) return retryUpload(job, true, start.io, firstUpload, options.destination)
+  options.destination?.(start.io, start.path)
+  return r
+}
+
+/** 显式重传才允许切换目录。换目标后必须读取新路径，旧目录的 ETag 不能复用。 */
+export async function retryUpload(job: Pending, changed = false, io: WritebackIO = fixedIO(), prompt: Prompt = ask, destination?: Destination): Promise<Outcome> {
+  let newCopy = false
+  if (changed || job.target !== (io.target ?? targetKey())) {
+    // 提交回调可能已写入 committed，调用者还握着提交前的对象。
+    const latest = await fetchPending(job.id)
+    if (latest?.committed && latest.target === job.target) job = latest
+    if (!await prompt({ kind: 'changed', name: job.name })) return 'changed'
+    io = await refreshTarget(job.target)
+    if (!io.target || io.target === job.target) return 'changed'
+    changed = true
+    if (job.local) {
+      // 局部更新只能在新目录重新读取、合并，原目录已提交的旁路另留原键。
+      const merged = await writeLocal(job.local, io, job.committed ? undefined : job.id)
+      if (merged.status !== 'saved') return 'failed'
+      return merged.sidecar === 'saved' ? 'saved' : 'pending'
+    }
+    const path = job.maps ? cloudCacheService.getMindMapManifestPath(job.name, io.target) : mdPath(job.name, io)
+    if (job.packet?.partial) return 'changed'
+    const next = { ...job, path, target: io.target, committed: false }
+    if (job.committed && job.batch) {
+      const queueKey = job.queueKey ?? job.id
+      const previous = { ...job, batch: undefined, queueKey: undefined }
+      job = { ...next, id: queueKey + '#' + crypto.randomUUID(), queueKey }
+      await keepPending(job, previous)
+    } else {
+      newCopy = !!job.committed
+      job = newCopy ? { ...next, id: crypto.randomUUID() } : next
+    }
+  }
+  destination?.(io, job.path)
+  if (job.maps) {
+    if (!webdavService.isInitialized() && !(await webdavService.initialize(useConfigStore.getState().webdavConfig, { readOnly: true })).success) return 'failed'
+    const base = await io.read(job.path)
+    if (base.status === 'changed') return changed ? 'changed' : retryUpload(job, true, io, prompt, destination)
+    if (base.status === 'error') return 'failed'
+    if (base.status === 'ok' && !await prompt({ kind: 'conflict', name: job.name, detail: job.path })) return 'conflict'
+    if (changed) await keepPending(job)
+    const result = await sendMaps(job.name, job.maps, job.target)
+    if (result.status === 409 && !changed) return retryUpload(job, true, io, prompt, destination)
+    return finish(job, result.success ? 'saved' : result.status === 409 ? 'changed' : 'failed')
+  }
+  if (job.committed) {
+    const r = await sendParts(io, job.path, job.packet!)
+    if (r === 'changed' && !changed) return retryUpload(job, true, io, prompt, destination)
+    return finish(job, r)
+  }
+  const base = await io.read(job.path)
+  if (base.status === 'changed') return !changed && io.target === job.target ? retryUpload(job, true, io, prompt, destination) : 'changed'
+  if (base.status === 'error') return 'failed'
+  const r = await upload(job, { io, path: job.path, base }, prompt, true, changed)
+  // 原目录已提交，首次转传时又遇 412。只回收刚分配的新键，原记录继续补传。
+  if (newCopy && r === 'conflict') await clearPending(job.id)
+  return r
+}

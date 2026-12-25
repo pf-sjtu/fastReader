@@ -136,7 +136,7 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
   }
 
   const batchConfig = getBatchItemConfig(nextPending, store.config)
-  if (batchConfig.skipProcessed && batchConfig.processingMode === 'summary' && !cachedNames.current) {
+  if (!nextPending.uploadOnly && batchConfig.skipProcessed && batchConfig.processingMode === 'summary' && !cachedNames.current) {
     const status = await cloudCacheService.fetchCacheFileNamesStatus()
     const latest = useBatchQueueStore.getState()
     if (!latest.isProcessing || latest.isPaused || latest.runner?.clientId !== latest.clientId) return false
@@ -175,7 +175,10 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
       return false
     }
 
-    if (isSkippedResult(result)) {
+    if (result.uploadOnly) {
+      useBatchQueueStore.getState().updateItem(nextPending.id, { uploadOnly: true })
+      markItemFailed(nextPending.id, failReason)
+    } else if (isSkippedResult(result)) {
       markItemSkipped(nextPending.id, result.skipReason)
     } else if (result.success) {
       markItemCompleted(nextPending.id, {

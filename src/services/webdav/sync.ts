@@ -1,3 +1,4 @@
+import { webdavTargetKey, webdavTargetToken } from '../webdavProxyUtils'
 import { getMimeType } from '../../utils/file'
 import type { WebDAVConfig } from '../../stores/configStore'
 import type { UploadProgressCallback, WebDAVOperationResult } from './types'
@@ -9,7 +10,7 @@ export interface DavSyncHost {
   isInitialized(): boolean
   exists(path: string): Promise<WebDAVOperationResult<boolean>>
   createDirectory(path: string): Promise<WebDAVOperationResult<boolean>>
-  putFileContents(path: string, data: string | ArrayBuffer | Blob, overwrite?: boolean): Promise<WebDAVOperationResult<boolean>>
+  putFileContents(path: string, data: string | ArrayBuffer | Blob, overwrite?: boolean, ifMatch?: string, target?: string): Promise<WebDAVOperationResult<boolean>>
   getFileContents(path: string, format?: 'text' | 'binary', opts?: ProgressOptions): Promise<WebDAVOperationResult<string | ArrayBuffer>>
 }
 
@@ -32,21 +33,36 @@ export async function ensureSyncDirectory(host: DavSyncHost): Promise<WebDAVOper
 export async function syncFiles(
   host: DavSyncHost,
   localFiles: Array<{ name: string; content: string | ArrayBuffer; path: string }>,
-  onProgress?: UploadProgressCallback
+  onProgress?: UploadProgressCallback,
+  target?: string
 ): Promise<WebDAVOperationResult<boolean>> {
+  const switched = () => {
+    const current = host.getConfig()
+    return target && (!current || webdavTargetKey(current) !== target)
+  }
   const config = host.getConfig()
+  if (switched()) return { success: false, status: 409 }
   if (!host.isInitialized() || !config) return { success: false, error: NOT_INITIALIZED }
 
   try {
-    const ensureDirResult = await ensureSyncDirectory(host)
-    if (!ensureDirResult.success) return ensureDirResult
+    // 固定目标时由 putFileContents 逐层核对并建目录，不发普通的无目标探测。
+    if (!target) {
+      const ensureDirResult = await ensureSyncDirectory(host)
+      if (!ensureDirResult.success) return ensureDirResult
+    }
+    const token = target ? await webdavTargetToken(target) : undefined
 
     const syncPath = config.syncPath || '/fastReader'
     let successCount = 0
 
     for (let i = 0; i < localFiles.length; i++) {
       const file = localFiles[i]
-      const uploadResult = await host.putFileContents(`${syncPath}/${file.path || file.name}`, file.content, true)
+      if (switched()) return { success: false, status: 409 }
+      const path = syncPath + '/' + (file.path || file.name)
+      const uploadResult = token
+        ? await host.putFileContents(path, file.content, true, undefined, token)
+        : await host.putFileContents(path, file.content, true)
+      if (uploadResult.status === 409 || switched()) return { success: false, status: 409 }
       if (uploadResult.success) successCount++
       onProgress?.((i + 1) / localFiles.length)
     }

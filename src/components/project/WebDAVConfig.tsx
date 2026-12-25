@@ -1,3 +1,4 @@
+import { PendingUploads } from '../PendingUploads'
 import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -327,6 +328,8 @@ export function WebDAVConfig() {
                   onChange={(e) => s.setWebDAVBrowsePath(e.target.value)}
                 />
               </Field>
+              <p className="text-sm text-muted-foreground">{t('cloudWrite.weak')}</p>
+              <PendingUploads />
               <Field id="sync-path" label={t('webdav.config.syncPath')} hint={t('webdav.config.syncPathHint')}>
                 <Input
                   id="sync-path"

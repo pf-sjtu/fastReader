@@ -13,12 +13,17 @@ import { logger } from '@/lib/logger'
 import i18n from '@/i18n'
 import type { BookPipelineResult, PipelineCache } from './bookPipeline'
 import { bookIdentity, canHash } from './cacheKeys'
-import { uploadChapterHashes } from './cloudResume'
+import { prepareSummary, type Outcome } from '../cloudWrite/commit'
+import { saveWhole } from '../cloudWrite/upload'
+import { pendingKey } from '../cloudWrite/batch'
+import type { Start } from '../cloudWrite/io'
+import type { BatchProcessingResult } from '@/types/batch'
+import { webdavTargetToken } from '../webdavProxyUtils'
 import { decodePlainText, plainBookTitle, splitPlainText } from './plainText'
 import { createLocalPipelineCache, uploadMindMapBundle, type LocalCacheContext } from './persistence'
 import { applyExtractionVersion, createProcessor, extractionArgs, type ExtractionOptions } from './extract'
 import { applyTocRestructure } from '@/services/epub/tocLevelResolver'
-import { buildMetaSidecar } from './metaSidecar'
+
 
 /** 进度文案（i18n，缺键时回退中文默认值） */
 export const batchMsg = (key: string, defaultValue: string, vars?: Record<string, unknown>): string =>
@@ -37,10 +42,11 @@ export function phaseMessage(phase: string): string | null {
 }
 
 export async function downloadBookData(
-  filePath: string
-): Promise<{ success: boolean; data?: ArrayBuffer; error?: string }> {
+  filePath: string, target?: string
+): Promise<{ success: boolean; data?: ArrayBuffer; error?: string; changed?: boolean }> {
   try {
-    const result = await webdavService.getFileContents(filePath, 'binary')
+    const result = await webdavService.getFileContents(filePath, 'binary', target ? { target: await webdavTargetToken(target) } : undefined)
+    if (result.status === 409) return { success: false, changed: true, error: batchMsg('cloudWrite.changed', '同步目录已更改') }
     return { success: result.success, data: result.data as ArrayBuffer | undefined, error: result.error }
   } catch (error) {
     logger.error(`[batch] 下载文件失败: ${filePath}`, error)
@@ -48,7 +54,7 @@ export async function downloadBookData(
   }
 }
 
-export type SkipDecision = 'skip' | 'process' | 'unknown'
+export type SkipDecision = 'skip' | 'process' | 'unknown' | 'changed'
 
 /**
  * skipProcessed 判定：
@@ -59,10 +65,11 @@ export type SkipDecision = 'skip' | 'process' | 'unknown'
 export async function resolveBatchSkip(
   fileName: string,
   mode: ProcessingMode,
-  cachedFileNames?: Set<string>
+  cachedFileNames?: Set<string>, target?: string
 ): Promise<SkipDecision> {
   if (mode !== 'summary') {
-    const res = await cloudCacheService.readMindMapManifest(fileName)
+    const res = await cloudCacheService.readMindMapManifest(fileName, target ? await webdavTargetToken(target) : undefined, target)
+    if (res.status === 'changed') return 'changed'
     if (res.status === 'unknown') return 'unknown'
     if (res.status === 'missing') return 'process'
     // combined-mindmap 产物包含章节导图，可满足 mindmap 模式
@@ -175,8 +182,8 @@ export async function saveBatchSummary(
   metadata: BatchMetadata,
   namingMode: 'auto' | 'numbered',
   /** 本书缓存的配置指纹（`PipelineCache.configFp`）；缺省则不写哈希旁路，云端续跑不会采信本次结果 */
-  configFp?: string
-): Promise<{ outputPath: string; content: string }> {
+  configFp: string | undefined, start: Start, id: string, cost: BatchProcessingResult['metadata']
+): Promise<{ outputPath: string; content: string; outcome: Outcome }> {
   const content = metadataFormatter.formatUnified(
     {
       title,
@@ -191,21 +198,9 @@ export async function saveBatchSummary(
     metadata,
     namingMode
   )
-  const outputPath = cloudCacheService.getCacheFilePath(fileName)
-  const upload = await webdavService.uploadFile(outputPath, content)
-  if (!upload.success) throw new Error(upload.error || '上传结果失败')
-  if (result.charts) {
-    const chartsUp = await cloudCacheService.uploadChartsJson(fileName, result.charts)
-    if (!chartsUp.success) logger.warn('[batch] 图表 JSON 上传失败:', chartsUp.error)
-  }
-  // 序号须与上面写入 MD 的章节顺序一致（同一份过滤结果）
-  const sidecar = buildMetaSidecar(result.chapters.filter((ch) => isUsableText(ch.summary)))
-  if (sidecar) {
-    const metaUp = await cloudCacheService.uploadMetaJson(fileName, sidecar)
-    if (!metaUp.success) logger.warn('[batch] 章节旁路上传失败:', metaUp.error)
-  }
-  await uploadChapterHashes(fileName, result.chapters.filter((ch) => isUsableText(ch.summary)), configFp)
-  return { outputPath, content }
+  const p = await prepareSummary(content, { chapters: result.chapters.filter(ch => isUsableText(ch.summary)), charts: result.charts }, configFp)
+  const outcome = await saveWhole(start, fileName, p, { id: pendingKey(id), batch: cost })
+  return { outputPath: start.path, content: p.md, outcome }
 }
 
 /** 导图：沿用单书 syncMindMap 目录布局 + manifest 标记 */
@@ -214,8 +209,8 @@ export async function saveBatchMindMaps(
   title: string,
   mode: ProcessingMode,
   result: BookPipelineResult,
-  info: { chapterCount: number; model: string }
-): Promise<{ outputPath: string }> {
+  info: { chapterCount: number; model: string; target?: string; id: string; cost: BatchProcessingResult['metadata'] }
+): Promise<{ outputPath: string; outcome?: Outcome }> {
   const up = await uploadMindMapBundle(
     { title, author: '', chapters: result.chapters, combinedMindMap: result.combinedMindMap ?? null },
     fileName,
@@ -228,8 +223,9 @@ export async function saveBatchMindMaps(
       processedChapters: result.stats.usable,
       failedChapters: result.stats.failed,
       isPartial: result.isPartial,
-    }
+    }, info.target, { id: pendingKey(info.id), batch: info.cost }
   )
+  if (up.status === 409) return { outputPath: '', outcome: 'changed' }
   if (!up.success) throw new Error(up.error || '上传导图失败')
-  return { outputPath: cloudCacheService.getMindMapManifestPath(fileName) }
+  return { outputPath: cloudCacheService.getMindMapManifestPath(fileName, info.target) }
 }

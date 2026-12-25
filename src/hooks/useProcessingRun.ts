@@ -1,3 +1,7 @@
+import { retryUpload } from '@/services/cloudWrite/upload'
+import { webdavTargetKey } from '@/services/webdavProxyUtils'
+import { startSummary } from '@/services/cloudWrite/io'
+import { checkResumeCost } from '@/services/cloudWrite/estimate'
 /**
  * 处理 / 取消 / 重启与进度状态；具体流程委托 runBookPipeline
  */
@@ -123,6 +127,9 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
     let usageRunKey: string | null = null
 
     try {
+      const dav = useConfigStore.getState().webdavConfig
+      const mapTarget = mode !== 'summary' && dav.enabled && dav.autoSync ? webdavTargetKey(dav) : undefined
+      const start = mode === 'summary' && dav.enabled ? await startSummary(file.name) : undefined
       resetTokenUsage()
       const ai = new AIService(aiConfig, () => useConfigStore.getState().promptConfig, {
         ...aiServiceOptions,
@@ -157,10 +164,14 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         return null
       })
       // 云端已有的可用章视为已完成（读取失败 / 无存档 / 配置指纹不同 → 只看本机缓存）
+      let checkCost = false
       const cloudResume =
-        mode === 'summary' && file && localCache?.configFp && useConfigStore.getState().webdavConfig.enabled
-          ? await loadCloudResume(file.name, localCache.configFp)
+        mode === 'summary' && start && localCache?.configFp
+          ? await loadCloudResume(file.name, localCache.configFp, start.io, start.base, () => { checkCost = true })
           : null
+      const context = useBookContext ? bookContextFrom(title, author, extractedChapters, processingOptions.outputLanguage) : null
+      if (checkCost && !await checkResumeCost(file.name, chapters, context, aiConfig.model, localCache, cloudResume)) return
+      if (!isCurrentRun()) return
       const cache = withCloudResume(localCache, cloudResume, bookId)
 
       if (mode === 'summary') {
@@ -187,7 +198,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         outputLanguage: processingOptions.outputLanguage,
         customPrompt,
         readingPurpose,
-        bookContext: useBookContext ? bookContextFrom(title, author, extractedChapters, processingOptions.outputLanguage) : null,
+        bookContext: context,
         concurrency: clampConcurrency(processingOptions.chapterConcurrency ?? 3),
         signal,
         cache,
@@ -233,7 +244,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
       // 采用过的版本是按别的配置（模型 / 语言 / 提示词 / 阅读目的）生成的：本轮没用它，告诉用户（记录仍保留）
       if (runPins?.mismatched.size) toast.info(t('regen.pinsSkipped', { count: runPins.mismatched.size }))
 
-      const davOn = useConfigStore.getState().webdavConfig.enabled
+      const davOn = dav.enabled
       if (mode === 'summary') {
         const promptFp = await summaryPromptFp({
           promptConfig: useConfigStore.getState().promptConfig,
@@ -251,16 +262,18 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
           charts: result.charts ?? null,
           chartsError: result.chartsError ?? null,
         }, { model: aiConfig.model, promptFp, now: Date.now(), hits: runPins?.hits })
+        summary.configFp = localCache?.configFp
         setBookSummary(summary)
         if (summary.charts) cloudCacheKeyRef.current = file.name
         const sync = await syncSummaryResult(summary, file.name, processingOptions.chapterNamingMode, {
           webdavEnabled: davOn,
+          start: dav.autoSync ? start : undefined,
           hasUsableChapters: result.stats.usable > 0,
           configFp: localCache?.configFp,
         })
         if (!isCurrentRun()) return
         if (result.stats.usable > 0) await onSummaryComplete?.(file.name, summary, indexScope)
-        if (sync.mdFailed) toast.warning(t('progress.syncFailed'))
+        if (sync.mdFailed) toast.warning(sync.storageError ?? t('progress.syncFailed'))
         if (sync.chartsError) toast.warning(`${t('progress.chartsCloudSaveFailed')}: ${sync.chartsError}`)
       } else {
         const mindMap: BookMindMap = {
@@ -280,8 +293,11 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
           failedChapters: result.stats.failed,
           isPartial: result.isPartial,
         }
-        if (result.stats.usable > 0 && (await syncMindMapResult(mindMap, file.name, manifest)) && isCurrentRun()) {
-          toast.warning(t('progress.syncFailed'))
+        if (result.stats.usable > 0 && mapTarget) {
+          const failed = await syncMindMapResult(mindMap, file.name, manifest, mapTarget)
+          if (failed && isCurrentRun()) {
+            if (failed === true || await retryUpload(failed, true) === 'failed') toast.warning(t('progress.syncFailed'))
+          }
         }
       }
       if (!isCurrentRun()) return

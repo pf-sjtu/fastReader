@@ -38,6 +38,8 @@ export interface IndexedBook {
   contentHash: string
   mdVersion?: string
   metaVersion?: string
+  /** 对应 MD 登记的 meta 指纹。null 表示旧版，空串表示没有可采用的登记。 */
+  metaBinding?: string | null
   sidecar?: MetaSidecar | null
 }
 

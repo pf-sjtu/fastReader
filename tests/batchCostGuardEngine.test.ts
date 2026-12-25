@@ -6,6 +6,8 @@ const { runBookPipeline, estimateRun } = vi.hoisted(() => ({
   estimateRun: vi.fn(),
 }))
 
+vi.mock('../src/services/cloudWrite/batch', () => ({ retryBatch: async () => null }))
+vi.mock('../src/services/cloudWrite/io', () => ({ startSummary: async () => ({ io: {}, base: { status: 'missing' } }) }))
 vi.mock('../src/stores/configStore', () => ({
   useConfigStore: {
     getState: () => ({
@@ -13,7 +15,7 @@ vi.mock('../src/stores/configStore', () => ({
       aiServiceOptions: { maxRetries: 1, baseRetryDelay: 1 },
       promptConfig: {},
       processingOptions: { chapterConcurrency: 1 },
-      webdavConfig: { enabled: false },
+      webdavConfig: { enabled: true },
     }),
   },
 }))

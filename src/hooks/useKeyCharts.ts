@@ -5,7 +5,8 @@ import { useCallback, useRef, useState, type Dispatch, type MutableRefObject, ty
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { AIService } from '@/services/ai'
-import { autoSyncService } from '@/services/autoSyncService'
+import { fixedIO } from '@/services/cloudWrite/io'
+import { syncStep } from '@/services/cloudWrite/syncStep'
 import { useConfigStore } from '@/stores/configStore'
 import type { BookSummary } from '@/types/book'
 import { usableOrEmpty, promptChapters } from '@/utils/chapterResults'
@@ -24,23 +25,6 @@ export interface KeyChartsDeps {
   resolveUploadKey: (explicit?: string | null) => string | null
   /** 成功生成后记录云端键 */
   onUploadKey: (key: string) => void
-}
-
-/** 云端上传：运行时读 store（避免闭包里 enabled 过期），不依赖 autoSync；返回失败原因 */
-async function uploadCharts(
-  summary: BookSummary,
-  cacheName: string,
-  isStale: () => boolean
-): Promise<string | null> {
-  const charts = summary.charts
-  if (!charts) return null
-  const saved = await autoSyncService.syncChartsJson(cacheName, charts)
-  // 顺带 force 写 MD（内嵌图表兜底），失败不挡 JSON 成功态；已换书则不写
-  if (!isStale()) {
-    const { chapterNamingMode } = useConfigStore.getState().processingOptions
-    await autoSyncService.syncSummary(summary, cacheName, chapterNamingMode, { force: true })
-  }
-  return saved.success ? null : saved.error || ''
 }
 
 export function useKeyCharts(deps: KeyChartsDeps) {
@@ -83,6 +67,8 @@ export function useKeyCharts(deps: KeyChartsDeps) {
         return
       }
       // 换书会递增代数并 abort：旧结果不写回、不上传
+      const dav = useConfigStore.getState().webdavConfig
+      const io = fixedIO()
       const generation = generationRef.current.current
       const isStale = () => !generationRef.current.isCurrent(generation)
       const controller = new AbortController()
@@ -121,13 +107,12 @@ export function useKeyCharts(deps: KeyChartsDeps) {
         }
         setBookSummary((prev) => (prev ? { ...prev, charts, chartsError: null, stepsFp: stampSteps(prev.stepsFp, source.chapters, ['charts']) } : nextSummary))
 
-        const dav = useConfigStore.getState().webdavConfig
         let cloudErr: string | null
         if (!cacheName) cloudErr = t('progress.chartsNoFileName', { defaultValue: '缺少文件名，无法定位云端路径' })
         else if (!dav.enabled) cloudErr = t('progress.chartsWebdavDisabled', { defaultValue: 'WebDAV 未启用' })
         else {
           try {
-            cloudErr = await uploadCharts(nextSummary, cacheName, isStale)
+            cloudErr = await syncStep(io, nextSummary, cacheName, 'charts')
           } catch (e) {
             cloudErr = e instanceof Error ? e.message : String(e)
           }

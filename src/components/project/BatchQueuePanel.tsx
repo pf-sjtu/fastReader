@@ -146,7 +146,8 @@ export function BatchQueuePanel() {
                   )}
                   {canRetryBatchItem(item) && (
                     <Button variant="ghost" size="icon-xs" onClick={() => controls.retry(item.id)}
-                      aria-label={t('batch.retryItemNamed', { name: item.fileName })} title={t('common.retry')}>
+                      aria-label={item.uploadOnly ? t('cloudWrite.upload') : t('batch.retryItemNamed', { name: item.fileName })}
+                      title={t(item.uploadOnly ? 'cloudWrite.upload' : 'common.retry')}>
                       <RotateCcw className="h-3.5 w-3.5" />
                     </Button>
                   )}

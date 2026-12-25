@@ -41,7 +41,7 @@ export interface BatchVersion {
   evidence: VersionEvidence | null
 }
 
-export async function resolveBatchExtractionVersion(fileName: string, data: ArrayBuffer): Promise<BatchVersion> {
+export async function resolveBatchExtractionVersion(fileName: string, data: ArrayBuffer, record?: CloudRecord): Promise<BatchVersion> {
   if (!detectBookFormat(new File([], fileName))) return { version: null, bookId: null, persist: false, evidence: null }
   let bookId: string | null = null
   try {
@@ -51,7 +51,7 @@ export async function resolveBatchExtractionVersion(fileName: string, data: Arra
   }
   let cloud: CloudRecord = { status: 'unknown' }
   try {
-    cloud = await probeCloudRecord(fileName)
+    cloud = record ?? await probeCloudRecord(fileName)
   } catch (e) {
     logger.warn('[batch] 读取云端提取版本失败，按版本 1:', e)
   }
@@ -68,9 +68,9 @@ export async function extractForBatch(
   data: ArrayBuffer,
   /** 按版本提取章节（缺省走 extractChaptersFromData；引擎传自己的方法便于测试替换） */
   extract: (version: ExtractionVersion | null) => Promise<ChapterData[]>,
-  probe: { cacheCtx: Omit<LocalCacheContext, 'bookId'>; kind: ProbeKind }
+  probe: { cacheCtx: Omit<LocalCacheContext, 'bookId'>; kind: ProbeKind; record?: CloudRecord }
 ): Promise<BatchVersion & { chapters: ChapterData[] }> {
-  const resolved = await resolveBatchExtractionVersion(fileName, data)
+  const resolved = await resolveBatchExtractionVersion(fileName, data, probe.record)
   let chapters = await extract(resolved.version)
   if (resolved.version && resolved.evidence && shouldProbeByCache(resolved.evidence)) {
     const cache = await createBatchCache(data, probe.cacheCtx)
