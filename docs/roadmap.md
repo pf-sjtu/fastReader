@@ -106,6 +106,27 @@
 
 可并行起步：`update-cache-identity`、`add-extraction-preflight`、`add-extraction-eval`（先不接核验）、`update-cli-chapter-parity`、`add-batch-cost-guard`、`add-reading-purpose` 的修复部分。
 
+### 第七波提案（2026-12-26，UTC+08:00）
+
+以下均待审批。先做 1–5 的数据和费用保护，再做 6–8 的交互改进，最后评估 9–12 的质量与性能。旧版尚缺的真实评测、设备和云端验收继续按[验收记录](spec-acceptance.md)追踪。
+
+| 顺序 | 提案与范围 | 首要验收点 |
+|---|---|---|
+| 1 | [完整摘要降级保护](../openspec/changes/protect-complete-results/proposal.md) | 覆盖前核对完整度 |
+| 2 | [长章分段断点](../openspec/changes/add-segment-checkpoints/proposal.md) | 分段检查点身份 |
+| 3 | [弱条件写入与目录请求优化](../openspec/changes/update-webdav-compatibility/proposal.md) | 按目标展示写入能力 |
+| 4 | [跨设备队列合并](../openspec/changes/update-batch-queue-merge/proposal.md) | 同轮独立新增 |
+| 5 | [速读与自测付费选择](../openspec/changes/update-study-cost-consent/proposal.md) | 本机偏好迁移 |
+| 6 | [书库处理中心](../openspec/changes/update-library-dashboard/proposal.md) | 状态与可执行入口 |
+| 7 | [专注阅读与原文对照](../openspec/changes/update-reading-focus/proposal.md) | 可退出的专注模式 |
+| 8 | [等待阶段与剩余时间](../openspec/changes/update-processing-visibility/proposal.md) | 分阶段反馈 |
+| 9 | [可选择的章节提炼深度](../openspec/changes/add-adaptive-extraction/proposal.md) | 本机推荐与覆盖 |
+| 10 | [全书论证与跨章去重](../openspec/changes/add-argument-analysis/proposal.md) | 可回查的论证卡 |
+| 11 | [可解释的本机总结质检](../openspec/changes/update-extraction-quality-checks/proposal.md) | 分层提示与复核 |
+| 12 | [大书解析与长结果性能](../openspec/changes/update-large-book-performance/proposal.md) | 浏览器性能基准 |
+
+1 和 3 共用上传路径，先明确完整度，再接服务器能力。2 和 9 共用生成输入，先固定分段身份。4 完成后再接 6 的批量操作。7 与 8 串行修改工作台，11 可先提供 9 和 10 所需的离线对照。12 可提前采集基准。涉及付费的实验须核对剩余预算与费率，提案本身不触发生成。
+
 ### 第六波提案（2026-12-25 探索后新建）
 
 来源：真实浏览器走查（桌面与 390px，模型用替身，零费用）加机制、界面两路代码取证。每条提案写明了证据与未验证项。
