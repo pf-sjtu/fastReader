@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto'
 import { expect, it, vi } from 'vitest'
 import guide from '@/services/prompts/config/rich-blocks-guide.md?raw'
 import type { LocalCacheContext } from '@/services/pipeline/persistence'
+import depthCases from './fixtures/adaptive-extraction.json'
 import snapshot from './fixtures/cache-keys/snapshot.json'
 
 it.each(['lf', 'crlf'] as const)('拆分前后的章节缓存读写键逐字一致（%s 检出）', async (eol) => {
@@ -52,4 +53,15 @@ it.each(['lf', 'crlf'] as const)('拆分前后的章节缓存读写键逐字一�
     Object.assign(actual, { [name]: { readKeys, writeKey: writes.mock.calls[0]?.[0], configFp: cache.configFp } })
   }
   expect(actual).toEqual(snapshot[eol])
+
+  // 历史指南按检出换行原样参与哈希。标准档应保留各自的旧键。
+  const control = await createLocalPipelineCache({ ...base, bookId: 'depth-control', modelId: 'offline' }, store)
+  if (!control) throw new Error('无法构造标准档缓存')
+  for (const ch of depthCases) {
+    for (const input of [ch, { ...ch, extractionDepth: 'standard' as const }]) {
+      reads.mockClear()
+      await control.getChapter('summary', input)
+      expect(reads.mock.calls.map(([key]) => key)).toEqual([ch.key[eol]])
+    }
+  }
 })

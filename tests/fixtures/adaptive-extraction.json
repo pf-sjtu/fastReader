@@ -6,7 +6,7 @@
     "recommended": "deep",
     "fact": "对照实验",
     "output": "对照实验\n\n<!--juhua:meta-->\n{\"oneLine\":\"对照实验\",\"takeaways\":[\"对照实验\"],\"entities\":[],\"terms\":[]}",
-    "key": "frc1:depth-control:summary:chapter-1:ec7608353d729e5ed80672dff68334695c255359"
+    "key": { "lf": "frc1:depth-control:summary:chapter-1:5e17d82bf4b265fba1d3c6c0fbe4f0fad8c3a3d9", "crlf": "frc1:depth-control:summary:chapter-1:ec7608353d729e5ed80672dff68334695c255359" }
   },
   {
     "id": "chapter-2",
@@ -15,7 +15,7 @@
     "recommended": "standard",
     "fact": "南岸工厂",
     "output": "南岸工厂\n\n<!--juhua:meta-->\n{\"oneLine\":\"南岸工厂\",\"takeaways\":[\"南岸工厂\"],\"entities\":[],\"terms\":[]}",
-    "key": "frc1:depth-control:summary:chapter-2:7be8db0a48a06931073c31387aa6824254a0c5ae"
+    "key": { "lf": "frc1:depth-control:summary:chapter-2:61b84e601f42511fce0637b3923aee0ae30ce5ba", "crlf": "frc1:depth-control:summary:chapter-2:7be8db0a48a06931073c31387aa6824254a0c5ae" }
   },
   {
     "id": "chapter-3",
@@ -24,7 +24,7 @@
     "recommended": "standard",
     "fact": "8 人响应",
     "output": "8 人响应\n\n<!--juhua:meta-->\n{\"oneLine\":\"8 人响应\",\"takeaways\":[\"8 人响应\"],\"entities\":[],\"terms\":[]}",
-    "key": "frc1:depth-control:summary:chapter-3:2fcb5ddec3903f50541fa33725e13c3174d2a9f5"
+    "key": { "lf": "frc1:depth-control:summary:chapter-3:b9588df3725e79ecdb67fbe1b9de8523641b5352", "crlf": "frc1:depth-control:summary:chapter-3:2fcb5ddec3903f50541fa33725e13c3174d2a9f5" }
   },
   {
     "id": "chapter-4",
@@ -33,7 +33,7 @@
     "recommended": "standard",
     "fact": "货船",
     "output": "货船\n\n<!--juhua:meta-->\n{\"oneLine\":\"货船\",\"takeaways\":[\"货船\"],\"entities\":[],\"terms\":[]}",
-    "key": "frc1:depth-control:summary:chapter-4:7588d7c0005d02471be37b28a581cd1143f12ae3"
+    "key": { "lf": "frc1:depth-control:summary:chapter-4:734c0c7ec14f1104aefee29d7b9eba42539cd8d7", "crlf": "frc1:depth-control:summary:chapter-4:7588d7c0005d02471be37b28a581cd1143f12ae3" }
   },
   {
     "id": "chapter-5",
@@ -42,7 +42,7 @@
     "recommended": "deep",
     "fact": "matched groups",
     "output": "matched groups\n\n<!--juhua:meta-->\n{\"oneLine\":\"matched groups\",\"takeaways\":[\"matched groups\"],\"entities\":[],\"terms\":[]}",
-    "key": "frc1:depth-control:summary:chapter-5:16ca35804f6df6332729ac480f73a84a7c695915"
+    "key": { "lf": "frc1:depth-control:summary:chapter-5:6a55f88fa6b782ba0b820c6443bc978e888fb01a", "crlf": "frc1:depth-control:summary:chapter-5:16ca35804f6df6332729ac480f73a84a7c695915" }
   },
   {
     "id": "chapter-6",
@@ -51,7 +51,7 @@
     "recommended": "standard",
     "fact": "bus services",
     "output": "bus services\n\n<!--juhua:meta-->\n{\"oneLine\":\"bus services\",\"takeaways\":[\"bus services\"],\"entities\":[],\"terms\":[]}",
-    "key": "frc1:depth-control:summary:chapter-6:4171f324b5404d1caa1d84aa7689edc52f1e09d6"
+    "key": { "lf": "frc1:depth-control:summary:chapter-6:201201c65aafbb86f8366855e162e470582e8fc7", "crlf": "frc1:depth-control:summary:chapter-6:4171f324b5404d1caa1d84aa7689edc52f1e09d6" }
   },
   {
     "id": "chapter-7",
@@ -60,7 +60,7 @@
     "recommended": "brief",
     "fact": "abbreviations",
     "output": "abbreviations\n\n<!--juhua:meta-->\n{\"oneLine\":\"abbreviations\",\"takeaways\":[\"abbreviations\"],\"entities\":[],\"terms\":[]}",
-    "key": "frc1:depth-control:summary:chapter-7:1de13d5981349b3f9b7395bfb2f7b0d35153dec7"
+    "key": { "lf": "frc1:depth-control:summary:chapter-7:705668072b469ea6c14b6a79a586d867b4d623e4", "crlf": "frc1:depth-control:summary:chapter-7:1de13d5981349b3f9b7395bfb2f7b0d35153dec7" }
   },
   {
     "id": "chapter-8",
@@ -69,6 +69,6 @@
     "recommended": "standard",
     "fact": "school",
     "output": "school\n\n<!--juhua:meta-->\n{\"oneLine\":\"school\",\"takeaways\":[\"school\"],\"entities\":[],\"terms\":[]}",
-    "key": "frc1:depth-control:summary:chapter-8:99015be5a868ce060643a6e74fc11874abeee3f5"
+    "key": { "lf": "frc1:depth-control:summary:chapter-8:99dc2c799fa25c94cd6b0f04ef1cd74131617014", "crlf": "frc1:depth-control:summary:chapter-8:99015be5a868ce060643a6e74fc11874abeee3f5" }
   }
 ]

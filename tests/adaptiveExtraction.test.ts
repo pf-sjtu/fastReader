@@ -31,19 +31,13 @@ const mixed = chapters.map((c, i) => i === 1 ? { ...c, extractionDepth: 'deep' a
 const id = chapters[1].id
 const aiFor = (summarizeChapter: PipelineAI['summarizeChapter']) => ({ summarizeChapter }) as PipelineAI
 
-it('冻结八个旧键与离线输出，跨语言判断核心章、案例、含数字附录、普通附录和歧义标题', async () => {
-  const keys: string[] = []
-  const cache = await createLocalPipelineCache(base, {
-    get: async key => { keys.push(key); return null }, set: async () => true, deleteByPrefix: async () => 0,
-  })
+it('冻结离线输出，跨语言判断核心章、案例、含数字附录、普通附录和歧义标题', () => {
   for (const ch of cases) {
-    await cache!.getChapter('summary', { ...ch, extractionDepth: 'standard' })
     expect(recommendDepth(ch).depth).toBe(ch.recommended)
     const result = splitChapterMeta(ch.output)
     expect(result.text).toContain(ch.fact)
     expect(result.meta?.takeaways).toContain(ch.fact)
   }
-  expect(keys).toEqual(cases.map(c => c.key))
   expect(recommendDepth({ ...cases[0], depth: 3 }).depth).toBe('standard')
   expect(recommendDepth(cases[2]).reason).toBe('data')
 })
