@@ -6,6 +6,7 @@
  * 早期写在结果缓存里的标记（`frc1:<bookId>:extraction`）仍兼容读取。
  */
 import { createStore, get, set } from 'idb-keyval'
+import { paidWrite } from '../localData/status'
 import { cacheService as defaultStore, type CacheService } from '@/services/cacheService'
 import { bookPrefix, legacyBookIdsOf } from '@/services/pipeline/cacheKeys'
 import { asExtractionVersion, type ExtractionVersion, type VersionEvidence } from './version'
@@ -24,7 +25,7 @@ const markStore = () => (kv ??= createStore('juhua-extraction', 'marks'))
 export const idbMarkBackend: MarkBackend = {
   load: async (bookId) => (await get<{ version?: unknown }>(bookId, markStore()))?.version,
   save: async (bookId, version) => {
-    await set(bookId, { version, at: Date.now() }, markStore())
+    await paidWrite('extraction:' + bookId, () => set(bookId, { version, at: Date.now() }, markStore()))
   },
 }
 

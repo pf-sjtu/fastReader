@@ -81,8 +81,8 @@ def test_bad_blocks_repaired_once_across_chapters_and_prose_unchanged(tmp_path):
     # 修好的写回断点（重跑不会重修）
     key = cp.key("甲", "原文" * 3000)
     assert "JSON 无法解析" not in cp.get(key)["summary"] and GOOD_GENUI in cp.get(key)["summary"]
-    # 修复的 token 计入
-    assert outcomes[0].input_tokens == 10 + 7 and outcomes[0].output_tokens == 20 + 3
+    # 修复独立计入本轮，不能污染第一章历史用量
+    assert (outcomes[0].input_tokens, outcomes[0].output_tokens) == (10, 20)
 
 
 def test_unrepairable_block_is_dropped_not_kept(tmp_path):

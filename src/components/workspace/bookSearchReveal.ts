@@ -5,7 +5,7 @@
  */
 import { foldForSearch } from '@/services/search/fold'
 import type { SearchHit } from '@/services/search/search'
-import { CHAPTER_SUMMARY_ID_PREFIX, flashElement, scrollContainerToElement, waitForElement } from '@/utils/scrollTo'
+import { scrollBehavior, CHAPTER_SUMMARY_ID_PREFIX, flashElement, scrollContainerToElement, waitForElement } from '@/utils/scrollTo'
 
 export const HIGHLIGHT_NAME = 'book-search'
 const HIGHLIGHT_MS = 2600
@@ -109,7 +109,7 @@ export async function revealNoteCard(noteId: string): Promise<boolean> {
   const sel = `[data-note-card="${noteId.replace(/"/g, '\\"')}"]`
   const card = await waitForElement(() => document.querySelector<HTMLElement>(sel))
   if (!card) return false
-  card.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  card.scrollIntoView({ block: 'center', behavior: scrollBehavior() })
   clearFlash?.()
   clearFlash = flashElement(card)
   return true

@@ -1,6 +1,7 @@
+// @vitest-environment node
 /**
  * PDF 提取版本 2（update-pdf-extraction-quality）：夹具 tests/fixtures/pdf-extraction/cases.json
- * 走真实的 PdfProcessor.extractChapters（伪造的 pdf.js 文档，见 tests/helpers/pdfFixture.ts）；
+ * 同一套期望分别验证确定性文本项和真实 pdf.js 从 PDF 字节读出的文本项；
  * 另锁死版本 1（缺省）仍是「文本项空格拼接 + 整页切章」的旧输出。
  */
 import { describe, expect, it, vi } from 'vitest'
@@ -10,17 +11,40 @@ vi.mock('../../src/lib/logger', () => ({ logger: { debug: vi.fn(), info: vi.fn()
 
 import fixtures from '../fixtures/pdf-extraction/cases.json'
 import { PdfProcessor, type ChapterData } from '../../src/services/pdfProcessor'
-import { fakePdfDocument, fixturePages, type PdfFixtureCase } from '../helpers/pdfFixture'
+import { fakePdfDocument, fixturePages, fixturePdfBytes, type PdfFixtureCase } from '../helpers/pdfFixture'
 import { joinLines } from '../../src/services/pdf/paragraphs'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 
 const file = new File(['x'], 'fixture.pdf', { type: 'application/pdf' })
 const cases = fixtures.cases as unknown as Array<PdfFixtureCase & { expect: Record<string, unknown> }>
 
-async function extract(c: PdfFixtureCase, version?: 1 | 2): Promise<ChapterData[]> {
+async function openFixture(c: PdfFixtureCase) {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  return pdfjs.getDocument({ data: fixturePdfBytes(c), useSystemFonts: false, verbosity: 0 }).promise
+}
+
+it('无嵌入字形的 Type0 中文按 ToUnicode 解码，宽度和基线保持', async () => {
+  const doc = await openFixture(cases.find(c => c.name === 'cjk-line')!)
+  try {
+    const { items } = await (await doc.getPage(1)).getTextContent()
+    const text = items.filter(i => 'str' in i)
+    const expected = '这是一行被拆成五个文本项的中文句子'
+    expect(text.map(i => i.str).join('')).toBe(expected)
+    expect(text.reduce((w, i) => w + i.width, 0)).toBeCloseTo(expected.length * 10)
+    expect(text[0].transform.slice(4)).toEqual([72, 700])
+  } finally {
+    await doc.destroy()
+  }
+})
+
+async function extract(c: PdfFixtureCase, version?: 1 | 2, real = false): Promise<ChapterData[]> {
   const mode = c.mode ?? 'normal'
-  const doc = fakePdfDocument(c) as unknown as PDFDocumentProxy
-  return new PdfProcessor().extractChapters(file, mode === 'smart', false, 0, 'auto', mode, 1, doc, version ? { extractionVersion: version } : undefined)
+  const doc = (real ? await openFixture(c) : fakePdfDocument(c)) as unknown as PDFDocumentProxy
+  try {
+    return await new PdfProcessor().extractChapters(file, mode === 'smart', false, 0, 'auto', mode, 1, doc, version ? { extractionVersion: version } : undefined)
+  } finally {
+    await doc.destroy()
+  }
 }
 
 interface ChapterExpect {
@@ -32,10 +56,10 @@ interface ChapterExpect {
   endPage?: number
 }
 
-describe('PDF 提取版本 2：夹具', () => {
+describe.each([false, true])('PDF 提取版本 2：真实 PDF = %s', (real) => {
   for (const c of cases) {
     it(c.name, async () => {
-      const chapters = await extract(c, 2)
+      const chapters = await extract(c, 2, real)
       const e = c.expect as {
         text?: string
         paragraphs?: number
@@ -83,7 +107,7 @@ describe('PDF 提取版本 2：夹具', () => {
 
   it('中文段落里没有被插进半角空格', async () => {
     const c = cases.find((x) => x.name === 'indent-paragraphs')!
-    const [ch] = await extract(c, 2)
+    const [ch] = await extract(c, 2, real)
     expect(ch.content).not.toMatch(/[一-鿿] [一-鿿]/)
   })
 })

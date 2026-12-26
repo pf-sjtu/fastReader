@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { TimelineNavigation } from '@/components/TimelineNavigation'
+import { RegenerationDialogs } from '@/components/regeneration/RegenerationDialogs'
 import type { BookProcessing } from './types'
 
 // 重型面板懒加载，降低首屏解析体积
@@ -68,6 +69,7 @@ export function ClassicResults({
                 </Card>
               }
             >
+              {bookSummary && <RegenerationDialogs regen={book.regen} bookSummary={bookSummary} />}
               <ResultsSection
                 processingMode={processingMode}
                 bookSummary={bookSummary}
@@ -80,7 +82,9 @@ export function ClassicResults({
                 onReadChapter={onReadChapter}
                 onDownloadAllMarkdown={onDownloadAllMarkdown}
                 onDownloadMindMap={onDownloadMindMap}
-                onRegenerateKeyCharts={book.regenerateKeyCharts}
+                onRegenerateKeyCharts={() => book.regen.requestStep('charts')}
+                onRetryStep={book.regen.requestStep}
+                stepRunning={book.stepRunning}
                 chartsGenerating={book.chartsGenerating}
                 totalChapters={book.selectedChapters.size}
               />

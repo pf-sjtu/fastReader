@@ -7,6 +7,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { usableSummaryChapters } from '@/utils/chapterResults'
 import { useTranslation } from 'react-i18next'
+import { useDrawerHistory } from '@/hooks/useDrawerHistory'
+import { addressChapter } from '@/lib/appLocation'
 import { useViewportWidth } from '@/hooks/useViewportWidth'
 import { isCompactWidth } from './columns'
 import { useShallow } from 'zustand/react/shallow'
@@ -158,22 +160,23 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     void useNotesStore.getState().bind(notesKey)
   }, [notesKey])
   const [showTop, setShowTop] = useState(false)
-  const [navOpen, setNavOpen] = useState(false)
-  const [dockSheetOpen, setDockSheetOpen] = useState(false)
+  const [navOpen, setNavOpen] = useDrawerHistory('chapters')
+  const [dockSheetOpen, setDockSheetOpen] = useDrawerHistory('companion')
   // 图谱、时间线与事件跳转都会递增 jumpNonce，同一页签再次跳转也要打开抽屉。
   useEffect(() => {
     if (!compact) return
     return useReadingFocusStore.subscribe((next, prev) => {
       if (next.jumpNonce !== prev.jumpNonce) setDockSheetOpen(true)
     })
-  }, [compact])
+  }, [compact, setDockSheetOpen])
 
   // 进来先有东西可读：章节卡是外部受控的，从历史/云缓存打开时 expandedChapters 为空，
   // 26 章全是只有标题的空壳。每本书自动展开第一个有可用总结的章节（只做一次，之后听用户的）
   const autoExpandedFor = useRef<string | null>(null)
   useEffect(() => {
     if (autoExpandedFor.current === bookSummary.title || expandedChapters.size > 0) return
-    const first = usableSummaryChapters(bookSummary.chapters)[0]
+    const target = addressChapter(bookSummary.chapters)
+    const first = bookSummary.chapters.find(c => c.id === target) ?? usableSummaryChapters(bookSummary.chapters)[0]
     if (!first) return
     autoExpandedFor.current = bookSummary.title
     onChapterExpandChange(first.id, true)
@@ -199,7 +202,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
   }, [processing, chapters, extractedChapters, processedById])
   const processedCount = useMemo(() => navChapters.filter((c) => c.processed).length, [navChapters])
 
-  const { textIndex, displaySummary, viewingIndex, handleNavClick, expandChapter, mergedCharts, link, regenExtras, regenCtx, stale } =
+  const { textIndex, displaySummary, viewingIndex, handleNavClick, expandChapter, showIndexedChapter, mergedCharts, link, regenExtras, regenCtx, stale } =
     useWorkspaceContent({
       t, bookSummary, processing, skipAutoStudy, trace, bodyEl, chapterIds,
       currentViewingChapter, onViewingChapterChange, setShowTop, onNavigateChapter,
@@ -213,7 +216,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     setCompanionOpen(true)
     // 紧凑布局里对照栏是抽屉，不打开的话点「读原文」没有任何反馈
     if (narrow) setDockSheetOpen(true)
-  }, [sourceKey, isMobile, narrow, setCompanionTab, setCompanionOpen])
+  }, [sourceKey, isMobile, narrow, setCompanionTab, setCompanionOpen, setDockSheetOpen])
 
   // 快捷键 \：专注模式（只留正文）
   useEffect(() => {
@@ -237,7 +240,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
       setCompanionOpen(true)
       if (compact) setDockSheetOpen(true)
     },
-    [setCompanionTab, setCompanionOpen, compact]
+    [setCompanionTab, setCompanionOpen, compact, setDockSheetOpen]
   )
   const openNotes = useCallback(() => openTab('notes'), [openTab])
   // 选区「问 AI / 解释」（总结正文与原文页签）：带着选区打开问书页签，不发送
@@ -267,6 +270,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     currentChapterId: currentViewingChapter,
     navigateChapter: handleNavClick,
     expandChapter,
+    showIndexedChapter,
     tabs,
     activeTab: companionTab,
     openTab,
@@ -278,11 +282,11 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
 
   const body = (
     <RegenContext.Provider value={regenCtx}>
-      {/* 顶部一行：左边是三阶段导航与处理进度，右边是字号 / MD / 学习包 / 上传云端。
+      {/* 顶部一行：左侧导航，右侧搜索、导出、字号与更多。
           原来这些挤在结果卡头部，正文列一窄就被截断（书名、作者都显示不全）。
           「全文 / 要点 / 一句话」只留在右侧速读面板——两处控制的是同一个全局档位，重复摆没有意义 */}
       <div className="@container mb-2">
-        <div className="flex min-w-0 items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           {topNav}
           <ResultActions
             processingMode="summary"
@@ -290,12 +294,12 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
             file={file}
             onDownloadAllMarkdown={onDownloadAllMarkdown}
             className="ml-auto"
-            workspaceStatus={processing ? null : topStatus ?? null}
+            commands={commandLayer}
           />
         </div>
       </div>
       {/* 处理进度单独一条（紧凑单行）：和导航、操作区挤在一行会把操作区顶到第二行 */}
-      {processing && topStatus && <div className="mb-2">{topStatus}</div>}
+      {topStatus && <div className="mb-2 empty:hidden">{topStatus}</div>}
       {regen && <RegenerationBar regen={regen} processing={processing} chartsGenerating={chartsGenerating}
         onGenerateCharts={bookSummary.charts ? undefined : onRegenerateKeyCharts} />}
       {regen && <RegenerationDialogs regen={regen} bookSummary={bookSummary} />}

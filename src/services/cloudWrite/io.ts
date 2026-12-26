@@ -58,7 +58,12 @@ export function fixedIO(target = targetKey()): WritebackIO {
     }
   }
 }
-export interface Start { io: WritebackIO; path: string; base: ReadResult }
+export interface Start { io: WritebackIO; path: string; base: ReadResult; confirmedSource?: string }
+
+export async function startMaps(name: string, io = fixedIO()): Promise<Start> {
+  const path = cloudCacheService.getMindMapManifestPath(name, io.target)
+  return { io, path, base: await io.read(path) }
+}
 
 export async function startSummary(name: string, io = fixedIO()): Promise<Start> {
   const path = mdPath(name, io)

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { confirmAction } from '@/lib/confirmAction'
 import { Button } from './ui/button'
 import { clearPending, listPending, onPendingChanged, type Pending } from '@/services/cloudWrite/pending'
 import { retryUpload, delivered } from '@/services/cloudWrite/upload'
@@ -65,8 +66,13 @@ export function PendingUploads() {
         <Button size="sm" variant="outline" disabled={busy} onClick={() => void retry(job)}>
           {t(elsewhere ? 'cloudWrite.mergeHere' : 'cloudWrite.upload')}
         </Button>}
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
-        if (window.confirm(t('cloudWrite.remove'))) void clearPending(job.id)
+      <Button size="sm" variant="ghost" disabled={busy} onClick={async () => {
+        const action = t('actions.deletePending')
+        if (!await confirmAction({ title: action, action, description: [job.name, folder, t('cloudWrite.remove')].join('\n') })) return
+        setBusy(true)
+        try { await clearPending(job.id) }
+        catch { toast.error(t('actions.deleteFailed')) }
+        finally { setBusy(false) }
       }}>{t('common.delete')}</Button>
     </div>
   })}</>

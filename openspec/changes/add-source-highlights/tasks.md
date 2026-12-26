@@ -13,7 +13,7 @@
 ## 3. 原文划线的呈现
 
 - [x] 3.1 原文内容重建后，按 `createNoteResolver(原文章纯文本)` 解析该章原文笔记，经 `add-source-locator` 的块映射用 DOM API 包裹 `mark.note-mark`（EPUB；实现上对已渲染 DOM 的折叠文本跑同一个解析器，jsdom 单测验证，未在真浏览器实测）
-- [ ] 3.2 Shadow root 内的 `.note-mark` 样式引用宿主语义 token 变量，不写死颜色；PDF 文本层上复用 `add-pdf-text-layer` 的页内高亮（样式与 PDF 画线代码都已做：`paintSourceNotes` 直接包在文本层文字上；jsdom 验证，需浏览器实测高亮与 pdf.js 文本层的对齐）
+- [x] 3.2 Shadow root 内的 `.note-mark` 样式引用宿主语义 token 变量，不写死颜色；PDF 文本层上复用 `add-pdf-text-layer` 的页内高亮
 
 ## 4. 笔记页签、导出与学习包
 
@@ -30,6 +30,6 @@
 
 ## 6. 收尾
 
-- [ ] 6.1 `pnpm test` 与 `pnpm build` 通过
-- [ ] 6.2 390px 下检查原文面板的工具条不溢出视口、笔记页签的「原文」标注不挤压正文
+- [x] 6.1 `pnpm test` 与 `pnpm build` 通过
+- [x] 6.2 390px 下检查原文面板的工具条不溢出视口、笔记页签的「原文」标注不挤压正文
 - [x] 6.3 更新项目 `AGENTS.md` 的「笔记划线高亮」段落与 `docs/artifact-store.md`（所在面、按需 v3 的原因）

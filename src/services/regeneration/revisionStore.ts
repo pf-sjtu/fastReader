@@ -12,6 +12,7 @@
  * 本文件是纯函数 + 可替换的存储后端。
  */
 import { createStore, get, set } from 'idb-keyval'
+import { paidWrite } from '../localData/status'
 import type { ChapterProvenance } from '@/types/book'
 import { chapterHash } from '@/services/source/chapterHash'
 import type { PinLookup } from '@/services/pipeline/persistence'
@@ -211,7 +212,7 @@ export const idbRevisionBackend: RevisionBackend = {
     return raw == null ? null : sanitizeRevisionBook(raw)
   },
   save: async (bookKey, book) => {
-    await set(bookKey, book, store())
+    await paidWrite('revision:' + bookKey, () => set(bookKey, book, store()))
   },
 }
 

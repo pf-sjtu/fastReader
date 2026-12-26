@@ -6,6 +6,7 @@ import { useStudyStore, studyDeps } from '@/study/studyStore'
 import { emptyStudyData, studyKeyOf, type StudyBackend } from '@/study/persistence'
 import type { Quiz, StudyKit } from '@/study/schema'
 import { AskPanel } from '@/components/study/AskPanel'
+import { ActionDialogs } from '@/components/ActionDialogs'
 import { DepthSwitch } from '@/components/study/DepthSwitch'
 import { QuizPanel } from '@/components/study/QuizPanel'
 import { StudyKitPanel } from '@/components/study/StudyKitPanel'
@@ -283,14 +284,20 @@ describe('AskPanel', () => {
     expect((mounted.container.querySelector('button[aria-label="发送"]') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('失败显示错误；清空对话', async () => {
+  it('失败显示错误，清空对话后可以撤销并保留新问题', async () => {
     ai.askBook.mockRejectedValue(new Error('网络错误'))
-    mounted = mount(<AskPanel bookSummary={book} onJumpChapter={() => {}} />)
+    mounted = mount(<><AskPanel bookSummary={book} onJumpChapter={() => {}} /><ActionDialogs /></>)
     key(type('问'), 'Enter')
     await flush()
     expect(mounted.container.textContent).toContain('失败：网络错误')
     click(btn('清空'))
     expect(useStudyStore.getState().chat).toEqual([])
+    ai.askBook.mockResolvedValue('新回答')
+    key(type('新问题'), 'Enter')
+    await flush()
+    click(btn('撤销'))
+    expect(useStudyStore.getState().chat.map(turn => turn.question)).toEqual(['问', '新问题'])
+    expect(ai.askBook).toHaveBeenCalledTimes(2)
   })
 })
 

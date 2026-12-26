@@ -23,8 +23,10 @@
 
 ## OpenSpec 进度
 
+2026-12-26（UTC+08:00）更新。第六波 15 项已接入。旧规格补测了批量 PDF 逐页检查、扫描件多模态转写、文档导入、书库刷新与续跑、原文选区及工作台窄屏交互。[验收记录](spec-acceptance.md) 列出证据与未核项目。下方按日期保留历史快照。
+
 - 2026-12-06 归档 6 个 change，`openspec/specs/` 由 14 个 capability 增至 37 个。归档前逐条对照代码核实约 130 条需求，订正近 50 处与实现不符的描述，未实现的需求移入下表；归档后又经独立复核抽查约 50 条，再订正 6 处。
-- 在途 31 个 change。2026-12-06 已实现（代码 + 单测，均**未做浏览器实测**，故未归档）：
+- 当时在途 31 个 change。2026-12-06 已实现（代码 + 单测，均**未做浏览器实测**，故未归档）：
   - 第一波：`update-cache-identity`、`update-cli-chapter-parity`、`add-batch-cost-guard`、`add-source-locator`（缺 PDF 按页定位）；
   - 第二波：`add-extraction-preflight`（批量 PDF 未接逐页报告）、`add-summary-traceback`、`add-reading-purpose`（预设措辞待 `add-extraction-eval` 真模型复测，需付费）；
   - 第三波：`add-chapter-regeneration`、`update-pdf-extraction-quality`、`update-extraction-fidelity`、`update-ask-book-grounding`、`update-security-hardening`（全部）、`add-usage-insights`、`update-batch-plain-text`、`add-extraction-eval`（框架；首轮基线需真模型、需批准）。
@@ -111,22 +113,22 @@
 | 优先级 | change | 解决什么 | 依赖 |
 |---|---|---|---|
 | **P0** | `add-failure-path-safety` | 已实施 · 有失败章时整页崩溃；失败不说原因；密钥失效仍继续派发 | 无，第 1 组是缺陷修复，可先行 |
-| **P0** | `update-compact-workspace-actions` | 手机上点「批注」「问 AI」没有反应；搜索没有按钮；热区过小 | 无，第 1 组是缺陷修复，可先行 |
+| **P0** | `update-compact-workspace-actions` | 已实施 · 手机上点「批注」「问 AI」没有反应；搜索没有按钮；热区过小 | 无，第 1 组是缺陷修复，可先行 |
 | **P0** | `update-cloud-write-consistency` | 已接入条件提交、旁路指纹校验、目标固定与本机待传，待归档 | chapter-regeneration、cache-identity 先归档 |
 | P1 | `update-run-budget-and-estimate` | 已实施 · 单书费用上限；预估计入重复提示词并扣除缓存；补跑清零已花费用 | 第 1 组是缺陷修复，可先行；上限部分用 failure-path-safety、run-config-snapshot |
 | P1 | `update-run-config-snapshot` | 已实施 · 处理或排队期间改模型、提示词、上游地址造成混用与误发 | 无 |
 | P1 | `add-run-recovery` | 已实施 · 处理中刷新后继续；断网暂停；离开确认与通知 | failure-path-safety、run-config-snapshot |
-| P1 | `update-run-setup-flow` | 主按钮与预估常驻；缺前提时直达设置；新用户默认总结 | 预估内容用 run-budget-and-estimate |
-| P1 | `add-view-navigation` | 后退离开应用；刷新丢失位置；书库筛选清空 | 无 |
-| P1 | `update-destructive-actions` | 一键清掉付费结果与手写笔记；原生确认框 | 无 |
-| P1 | `add-local-data-safety` | 本机写失败无提示；笔记等没有整体备份 | 无 |
-| P1 | `update-source-file-identity` | 同名不同书误读、误跳过、互相覆盖（只拦截与询问，不自动另存） | cloud-write-consistency；batch-plain-text 先归档；批准前先统计规模 |
-| P2 | `update-workspace-status-feedback` | 当前步骤、页签文字、导出分组、无障碍 | 无 |
-| P2 | `update-pdf-page-rendering` | PDF 先画完整章才显示 | pdf-text-layer |
-| P2 | `update-cli-run-accounting` | CLI 续跑把旧用量算进本轮 | 无 |
-| P2 待拍板 | `add-step-model-choice` | 重做综述或图表时临时选模型 | chapter-regeneration |
+| P1 | `update-run-setup-flow` | 已实施 · 主按钮与预估常驻；缺前提时直达设置；新用户默认总结 | 预估内容用 run-budget-and-estimate |
+| P1 | `add-view-navigation` | 已实施 · 后退离开应用；刷新丢失位置；书库筛选清空 | 无 |
+| P1 | `update-destructive-actions` | 已实施 · 一键清掉付费结果与手写笔记；原生确认框 | 无 |
+| P1 | `add-local-data-safety` | 已实施 · 本机写失败无提示；笔记等没有整体备份 | 无 |
+| P1 | `update-source-file-identity` | 已实施 · 同名不同书误读、误跳过、互相覆盖（只拦截与询问，不自动另存） | cloud-write-consistency；batch-plain-text 先归档；实际书库同名规模待核 |
+| P2 | `update-workspace-status-feedback` | 已实施 · 当前步骤、页签文字、导出分组、无障碍 | 无 |
+| P2 | `update-pdf-page-rendering` | 已实施 · PDF 先画完整章才显示 | pdf-text-layer |
+| P2 | `update-cli-run-accounting` | 已实施 · CLI 续跑把旧用量算进本轮 | 无 |
+| P2 | `add-step-model-choice` | 已实施 · 重做综述或图表时临时选模型 | chapter-regeneration |
 
-运行相关四项已实施，待归档。单书入口由 `useProcessingRun.ts` 组织，网络恢复与额度控制在 `singleRun.ts`，本机恢复记录与跨标签页互斥在 `runRecovery/`。
+第六波实现与验收分开记录，详见[验收记录](spec-acceptance.md)。单书入口由 `useProcessingRun.ts` 组织，网络恢复与额度控制在 `singleRun.ts`，本机恢复记录与跨标签页互斥在 `runRecovery/`。
 
 ### 实施时要串行的地方
 
@@ -184,21 +186,17 @@
 29. 局部更新（单章或单步）刚保存的待传副本，在转到同步目录后发现目标没有结果或没有强 ETag 时，会留下一条不会自动上传的副本（不丢数据，可在 WebDAV 设置的待传列表删除）。见 `src/services/regeneration/cloudWriteback.ts` 的 `attemptLocal`，第三轮审计 S2。
 30. 长章分段途中达单书上限，提高上限后已付费的分段会重发（费用计入额度、不绕上限，界面暂无提示）。终审建议 7。
 31. 单书设限或停派后的部分结果在带强 ETag 条件写时可能覆盖云端已有完整摘要（HEAD 既有行为，引入单书上限后更常见；后续可在「就此结束」且云端原为完整时加确认）。终审建议 9。
-32. 补齐链路边缘体验：用章节卡「重新生成」补齐最后一章时不自动清理 `stopReason` / `runRecordId`；提示条「生成关键图表」点击即发请求、未弹预估确认；含「已跳过」章手动上传未写 `isPartial: true`；云端旧结果章数多于本次选章时，补跑条仍把未选章计入失败数（HEAD 既有行为）。终审与复审建议。
+32. 补齐链路边缘体验：用章节卡「重新生成」补齐最后一章时不自动清理 `stopReason` / `runRecordId`；含「已跳过」章手动上传未写 `isPartial: true`；云端旧结果章数多于本次选章时，补跑条仍把未选章计入失败数（HEAD 既有行为）。终审与复审建议。
 
 第 25、26 条是小修，可直接处理。
 
 第 3、4、6、13–16、18、21 条没有归属的 change，都是小修，可作为普通缺陷直接处理。
 
-## 待你拍板
+## 待定产品选择
 
 - **速读与自测的「自动补齐」默认开启**：打开一本还没有速读或自测的书会自动调用模型产生费用（可在界面关闭）。是否改为默认关闭。
 - **提炼结果的自由编辑**：目前只规划了「带一句指示的单章重写」与「阅读目的预设」。
-- **`add-cross-book-study` 的范围**：撰写与复核都认为只有多书对比值得做；跨书问答与单书问书高度重叠，且材料是「总结的总结」。
-- **`add-library-collections`**：书单与标签是否只做标签。
-- **`add-scanned-pdf-ocr`**：要改四个模型接入并扩展目录元数据。若扫描书很少，「提示先在外部识别再导入」可能就够。
-- **`add-review-scheduling`**：学习闭环未被选为优先方向，是否保留。
-- **分步模型**：已提案 `add-step-model-choice`（只在重做综述或图表时临时选模型）；常驻的书级模型设置未立项。
+- **分步模型** 已支持重做章节关联、全书综述或图表时临时选择。常驻的书级模型设置未立项。
 - **Readwise 导出**：未立项。
 
 ## 不建议做

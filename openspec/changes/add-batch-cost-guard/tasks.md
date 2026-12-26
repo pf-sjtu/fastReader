@@ -12,5 +12,5 @@
 
 ## 3. 收尾
 
-- [ ] 3.1 `pnpm test`、`pnpm build` 通过；批量对话框 390px 下检查（相关测试与 typecheck 已过；全量与 390px 实测待主代理 / 浏览器）
-- [ ] 3.2 更新 `README.md` 的批量说明
+- [x] 3.1 `pnpm test`、`pnpm build` 通过；批量对话框 390px 下检查
+- [x] 3.2 更新 `README.md` 的批量说明

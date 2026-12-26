@@ -40,7 +40,8 @@ describe('10.2 目录条目：可读、不无提示截断', () => {
     const btn = Array.from(m.container.querySelectorAll<HTMLButtonElement>('button[title]')).find((b) => b.title.includes('镜像世界'))!
     expect(btn.textContent).toBe('01 镜像世界—— 下一代互联网的崛起')
     const weak = btn.querySelector('span')!
-    expect(weak.className).toContain('opacity-60')
+    expect(weak.className).toContain('text-muted-foreground')
+    expect(weak.className).not.toMatch(/opacity-/)
     expect(weak.textContent).toBe('—— 下一代互联网的崛起')
   })
 

@@ -8,11 +8,8 @@ import { toast } from 'sonner'
 import { webdavService } from '@/services/webdavService'
 import { useConfigStore } from '@/stores/configStore'
 import type { BookMindMap, BookSummary } from '@/types/book'
-import { clearChapterResult } from '@/utils/chapterResults'
+import { useCacheClearing } from './useCacheClearing'
 import { createGenerationCounter } from '@/utils/runGuard'
-import { logger } from '@/lib/logger'
-import type { CacheKind } from '@/services/pipeline/cacheKeys'
-import { clearBookEntries, clearChapterEntries, clearKindEntries } from '@/services/pipeline/persistence'
 import { useBookFile } from './useBookFile'
 import { useKeyCharts } from './useKeyCharts'
 import { useBookSteps } from './useBookSteps'
@@ -30,20 +27,6 @@ import { useRunRecoveryResume } from './useRunRecoveryResume'
 // 类型已迁到 src/types/book.ts，这里保留导出兼容既有引用
 export type { Chapter, BookSummary, BookMindMap, ProcessingMode } from '@/types/book'
 export type { RightPanelContent } from './useReaderPanel'
-
-type SpecificCacheType =
-  | 'connections'
-  | 'overall_summary'
-  | 'key_charts'
-  | 'combined_mindmap'
-  | 'merged_mindmap'
-  | 'selected_chapters'
-
-
-/** 本地缓存清除失败只记日志（UI 状态已清） */
-function runClear(task: Promise<unknown>) {
-  void task.catch((e) => logger.warn('[useBookProcessing] 清除本地缓存失败:', e))
-}
 
 export function useBookProcessing() {
   const { t } = useTranslation()
@@ -77,19 +60,20 @@ export function useBookProcessing() {
   /** 云端键候选：显式 > 本地文件名 > 云端/历史键 > 元数据文件名 */
   const resolveUploadKey = useCallback(
     (explicit?: string | null): string | null => {
+      if (!file) return null
       for (const c of [explicit, file?.name, cloudCacheKeyRef.current, cloud.metadata?.fileName]) {
         if (typeof c === 'string' && c.trim()) return c.trim()
       }
       return null
     },
-    [file?.name, cloud.metadata?.fileName, cloudCacheKeyRef]
+    [file, cloud.metadata?.fileName, cloudCacheKeyRef]
   )
   const onUploadKey = useCallback((key: string) => {
     cloudCacheKeyRef.current = key
   }, [cloudCacheKeyRef])
 
-  const charts = useKeyCharts({ generationRef, bookSummary, setBookSummary, resolveUploadKey, onUploadKey })
-  const steps = useBookSteps({ generationRef, bookSummary, setBookSummary, resolveUploadKey })
+  const charts = useKeyCharts({ file, generationRef, bookSummary, setBookSummary, resolveUploadKey, onUploadKey })
+  const steps = useBookSteps({ file, generationRef, bookSummary, setBookSummary, resolveUploadKey })
 
   const { resetPanel, setExpandedChapters, setCurrentViewingChapterSummary } = reader
   const clearResults = useCallback(() => {
@@ -117,6 +101,10 @@ export function useBookProcessing() {
 
   // 单章重生成 / 回退 / 只补跑失败章 / 书级步骤确认
   const regen = useChapterRegeneration({
+    file,
+    stepRunning: steps.stepRunning,
+    chartsGenerating: charts.chartsGenerating,
+    regenerateKeyCharts: charts.regenerateKeyCharts,
     generationRef,
     bookSummary,
     setBookSummary,
@@ -158,7 +146,10 @@ export function useBookProcessing() {
       resetState()
       const generation = generationRef.current.current
       setFile(selectedFile, opts?.dav)
-      await checkCloudCache(selectedFile.name)
+      if (await checkCloudCache(selectedFile) === 'cancelled') {
+        if (generationRef.current.isCurrent(generation)) resetState()
+        return
+      }
       if (!generationRef.current.isCurrent(generation)) return
       await extractChapters(selectedFile, undefined, Boolean(opts?.cacheOnlyToc))
     },
@@ -217,77 +208,10 @@ export function useBookProcessing() {
   }, [webdavEnabled, t, setIsWebDAVBrowserOpen])
 
   const { loadFromCloudCache, loadCloudCacheByFileName, loadFromHistoryRecord, loadFromHistoryWithSource } =
-    useBookCloudResults({ book, generationRef, resetState, setBookSummary, fetchSource, t })
-  const { setCloud } = book
-
-  const cacheFileNames = useCallback(
-    () => [file?.name, cloudCacheKeyRef.current, cloud.metadata?.fileName],
-    [file?.name, cloudCacheKeyRef, cloud.metadata?.fileName]
-  )
-
-  const regenUnpin = regen.unpin
-  // 清除章节缓存：只删该章（按新键前缀），只重置该章状态
-  const clearChapterCache = useCallback(
-    (chapterId: string) => {
-      runClear(getBookId().then((id) => clearChapterEntries(id, 'summary', chapterId)))
-      // 清掉的章也取消钉选：否则下次整书重跑仍会拿回用户采用过的那版
-      regenUnpin(chapterId)
-      setBookSummary((prev) => (prev ? clearChapterResult(prev, chapterId, 'summary') : prev))
-      toast.success(t('cache.chapterCleared'))
-    },
-    [getBookId, t, regenUnpin]
-  )
-
-  const clearChapterMindMapCache = useCallback(
-    (chapterId: string) => {
-      runClear(getBookId().then((id) => clearChapterEntries(id, 'mindmap', chapterId)))
-      setBookMindMap((prev) => (prev ? clearChapterResult(prev, chapterId, 'mindmap') : prev))
-      toast.success(t('cache.chapterCleared'))
-    },
-    [getBookId, t]
-  )
-
-  // 章节勾选状态由 useBookFile 的 useState 提供，setter 稳定，可安全作为依赖
-  const setSelectedChapters = book.setSelectedChapters
-
-  // 清除特定缓存（不依赖本地 File：历史/云端加载后也能清内存与本地副本）
-  const clearSpecificCache = useCallback(
-    (cacheType: string) => {
-      const type = cacheType as SpecificCacheType
-
-      // 「章节选择」不是磁盘缓存：它只存在于内存里，清它等于重置勾选。
-      // 旧实现把 kind 置 null 后什么都没清，却仍弹「已清除」——假成功。
-      if (type === 'selected_chapters') {
-        setSelectedChapters(new Set())
-        toast.success(t('cache.specificCleared'))
-        return
-      }
-
-      const kind: CacheKind = type === 'merged_mindmap' ? 'combined_mindmap' : type
-      runClear(getBookId().then((id) => clearKindEntries(id, kind, cacheFileNames())))
-
-      if (type === 'connections') setBookSummary((p) => (p ? { ...p, connections: '' } : p))
-      else if (type === 'overall_summary') setBookSummary((p) => (p ? { ...p, overallSummary: '' } : p))
-      else if (type === 'key_charts') {
-        // 始终清内存态，否则 UI 看起来「按钮无反应」
-        setBookSummary((p) => (p ? { ...p, charts: null, chartsError: null } : p))
-        setCloud((prev) => ({ ...prev, chartsJson: null, chartsFileFound: false }))
-      } else if (kind === 'combined_mindmap') {
-        setBookMindMap((p) => (p ? { ...p, combinedMindMap: null } : p))
-      }
-      toast.success(t('cache.specificCleared'))
-    },
-    [getBookId, cacheFileNames, setCloud, setSelectedChapters, t]
-  )
-
-  // 清除整书缓存
-  const clearBookCache = useCallback(() => {
-    if (!file) return
-    runClear(getBookId().then((id) => clearBookEntries(id, cacheFileNames())))
-    setBookSummary(null)
-    setBookMindMap(null)
-    toast.success(t('cache.bookCleared'))
-  }, [file, getBookId, cacheFileNames, t])
+    useBookCloudResults({ book, generationRef, resetState, setBookSummary, fetchSource, sourceIdentityRef: source.sourceIdentityRef, t })
+  const { clearBookCache, clearChapterCache, clearChapterMindMapCache, clearSpecificCache } = useCacheClearing({
+    book, generationRef, regen, bookSummary, bookMindMap, setBookSummary, setBookMindMap,
+  })
 
   return {
     // 状态
@@ -298,6 +222,7 @@ export function useBookProcessing() {
     cancelPdfImport: book.cancelPdfImport,
     extractWithOcr: book.extractWithOcr,
     preflight: book.preflight,
+    processingStartedAt: run.processingStartedAt,
     progress: run.progress,
     currentStep: run.currentStep,
     currentProcessingChapter: run.currentProcessingChapter,
@@ -310,6 +235,7 @@ export function useBookProcessing() {
     bookMindMap,
     expandedChapters: reader.expandedChapters,
     cloudCacheMetadata: cloud.metadata,
+    dav: book.recoverySource.dav,
     isCheckingCloudCache: book.isCheckingCloudCache,
     cloudCacheContent: cloud.content,
     cloudCacheIsPartial: cloud.isPartial,

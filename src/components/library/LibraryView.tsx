@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Download, Loader2, RefreshCw, Search, Shuffle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -6,8 +6,12 @@ import { Input } from '@/components/ui/input'
 import { SectionHeading } from '@/components/ui/section-heading'
 import { cn } from '@/lib/utils'
 import { useConfigStore } from '@/stores/configStore'
-import { listEntries, recentlyRead, type LibraryFilter, type LibrarySort } from '@/services/library/libraryIndex'
-import { groupEntries, limitGroups, recommendBooks, type GroupBy } from '@/services/library/libraryOrganize'
+import { listEntries, recentlyRead } from '@/services/library/libraryIndex'
+import { groupEntries, limitGroups, recommendBooks } from '@/services/library/libraryOrganize'
+import { EmptyState } from '@/components/ui/empty-state'
+import { useLibraryBrowsing } from './useLibraryBrowsing'
+import { openSettings } from '@/stores/openSettings'
+import { confirmAction } from '@/lib/confirmAction'
 import { buildShelf, categoryCounts, virtualEntries } from '@/services/library/cloudCatalog'
 import { ENTRY_GRACE_MS, useLibraryStore } from '@/services/library/libraryStore'
 import type { LibraryEntry } from '@/services/library/types'
@@ -40,9 +44,6 @@ interface LibraryViewProps {
 const GRID = 'grid grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-8'
 /** 推荐固定 2 整行（数量 = 列数 × 2，随断点变化），少渲染就少请求封面，也少打扰上游 */
 const RECOMMEND_ROWS = 2
-/** 首屏书数（6 列 × 4 行）与每次「显示更多」追加的数量；超出的不渲染，别把下面的上传区推到几屏之外 */
-const PAGE_FIRST = 24
-const PAGE_STEP = 48
 /** 补全元数据要下载的总量超过它就先确认（约 200MB） */
 const FILL_CONFIRM_BYTES = 200 * 1024 * 1024
 /** 「找不到」的书超过这个数、且占云端书目一半以上，就不提供整批删除（多半是目录配错） */
@@ -50,14 +51,10 @@ const MASS_ORPHAN_MIN = 20
 
 export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null }: LibraryViewProps) {
   const { t } = useTranslation()
-  const { index, catalog, catalogLoaded, refreshing, fresh, scannedAt, error, unavailable, refresh, loadCatalog, loadMirror, fillProgress, fillMetadata, cancelFill } =
+  const { index, catalog, catalogLoaded, catalogFailed, mirrorLoading, mirrorFailed, refreshing, fresh, scannedAt, error, unavailable, refresh, loadCatalog, loadMirror, fillProgress, fillMetadata, cancelFill } =
     useLibraryStore()
   const davEnabled = useConfigStore((s) => s.webdavConfig.enabled)
-  const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<LibraryFilter>('all')
-  const [sort, setSort] = useState<LibrarySort>('recent')
-  const [group, setGroup] = useState<GroupBy>('none')
-  const [category, setCategory] = useState<string | null>(null)
+  const local = useRef<HTMLInputElement>(null)
   const [info, setInfo] = useState<LibraryEntry | null>(null)
   // 推荐：种子决定结果；"换一批"换种子并避开上一批。初始种子取当前时间，每次进入书架都是新的一批
   const cols = useGridColumns()
@@ -79,8 +76,9 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
     entry.status !== 'unprocessed' && entry.summaryFile ? [entry.summaryFile] : []), [index])
   // 用户标签与书单（共享状态分区 collections）：按云端书目 id 指书，虚拟条目一视同仁
   const collections = useCollectionsStore((s) => s.doc)
-  const [tag, setTag] = useState<string | null>(null)
-  const [listId, setListId] = useState<string | null>(null)
+  const { query, setQuery, filter, setFilter, sort, setSort, group, setGroup, category, setCategory,
+    tag, setTag, listId, setListId, expanded, setExpanded, shownCount, showMore, clear, sectionRef } =
+    useLibraryBrowsing(collections, catalogLoaded && !mirrorLoading)
   const shelfById = useMemo(() => new Map(Object.values(shelf.entries).map((e) => [bookIdOfEntry(e), e])), [shelf])
   const tagList = useMemo(() => tagCounts(collections, new Set(shelfById.keys())).filter((x) => x.count > 0), [collections, shelfById])
   // 选中的标签被删（同步下来）后自动退出筛选，别让用户对着一个不存在的标签看空书架
@@ -110,13 +108,8 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
     return featured.size ? allEntries.filter((e) => !featured.has(e.path)) : allEntries
   }, [allEntries, browsing, group, recent, recs])
   // 默认浏览态（有「最近阅读 / 推荐」、最近排序、不分组）下，其余书籍收起：首屏只放几行，按需展开
-  const [expanded, setExpanded] = useState(false)
   const collapsed = browsing && group === 'none' && sort === 'recent' && !expanded && recent.length + recs.length > 0
   const groups = useMemo(() => groupEntries(entries, group, tagIdsOf), [entries, group, tagIdsOf])
-  // 显示上限：筛选/排序/分组/搜索一变就回到首屏数量
-  const resetKey = `${query}|${filter}|${sort}|${group}|${category}|${activeTag}`
-  const [page, setPage] = useState({ key: resetKey, n: PAGE_FIRST })
-  const shownCount = page.key === resetKey ? page.n : PAGE_FIRST
   const pagedGroups = useMemo(() => limitGroups(groups, shownCount), [groups, shownCount])
   const hiddenCount = entries.length - pagedGroups.reduce((n, g) => n + g.entries.length, 0)
   const staleEntries = useMemo(() => Object.values(shelf.entries).filter((e) => e.stale && !e.virtual && isFillable(e.path)), [shelf])
@@ -124,8 +117,12 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
   // 补全要把整本书下载下来：先告诉用户总量（646 本约几个 GB），超过阈值再确认一次
   const staleBytes = useMemo(() => staleEntries.reduce((n, e) => n + (e.size || 0), 0), [staleEntries])
   const sizeText = formatFileSize(staleBytes)
-  const startFill = () => {
-    if (staleBytes >= FILL_CONFIRM_BYTES && !window.confirm(t('library.fill.confirm', { count: staleCount, size: sizeText }))) return
+  const startFill = async () => {
+    if (staleBytes >= FILL_CONFIRM_BYTES && !await confirmAction({
+      title: t('library.fill.button', { count: staleCount }),
+      description: t('library.fill.confirm', { count: staleCount, size: sizeText }),
+      action: '下载并补全', destructive: false,
+    })) return
     void fillMetadata()
   }
   // 云端有、WebDAV 没有的书：只有「本次会话成功扫描过、且确实扫到了书」才可信（目录配错时扫到 0 本，不能据此断定书被删了）
@@ -146,7 +143,7 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
       key={e.path}
       entry={e}
       opening={openingPath === e.path}
-      disabled={!!openingPath}
+      disabled={openingPath === e.path}
       onOpen={() => onOpenBook(e)}
       onInfo={() => setInfo(e)}
       caption={caption}
@@ -160,7 +157,7 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
   }
 
   return (
-    <section aria-label={t('library.title')} className="space-y-3 rounded-lg border bg-card p-3 sm:p-4">
+    <section ref={sectionRef} aria-label={t('library.title')} className="space-y-3 rounded-lg border bg-card p-3 sm:p-4">
       <header className="flex flex-wrap items-center gap-2">
         <h2 className="t-title mr-auto">
           {t('library.title')}
@@ -302,27 +299,34 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
           ))}
           {hiddenCount > 0 && (
             <div className="flex justify-center pt-1">
-              <Button variant="outline" size="sm" onClick={() => setPage({ key: resetKey, n: shownCount + PAGE_STEP })}>
+              <Button variant="outline" size="sm" onClick={showMore}>
                 {t('library.showMore', { count: hiddenCount })}
               </Button>
             </div>
           )}
         </>
+      ) : total > 0 ? (
+        <EmptyState title={t('library.noMatch')} actionLabel="清除筛选" onAction={clear} />
+      ) : !catalogLoaded || refreshing || mirrorLoading ? (
+        <p role="status" className="py-6 text-center text-muted-foreground">{t('library.loading')}</p>
+      ) : error || catalogFailed || mirrorFailed ? (
+        <EmptyState title={error ? t('library.scanFailed', { error }) : '书库读取失败'}
+          actionLabel={t('library.retry')} onAction={() => {
+            if (error) void refresh()
+            else { void loadCatalog(); void loadMirror() }
+          }} />
       ) : (
-        <div className="space-y-2 py-6 text-center text-sm text-muted-foreground">
-          {total === 0 && error && !refreshing ? (
-            <>
-              <Hint tone="danger">
-                {t('library.scanFailed', { error })}
-              </Hint>
-              <Button variant="outline" size="sm" onClick={() => void refresh()}>
-                {t('library.retry')}
-              </Button>
-            </>
-          ) : (
-            <p>{total === 0 ? (catalogLoaded && !refreshing ? t('library.empty') : t('library.loading')) : t('library.noMatch')}</p>
-          )}
-        </div>
+        <>
+          <EmptyState title={t('library.empty')} actionLabel="选择本地文件" onAction={() => local.current?.click()} />
+          <input ref={local} type="file" hidden accept=".epub,.pdf,.txt,.md,.markdown" onChange={event => {
+            const file = event.target.files?.[0]
+            if (file) window.dispatchEvent(new CustomEvent('juhua:pick-local', { detail: file }))
+            event.target.value = ''
+          }} />
+          <div className="flex justify-center">
+            <Button variant="ghost" size="sm" onClick={() => openSettings('webdav')}>检查 WebDAV 设置</Button>
+          </div>
+        </>
       )}
       </>
       )}

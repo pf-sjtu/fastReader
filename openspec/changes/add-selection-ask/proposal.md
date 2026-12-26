@@ -54,3 +54,5 @@
   - 原文划线（见 `add-source-highlights`）；
   - 把选区提问的对话落盘；
   - 离线学习包里的选区提问
+
+Chrome 与 Edge 159 实测根选区和 getComposedRanges 均可读，document.getSelection 可能误报折叠。总结和原文共用 readReaderSelection，Firefox 与 Safari 待实测。

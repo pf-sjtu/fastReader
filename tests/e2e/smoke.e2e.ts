@@ -1,3 +1,4 @@
+import axe from 'axe-core'
 import { expect, test as base, type Locator, type Page } from '@playwright/test'
 import { installAiStub, summaries } from './aiStub'
 import { chapters, makeEpub } from './fixtures/makeEpub'
@@ -130,7 +131,7 @@ test.describe('手机选区', () => {
       test.skip(page.viewportSize()?.width !== 390, '仅验证手机布局')
       await login(page, origin)
       const cards = await processAllChapters(page, epub)
-      await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 15000 })
+      await expect(page.locator('[data-sonner-toast], [data-compact-toast]')).toHaveCount(0, { timeout: 15000 })
       const before = { ...aiStub.calls }
       const main = page.locator('main[data-click-delegate="workspace-body"]')
       await selectText(chapterCard(cards, 1).locator('p').filter({ hasText: summaries[1] }))
@@ -251,4 +252,69 @@ test('登录、处理 EPUB、查阅原文，划线与缓存跨刷新保留', asy
       await expect(configButton).toBeFocused()
     })
   }
+})
+
+async function checkAccessibility(page: Page) {
+  // CSP 禁止插入内联 script，直接在页面执行 axe 的浏览器发行包。
+  await page.evaluate(axe.source)
+  const issues = await page.evaluate(async () => {
+    const api = (window as unknown as { axe: typeof axe }).axe
+    const report = await api.run(document, { rules: { 'label-content-name-mismatch': { enabled: true } } })
+    return report.violations
+      .filter(v => v.impact === 'critical' || v.impact === 'serious' || v.id === 'label-content-name-mismatch')
+      .map(v => ({ rule: v.id, nodes: v.nodes.map(n => ({ target: n.target, reason: n.failureSummary })) }))
+  })
+  expect.soft(issues).toEqual([])
+}
+
+async function checkTargets(buttons: Locator) {
+  await expect(buttons.first()).toBeVisible()
+  const small = await buttons.evaluateAll(items => items.flatMap(item => {
+    const { width, height } = item.getBoundingClientRect()
+    return width >= 40 && height >= 40 ? [] : [{ name: item.getAttribute('aria-label') || item.textContent, width, height }]
+  }))
+  expect(small).toEqual([])
+}
+
+test.describe('工作台无障碍与操作', () => {
+  test.use({ hasTouch: true })
+  test('配置及结果页 axe，搜索跳转、导出、选区与触控尺寸', async ({ page, origin, epub, aiStub }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await login(page, origin)
+    await expect(page.getByRole('radio', { name: /^文字总结模式/ })).toBeVisible()
+    await expect(page.getByRole('main')).toHaveCount(1)
+    await checkAccessibility(page)
+    const cards = await processAllChapters(page, epub)
+    await expect(page.locator('[data-sonner-toast], [data-compact-toast]')).toHaveCount(0, { timeout: 20000 })
+    await checkAccessibility(page)
+    const actions = page.locator('[data-slot="result-actions"]').filter({ visible: true })
+    const search = actions.getByRole('button', { name: '在书中搜索' })
+    await expect(search).toHaveAttribute('title', /\//)
+    await actions.getByRole('button', { name: '导出', exact: true }).tap()
+    const menu = page.getByRole('menu')
+    for (const format of ['Markdown', '学习包', 'Obsidian', 'WebDAV']) await expect(menu).toContainText(format)
+    await page.keyboard.press('Escape')
+    await search.tap()
+    const dialog = page.getByRole('dialog', { name: '在书中搜索' })
+    await checkTargets(dialog.locator('[data-slot="dialog-close"]'))
+    await dialog.getByRole('textbox').fill('实地复测')
+    await dialog.getByTestId('search-results').getByRole('button').first().tap()
+    await expect(dialog).toBeHidden()
+    // 直接检查命中段落的位置，再在这段正文上操作选区。
+    const hitCard = chapterCard(cards, 2)
+    const hitParagraph = hitCard.locator('p').filter({ hasText: summaries[2] })
+    await expect(hitParagraph).toBeInViewport()
+    expect(aiStub.calls.chapter).toBe(3)
+    if (page.viewportSize()?.width !== 390) return
+    await checkTargets(hitCard.locator('[data-slot="chapter-heading"] button:visible'))
+    await selectText(hitParagraph)
+    const toolbar = page.locator('[data-slot="selection-toolbar"]')
+    await checkTargets(toolbar.getByRole('button'))
+    await toolbar.getByTestId('selection-ask').tap()
+    const drawer = page.getByRole('dialog', { name: '对照', exact: true })
+    await checkTargets(drawer.locator('[data-slot="sheet-close"]'))
+    await checkTargets(drawer.locator('[data-slot="dock-list"] button:visible'))
+    await expect(drawer.getByRole('tab', { selected: true })).toContainText('问书')
+    expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  })
 })

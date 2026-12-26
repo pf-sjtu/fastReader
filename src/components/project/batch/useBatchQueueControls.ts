@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { notificationService } from '@/services/notificationService'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { confirmAction } from '@/lib/confirmAction'
 import { canRetryBatchItem, useBatchQueueStore, type BatchSectionData } from '../../../stores/batchQueueStore'
 import { useConfigStore } from '../../../stores/configStore'
 import { batchProcessingEngine, assertBatchModeSupported } from '../../../services/batchProcessingEngine'
@@ -132,20 +133,43 @@ export function useBatchQueueControls() {
     toast(t('batch.toast.resumed'), { description: t('batch.toast.resumedDesc') })
   }
 
-  const stop = () => {
+  const finishQueue = async (clear: boolean) => {
+    const before = store()
+    const action = t(clear ? 'batch.clearQueue' : 'batch.stop')
+    // 停止针对本轮执行，清空还要锁定将移除的书。进度、结算和心跳不会改变操作目标。
+    const ids = clear ? new Set(before.queue.map(item => item.id)) : null
+    const accepted = await confirmAction({
+      title: action, action,
+      description: [
+        t(clear ? 'actions.clearBatch' : 'actions.stopBatch', { count: before.queue.length }),
+        before.isProcessing && t('actions.interruptBatch'),
+        t('actions.batchSpent', {
+          cost: before.stats.totalCostRMB.toFixed(2), tokens: before.stats.totalTokens ?? 0,
+        }),
+      ].filter(Boolean).join('\n'),
+    })
+    if (!accepted) return
+    const current = store()
+    if (current.runner && current.runner.clientId !== current.clientId && !current.isRunnerStale()) {
+      toast.error(t('batch.runnerBusy'))
+      return
+    }
+    const changedRun = before.ledger.round !== current.ledger.round ||
+      before.runner?.clientId !== current.runner?.clientId || before.runner?.startedAt !== current.runner?.startedAt
+    const changedItems = ids && (ids.size !== current.queue.length || current.queue.some(item => !ids.has(item.id)))
+    if (acquiringRunner || changedRun || changedItems) {
+      toast.info(t('actions.queueChanged'))
+      return
+    }
     batchProcessingEngine.stop()
     store().stopProcessing()
     store().releaseRunner()
-    toast(t('batch.toast.stopped'), { description: t('batch.toast.stoppedDesc') })
+    if (clear) store().clearQueue()
+    const key = clear ? 'batch.toast.cleared' : 'batch.toast.stopped'
+    toast(t(key), { description: t(`${key}Desc`) })
   }
-
-  const clear = () => {
-    batchProcessingEngine.stop()
-    store().stopProcessing()
-    store().releaseRunner()
-    store().clearQueue()
-    toast(t('batch.toast.cleared'), { description: t('batch.toast.clearedDesc') })
-  }
+  const stop = () => finishQueue(false)
+  const clear = () => finishQueue(true)
 
   const retry = (id: string) => {
     const state = store()

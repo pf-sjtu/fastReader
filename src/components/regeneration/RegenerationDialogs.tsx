@@ -10,6 +10,7 @@ import { splitChapterMeta } from '@/services/prompts/chapterMeta'
 import { MAX_INSTRUCTION_CHARS } from '@/services/regeneration/instruction'
 import { formatCount, type RunEstimate } from '@/services/runEstimate'
 import type { BookSummary } from '@/types/book'
+import { StepModelDialog } from './StepModelDialog'
 
 interface Props {
   regen: ChapterRegeneration
@@ -131,14 +132,7 @@ export function RegenerationDialogs({ regen, bookSummary }: Props) {
       </Button>
     )
   } else if (dialog?.type === 'step') {
-    title = t(dialog.kind === 'connections' ? 'regen.stepTitle.connections' : 'regen.stepTitle.overall')
-    body = (
-      <>
-        <p className="text-sm">{t('regen.stepBody')}</p>
-        <Estimate e={regen.stepEstimate(dialog.kind)} />
-      </>
-    )
-    footer = <Button onClick={() => regen.confirmStep(dialog.kind)}>{t('regen.dialog.confirm')}</Button>
+    return <StepModelDialog key={dialog.kind} regen={regen} book={bookSummary} kind={dialog.kind} />
   }
 
   const wide = dialog?.type === 'compare'

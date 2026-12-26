@@ -10,6 +10,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FileDown, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { useNotesStore } from '@/notes/notesStore'
 import { buildPackHtml, downloadPackHtml, packLabels } from '@/study/exportPack'
@@ -18,7 +19,7 @@ import { sourceChapterIndexer, useSourceMapStore } from '@/notes/sourceGrouping'
 import type { BookSummary } from '@/types/book'
 import { logger } from '@/lib/logger'
 
-export function ExportPackButton({ bookSummary, compact = false }: { bookSummary: BookSummary; compact?: boolean }) {
+export function ExportPackButton({ menuHint, bookSummary, compact = false }: { menuHint?: string; bookSummary: BookSummary; compact?: boolean }) {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const notes = useNotesStore((s) => s.notes)
@@ -60,6 +61,13 @@ export function ExportPackButton({ bookSummary, compact = false }: { bookSummary
     }
   }
 
+  if (menuHint) return (
+    <DropdownMenuItem disabled={busy || !hasSummary} onSelect={() => void run()}>
+      <FileDown className="size-4" />
+      <span>{t('study.pack.docTitleSuffix')} · HTML<span className="t-caption block text-muted-foreground">{menuHint}</span></span>
+    </DropdownMenuItem>
+  )
+
   return (
     <Button
       variant={compact ? 'ghost' : 'outline'}
@@ -68,7 +76,7 @@ export function ExportPackButton({ bookSummary, compact = false }: { bookSummary
       disabled={busy || !hasSummary}
       className="flex items-center gap-1.5 min-h-8 text-xs"
       title={busy ? t('study.pack.building') : t('study.pack.title')}
-      aria-label={busy ? t('study.pack.building') : t('study.pack.title')}
+      aria-label={t('study.pack.button')}
     >
       {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />}
       <span className={compact ? 'hidden @[540px]:inline' : ''}>{t('study.pack.button')}</span>

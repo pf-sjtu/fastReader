@@ -19,12 +19,16 @@ export function createStepAI(run: RunConfig, book: UsageBook, isCurrent: () => b
 
 /** 保留并行步骤已写入的字段。恢复记录只在 React 更新函数外按原任务 id 清理。 */
 export function commitBookStep(
-  source: BookSummary, step: BookStep,
+  source: BookSummary, step: BookStep, model: string,
   field: Partial<Pick<BookSummary, 'connections' | 'overallSummary' | 'charts' | 'chartsError'>>,
   setBookSummary: Dispatch<SetStateAction<BookSummary | null>>,
 ) {
   const apply = (book: BookSummary) => {
-    const next = { ...book, ...field, stepsFp: stampSteps(book.stepsFp, source.chapters, [step]) }
+    const next = {
+      ...book, ...field,
+      stepsFp: stampSteps(book.stepsFp, source.chapters, [step]),
+      stepModels: { ...book.stepModels, [step]: model },
+    }
     const complete = chaptersComplete(next.chapters) && !missingBookStep(next)
     if (complete) {
       next.stopReason = undefined

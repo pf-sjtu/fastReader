@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useCollectionsStore } from '@/stores/collections'
+import { confirmAction } from '@/lib/confirmAction'
 
 interface Props {
   tags: { id: string; name: string; count: number }[]
@@ -64,7 +65,14 @@ export function TagManageDialog({ tags, onClose }: Props) {
                       variant="ghost"
                       size="xs"
                       className="text-destructive"
-                      onClick={() => window.confirm(t('collections.deleteTagConfirm', { name: x.name, count: x.count })) && fail(remove(x.id))}
+                      onClick={async () => {
+                        const { doc } = useCollectionsStore.getState()
+                        const action = t('actions.deleteTag')
+                        const description = t('collections.deleteTagConfirm', { name: x.name, count: x.count })
+                        if (!await confirmAction({ title: action, description, action })) return
+                        if (doc !== useCollectionsStore.getState().doc) return toast.info(t('actions.changed'))
+                        fail(remove(x.id))
+                      }}
                     >
                       {t('collections.delete')}
                     </Button>

@@ -15,11 +15,11 @@
 - [x] 3.1 `useBookFile` 提取完成后运行预检并暴露报告；预检异常时返回「未完成」
 - [x] 3.2 `ChapterSelectionSection` 呈现整书结论与章级标记，空章 / 乱码章默认不勾选
 - [x] 3.3 整书阻断时「开始处理」先弹确认（`AlertDialogContent` 保留 `grid-cols-1`）
-- [x] 3.4 估算显示「预检已排除 N 章，约 X token」；i18n 文案补齐中英文（文案在 `.tmp/wave2-i18n-add-extraction-preflight.json`，待主代理合并进 locales）
+- [x] 3.4 估算显示「预检已排除 N 章，约 X token」；i18n 文案补齐中英文
 
 ## 4. 批量
 
-- [x] 4.1 `BatchQueueItem` 增加可选的跳过原因字段，`markItemSkipped` 接收原因且刷新后保留（store 与测试完成；`batchQueueRunner.ts` 调用处需传 `result.skipReason`，待主代理改）
+- [x] 4.1 `BatchQueueItem` 增加可选的跳过原因字段，`markItemSkipped` 接收原因且刷新后保留
 - [x] 4.2 `batchProcessingEngine` 提取后运行预检：阻断 → 跳过并记原因；章级 → 从默认选章中去掉并计数；用户显式选章时不改（批量里 PDF 拿不到逐页统计，疑似扫描件规则暂不触发，见最终报告）
 - [x] 4.3 队列行显示跳过原因
 
@@ -31,7 +31,7 @@
 
 ## 6. 收尾
 
-- [ ] 6.1 `pnpm test`、`uv run pytest -q`、`pnpm build` 通过（主代理统一跑）
-- [ ] 6.2 390px 下检查预检报告与章节行无横向溢出（主代理做）
+- [x] 6.1 `pnpm test`、`uv run pytest -q`、`pnpm build` 通过
+- [x] 6.2 在 390px 下实测预检、异常章筛选与章节列表无横向溢出，见 `tests/e2e/runSetup.e2e.ts`。
 - [x] 6.3 更新项目 `AGENTS.md`：预检规则位置、「只判断不改文本」的原因、共享夹具路径
-- [ ] 6.4 批量 PDF 接逐页报告（`batchItem.extractChaptersFromData` 的 PDF 分支未传出 `PdfReadReport`，批量里「疑似扫描件」不触发）
+- [x] 6.4 批量 PDF 接逐页报告

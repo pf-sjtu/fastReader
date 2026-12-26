@@ -31,6 +31,7 @@ from .prompts import (
     prepare_post_process_chapters,
 )
 from .retry import RetryPolicy, call_with_retry
+from .run_usage import record_response
 
 __all__ = [
     "AIResponse", "AIClient", "GeminiClient", "OpenAIClient", "PromptTemplates",
@@ -219,6 +220,7 @@ class AIClient:
                         f"{type(self).__name__}: 输出上限 {tokens} 被拒，改用 {cap} 重试（第 {backoffs}/{MAX_CAP_BACKOFFS} 次）")
                     tokens = cap
                     continue
+                record_response(self, result[1], result[2])
                 if backoffs:
                     # 降级后成功：经验已验证，记住并存档
                     self._remember({'outputCap': tokens})
@@ -245,6 +247,7 @@ class AIClient:
         at_model_max = False
         if max_tokens is None:
             max_tokens, at_model_max = self.max_output_tokens(prompt, system)
+        in_tok = out_tok = 0
         try:
             content, in_tok, out_tok = self._call_once(prompt, system, max_tokens, False, fmt)
             # 推理模型可能把整个输出预算都花在思考上：内容为空、输出 token 顶满上限。
@@ -259,7 +262,8 @@ class AIClient:
                 in_tok, out_tok = in_tok + in2, out_tok + out2
         except Exception as e:
             self.logger.error(f"{type(self).__name__} API 调用失败: {e}")
-            return AIResponse(success=False, content='', error=str(e))
+            return AIResponse(success=False, content='', error=str(e),
+                              input_tokens=in_tok, output_tokens=out_tok)
         if not (content or '').strip():
             return AIResponse(success=False, content='', error="AI 返回空内容",
                               input_tokens=in_tok, output_tokens=out_tok)

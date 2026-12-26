@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeAll, afterAll, beforeEach } 
 import { act } from 'react'
 import { mount, click, typeInto, waitFor } from '../uiTestUtils'
 import { webdavTargetKey } from '@/services/webdavProxyUtils'
+import * as actions from '@/lib/confirmAction'
 
 const downloadFileAsFile = vi.fn()
 const existsStatus = vi.fn()
@@ -175,7 +176,7 @@ describe('LibraryView', () => {
     expect(mounted.container.textContent).not.toContain('其余书籍')
   })
 
-  it('「补全书籍信息」按钮的提示写明要下载的总量；超过 200MB 先确认，取消则不下载', () => {
+  it('「补全书籍信息」按钮的提示写明要下载的总量；超过 200MB 先确认，取消则不下载', async () => {
     const mb = 1024 * 1024
     const files = Array.from({ length: 3 }, (_, i) => ({ path: `/s/书${i}.epub`, size: 100 * mb, mtime: 'm' }))
     const fillMetadata = vi.fn().mockResolvedValue(undefined)
@@ -184,13 +185,14 @@ describe('LibraryView', () => {
     const btn = mounted.container.querySelector<HTMLButtonElement>('button[title*="将下载"]')!
     expect(btn.title).toContain('3 本')
     expect(btn.title).toContain('300 MB')
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    click(btn)
+    const confirm = vi.spyOn(actions, 'confirmAction').mockResolvedValue(false)
+    await act(async () => click(btn))
     expect(confirm).toHaveBeenCalledTimes(1)
-    expect(confirm.mock.calls[0][0]).toContain('300 MB')
+    expect(confirm.mock.calls[0][0].description).toContain('300 MB')
+    expect(confirm.mock.calls[0][0].destructive).toBe(false)
     expect(fillMetadata).not.toHaveBeenCalled()
-    confirm.mockReturnValue(true)
-    click(btn)
+    confirm.mockResolvedValue(true)
+    await act(async () => click(btn))
     expect(fillMetadata).toHaveBeenCalledTimes(1)
     confirm.mockRestore()
   })
@@ -199,7 +201,7 @@ describe('LibraryView', () => {
     const fillMetadata = vi.fn().mockResolvedValue(undefined)
     useLibraryStore.setState({ index: applyScan(emptyIndex(0), [{ path: '/s/书.epub', size: 1024, mtime: 'm' }], { now: 1, summaryNameOf: sum, summaryNames: new Set() }).index, fillMetadata })
     mounted = mount(<LibraryView onOpenBook={() => {}} openingPath={null} />)
-    const confirm = vi.spyOn(window, 'confirm')
+    const confirm = vi.spyOn(actions, 'confirmAction')
     click(mounted.container.querySelector<HTMLButtonElement>('button[title*="将下载"]'))
     expect(confirm).not.toHaveBeenCalled()
     expect(fillMetadata).toHaveBeenCalledTimes(1)
@@ -316,13 +318,16 @@ describe('LibraryView', () => {
     expect(mounted.container.textContent).toContain('没有符合条件的书')
   })
 
-  it('点击书卡回调该条目；打开中时全部卡片禁用（防重复点击）', () => {
+  it('打开中仅禁用同一张书卡，仍可改选另一本', () => {
     const onOpen = vi.fn()
     mounted = mount(<LibraryView onOpenBook={onOpen} />)
     click(cards().find((c) => c.textContent?.includes('丙')))
     expect((onOpen.mock.calls[0][0] as LibraryEntry).path).toBe('/s/丙.pdf')
     mounted.rerender(<LibraryView onOpenBook={onOpen} openingPath="/s/丙.pdf" />)
-    expect(cards().every((c) => c.disabled)).toBe(true)
+    expect(cards().filter(c => c.disabled)).toHaveLength(1)
+    expect(cards().find(c => c.disabled)?.textContent).toContain('丙')
+    click(cards().find(c => c.textContent?.includes('甲')))
+    expect(onOpen.mock.calls[1][0].path).toBe('/s/甲.epub')
   })
 
   it('尚未同步或扫描出错时说明数据来源并带上错误；同步成功后这行提示消失', () => {
@@ -341,6 +346,45 @@ describe('LibraryView', () => {
     useLibraryStore.setState({ index: emptyIndex(0) })
     mounted = mount(<LibraryView onOpenBook={() => {}} />)
     expect(mounted.container.textContent).toContain('同步目录里还没有书')
+    expect(mounted.container.textContent).toContain('选择本地文件')
+    expect(mounted.container.textContent).toContain('检查 WebDAV 设置')
+  })
+
+  it('云端与镜像均失败时给出重试，不报告空书库', () => {
+    useLibraryStore.setState({ index: emptyIndex(0), catalogFailed: true, mirrorFailed: true })
+    mounted = mount(<LibraryView onOpenBook={() => {}} />)
+    expect(mounted.container.textContent).toContain('书库读取失败')
+    expect(mounted.container.textContent).not.toContain('还没有书')
+    click(Array.from(mounted.container.querySelectorAll('button')).find(b => b.textContent === '重试'))
+    expect(useLibraryStore.getState().loadCatalog).toHaveBeenCalledTimes(2)
+    expect(useLibraryStore.getState().loadMirror).toHaveBeenCalledTimes(2)
+    act(() => useLibraryStore.setState({ catalogFailed: false, mirrorFailed: false }))
+  })
+
+  it('返回书库保留搜索、筛选与滚动，清除筛选后恢复全部', () => {
+    history.replaceState(null, '', '#/library')
+    const shelf = () => mount(<div className="scroll-container"><LibraryView onOpenBook={() => {}} /></div>)
+    const button = (label: string) => Array.from(mounted!.container.querySelectorAll('button')).find(b => b.textContent === label)
+    try {
+      mounted = shelf()
+      click(button('未精读'))
+      typeInto(mounted.container.querySelector('input')!, '甲')
+      const container = mounted.container.querySelector<HTMLElement>('.scroll-container')!
+      container.scrollTop = 375
+      container.dispatchEvent(new Event('scroll'))
+      mounted.unmount()
+      mounted = shelf()
+      expect(mounted.container.querySelector('input')?.value).toBe('甲')
+      expect(button('未精读')?.getAttribute('aria-pressed')).toBe('true')
+      expect(mounted.container.querySelector('.scroll-container')?.scrollTop).toBe(375)
+      typeInto(mounted.container.querySelector('input')!, '不存在')
+      click(button('清除筛选'))
+      expect(mounted.container.querySelector('input')?.value).toBe('')
+      expect(cards()).toHaveLength(3)
+    } finally {
+      history.replaceState(null, '', '/')
+      sessionStorage.clear()
+    }
   })
 })
 
@@ -348,6 +392,40 @@ describe('useLibraryOpen', () => {
   const entry = (status: LibraryEntry['status']): LibraryEntry => ({
     ...seededIndex().entries['/s/甲.epub'],
     status,
+  })
+
+  it('取消同名来源确认后不回退下载，也不再次打开', async () => {
+    const cached = vi.fn(async () => 'cancelled' as const)
+    const select = vi.fn()
+    let open!: (e: LibraryEntry) => Promise<void>
+    mounted = mount(<Harness select={select} load={vi.fn()} openCachedResults={cached}
+      expose={f => { open = f }} file={null} cloud={null} checking={false} />)
+    await act(async () => open(entry('done')))
+    expect(cached).toHaveBeenCalledOnce()
+    expect(downloadFileAsFile).not.toHaveBeenCalled()
+    expect(select).not.toHaveBeenCalled()
+    expect(useOpenProgress.getState().current).toBeNull()
+  })
+
+  it('A 下载未结束又打开 B，迟到的 A 不得替换已选文件', async () => {
+    let finish!: (result: { success: boolean; data: File }) => void
+    const b = new File(['b'], '乙.epub')
+    downloadFileAsFile.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce({ success: true, data: b })
+    const select = vi.fn(async () => {})
+    let open!: (e: LibraryEntry) => Promise<void>
+    mounted = mount(<Harness select={select} load={vi.fn()} expose={f => { open = f }} file={null} cloud={null} checking={false} />)
+    let pending!: Promise<void>
+    await act(async () => { pending = open(entry('unprocessed')) })
+    await waitFor(() => expect(downloadFileAsFile).toHaveBeenCalledTimes(1))
+    await act(async () => open({ ...entry('unprocessed'), path: '/s/乙.epub' }))
+    await act(async () => {
+      finish({ success: true, data: new File(['a'], '甲.epub') })
+      await pending
+    })
+    expect(select).toHaveBeenCalledTimes(1)
+    expect(select.mock.calls[0][0]).toBe(b)
+    expect(useOpenProgress.getState().current).toBeNull()
   })
 
   /** 把外部状态（file / 云缓存）当作 props，模拟 useBookProcessing 的异步更新 */
@@ -358,6 +436,7 @@ describe('useLibraryOpen', () => {
     select: (f: File) => Promise<void>
     load: () => void
     expose: (open: (e: LibraryEntry) => Promise<void>) => void
+    openCachedResults?: Parameters<typeof useLibraryOpen>[0]['openCachedResults']
     onAuto?: (autoOpening: boolean) => void
   }) {
     const { openBook, autoOpening } = useLibraryOpen({
@@ -366,6 +445,7 @@ describe('useLibraryOpen', () => {
       isCheckingCloudCache: props.checking,
       handleWebDAVFileSelect: props.select,
       handleLoadFromCloudCache: props.load,
+      openCachedResults: props.openCachedResults,
     })
     props.expose(openBook)
     props.onAuto?.(autoOpening)

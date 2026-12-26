@@ -1,5 +1,6 @@
 import { memo, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Elapsed, ProgressAnnouncement } from './ProgressFeedback'
 import { Progress } from '@/components/ui/progress'
 import { ModelSwitcher } from './ModelSwitcher'
 import { UsagePanelButton } from '@/components/usage/UsagePanelButton'
@@ -33,6 +34,7 @@ const MODE_LABEL_KEY: Record<string, string> = {
 interface StatusProgressProps {
   currentView: 'config' | 'processing'
   processing?: boolean
+  processingStartedAt?: number
   progress?: number
   currentStep?: string
   onCancelProcessing?: () => void
@@ -55,6 +57,7 @@ interface StatusProgressProps {
 export const StatusProgress = memo(function StatusProgress({
   currentView,
   processing = false,
+  processingStartedAt,
   progress = 0,
   currentStep = '',
   onCancelProcessing,
@@ -88,7 +91,7 @@ export const StatusProgress = memo(function StatusProgress({
 
   // 进度条：处理中始终显示；结束后仅在处理视图保留（完成 / 中断后的进度与「重新处理」）。
   // 配置视图不看残留的 progress，否则跑完一次后历史入口与「就绪」提示永远被进度条挡住
-  const showProgress = processing || (currentView === 'processing' && progress > 0)
+  const showProgress = processing || (currentView === 'processing' && (progress > 0 || !!currentStep))
 
   // 显示最近历史的条件：配置视图 + 当前没有在跑 + 有历史记录 + 有回调
   const showRecentHistory =
@@ -98,14 +101,23 @@ export const StatusProgress = memo(function StatusProgress({
     return null /* 没有进度也没有历史时留白：「准备就绪 / 查看处理结果」这类复述界面状态的文字没有信息量 */
   }
 
+  const step = currentStep || t(processing ? 'batch.status.processing' : 'statusBar.completed')
+  const label = t('workspace.progress')
   return (
     <>
+      {showProgress && <ProgressAnnouncement step={step} chapterStage={t('progress.generatingSummaries')} progress={progress} running={processing} />}
       <div className={cn('min-w-0', className)}>
         {showProgress ? (
           compact ? (
             /* 紧凑：进度条与数字、按钮同一行，单独占正文列顶部下方一条 */
             <div className="flex items-center gap-2">
-              <Progress value={progress} className="h-1.5 flex-1" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <span title={step} className="min-w-0 truncate">{step}</span>
+                  {processing && <>· <Elapsed since={processingStartedAt} /></>}
+                </div>
+                <Progress aria-label={label} value={progress} className="h-1.5" />
+              </div>
               <span className="text-xs text-muted-foreground tabular-nums shrink-0">
                 {Math.round(progress)}%
               </span>
@@ -135,7 +147,7 @@ export const StatusProgress = memo(function StatusProgress({
               {/* 可换行：顶栏变窄时步骤文字让到下一行，而不是被压成 0 宽、让按钮组溢出到模型切换器上 */}
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm">
                 <span className="text-muted-foreground truncate min-w-0 flex-1 basis-28">
-                  {processing ? currentStep : t('statusBar.completed')}
+                  {step} {processing && <Elapsed since={processingStartedAt} />}
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                   <span className="text-muted-foreground tabular-nums">{Math.round(progress)}%</span>
@@ -173,7 +185,7 @@ export const StatusProgress = memo(function StatusProgress({
                   )}
                 </div>
               </div>
-              <Progress value={progress} className="h-2" />
+              <Progress aria-label={label} value={progress} className="h-2" />
             </div>
           )
         ) : (
@@ -240,6 +252,7 @@ export const StatusProgress = memo(function StatusProgress({
 export interface UnifiedStatusBarProps {
   currentView: 'config' | 'processing'
   processing?: boolean
+  processingStartedAt?: number
   progress?: number
   currentStep?: string
   processingMode?: 'summary' | 'mindmap' | 'combined-mindmap'
@@ -266,6 +279,7 @@ export interface UnifiedStatusBarProps {
 export const UnifiedStatusBar = memo(function UnifiedStatusBar({
   currentView,
   processing = false,
+  processingStartedAt,
   progress = 0,
   currentStep = '',
   processingMode,
@@ -339,6 +353,7 @@ export const UnifiedStatusBar = memo(function UnifiedStatusBar({
           <StatusProgress
             currentView={currentView}
             processing={processing}
+            processingStartedAt={processingStartedAt}
             progress={progress}
             currentStep={currentStep}
             onCancelProcessing={onCancelProcessing}

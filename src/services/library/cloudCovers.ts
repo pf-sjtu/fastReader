@@ -45,16 +45,17 @@ export const cloudCoverUrl = (id: string, v?: string) => `/api/covers/${id}${v ?
 
 type FetchLike = typeof fetch
 
-/** 读云端索引；任何失败都返回空索引（书库照常工作，只是没有云端封面） */
-export async function fetchCoverIndex(fetchImpl: FetchLike = fetch): Promise<CoverIndex> {
+/** 读取失败与成功读取到空目录分开。其它只需封面的调用方仍可使用空索引。 */
+export async function fetchCoverIndex(fetchImpl: FetchLike = fetch, failed?: () => void): Promise<CoverIndex> {
   try {
     const r = await fetchImpl('/api/covers', { credentials: 'same-origin' })
-    if (!r.ok) return {}
-    const data = (await r.json()) as { items?: CoverIndex }
-    return data?.items && typeof data.items === 'object' ? data.items : {}
-  } catch {
-    return {}
-  }
+    if (r.ok) {
+      const data = (await r.json()) as { items?: CoverIndex }
+      if (data?.items && typeof data.items === 'object' && !Array.isArray(data.items)) return data.items
+    }
+  } catch { /* 由书库决定已有镜像是否可用 */ }
+  failed?.()
+  return {}
 }
 
 export async function fetchCoverBlob(id: string, fetchImpl: FetchLike = fetch, v?: string): Promise<Blob | null> {

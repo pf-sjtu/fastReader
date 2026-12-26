@@ -1,5 +1,10 @@
 import 'fake-indexeddb/auto'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { clearPending, fetchPending, listPending } from '@/services/cloudWrite/pending'
+import { retryBatch } from '@/services/cloudWrite/batch'
+import { retryUpload } from '@/services/cloudWrite/upload'
+import { useQuestions } from '@/services/cloudWrite/decision'
+import type { BatchQueueItem } from '@/stores/batchQueueStore'
 
 const { autoSyncMock, webdavMock, davConfig } = vi.hoisted(() => ({
   autoSyncMock: {
@@ -10,7 +15,7 @@ const { autoSyncMock, webdavMock, davConfig } = vi.hoisted(() => ({
   webdavMock: {
     isInitialized: () => true,
     syncFiles: vi.fn(),
-    uploadFile: vi.fn(),
+    putFileContents: vi.fn(),
     getFileContents: vi.fn(),
     existsStatus: vi.fn(),
   },
@@ -20,7 +25,7 @@ const { autoSyncMock, webdavMock, davConfig } = vi.hoisted(() => ({
 vi.mock('../src/services/autoSyncService', () => ({ autoSyncService: autoSyncMock }))
 vi.mock('../src/services/webdavService', () => ({ webdavService: webdavMock }))
 vi.mock('../src/stores/configStore', () => ({
-  useConfigStore: { getState: () => ({ webdavConfig: davConfig }) },
+  useConfigStore: { getState: () => ({ webdavConfig: davConfig, updateWebDAVLastSyncTime: vi.fn() }) },
 }))
 
 import { CacheService } from '../src/services/cacheService'
@@ -185,6 +190,9 @@ describe('按新键清除', () => {
 
 describe('云同步与历史', () => {
   beforeEach(() => vi.clearAllMocks())
+  afterEach(async () => {
+    for (const job of await listPending()) await clearPending(job.id)
+  })
 
   const summary = {
     title: '书', author: '', chapters: [], connections: '', overallSummary: '', charts: charts as never,
@@ -207,73 +215,104 @@ describe('云同步与历史', () => {
     expect(autoSyncMock.syncChartsJson).not.toHaveBeenCalled()
   })
 
-  it('syncMindMapResult：去扩展名，返回是否失败', async () => {
-    autoSyncMock.syncMindMap.mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('x'))
-    const mm = { title: '', author: '', chapters: [] }
-    expect(await syncMindMapResult(mm, 'a.b.epub')).toBe(false)
-    expect(autoSyncMock.syncMindMap.mock.calls[0][1]).toBe('a.b')
+  const manifest = {
+    mode: 'combined-mindmap' as const, fileName: 'a.epub', processedAt: 'test', model: 'm',
+    source: 'sha256-' + '1'.repeat(64), chapterCount: 2, processedChapters: 2, failedChapters: 0, isPartial: false,
+  }
+  const mm = {
+    title: '书', author: '',
+    chapters: [{ id: 'c1', title: '一', content: '', mindMap: { nodeData: { id: 'r', topic: '一' } } as never, processed: true }],
+    combinedMindMap: { nodeData: { id: 'r', topic: '书' } } as never,
+  }
+  function mapServer(initial?: string, etag = '"current"') {
+    let remote = initial
+    const put = webdavMock.putFileContents.mockReset()
+    webdavMock.getFileContents.mockImplementation(async () => remote
+      ? { success: true, data: remote, etag } : { success: false, status: 404 })
+    put.mockImplementation(async (_path, text, overwrite, tag) => {
+      expect(overwrite).toBe(!!remote)
+      expect(tag).toBe(remote ? '"current"' : undefined)
+      remote = text
+      return { success: true }
+    })
+    webdavMock.syncFiles.mockReset().mockResolvedValue({ success: true })
+    return { put, read: () => remote && JSON.parse(remote) }
+  }
+
+  it('单书未启用自动同步和缺少清单时均不写导图', async () => {
+    const { put } = mapServer()
+    davConfig.autoSync = false
+    try {
+      expect(await syncMindMapResult(mm, 'a.epub', manifest)).toBe(false)
+    } finally { davConfig.autoSync = true }
     expect(await syncMindMapResult(mm, 'a.epub')).toBe(true)
-    expect(await syncMindMapResult(mm, 'a.epub')).toBe(true)
+    expect(put).not.toHaveBeenCalled()
+    expect(webdavMock.syncFiles).not.toHaveBeenCalled()
   })
 
-  it('syncMindMapResult：autoSync 实际上传成功后才补写 manifest', async () => {
-    const cfg = davConfig as Record<string, unknown>
-    const mm = { title: '', author: '', chapters: [] }
-    const manifest = {
-      mode: 'mindmap' as const, fileName: 'a.epub', processedAt: 't', model: 'm',
-      chapterCount: 2, processedChapters: 2, failedChapters: 0, isPartial: false,
-    }
-    webdavMock.uploadFile.mockReset()
-
-    // autoSync 关闭：在构建待传记录之前就跳过同步，也不能写标记
-    cfg.autoSync = false
-    autoSyncMock.syncMindMap.mockClear()
+  it('单书导图先条件占位，再上传导图，最后按占位的 ETag 确认完成', async () => {
+    const { put, read } = mapServer()
     expect(await syncMindMapResult(mm, 'a.epub', manifest)).toBe(false)
-    expect(autoSyncMock.syncMindMap).not.toHaveBeenCalled()
-    expect(webdavMock.uploadFile).not.toHaveBeenCalled()
-
-    // autoSync 开启：写到批量判定读取的同一路径
-    cfg.autoSync = true
-    autoSyncMock.syncMindMap.mockResolvedValueOnce(true)
-    webdavMock.uploadFile.mockResolvedValueOnce({ success: true })
-    expect(await syncMindMapResult(mm, 'a.epub', manifest)).toBe(false)
-    expect(webdavMock.uploadFile.mock.calls[0][0]).toBe('/fr/a/a_mindmap_manifest.json')
-    expect(JSON.parse(webdavMock.uploadFile.mock.calls[0][1])).toMatchObject({ mode: 'mindmap', isPartial: false })
-
-    // 标记写失败视为同步失败
-    autoSyncMock.syncMindMap.mockResolvedValueOnce(true)
-    webdavMock.uploadFile.mockResolvedValueOnce({ success: false, error: 'x' })
+    expect(put.mock.calls[0][0]).toBe('/fr/a/a_mindmap_manifest.json')
+    expect(JSON.parse(put.mock.calls[0][1])).toMatchObject({ source: manifest.source, isPartial: true })
+    expect(put.mock.invocationCallOrder[0]).toBeLessThan(webdavMock.syncFiles.mock.invocationCallOrder[0])
+    expect(put.mock.invocationCallOrder[1]).toBeGreaterThan(webdavMock.syncFiles.mock.invocationCallOrder[0])
+    expect(read()).toEqual(manifest)
+    expect(await listPending()).toEqual([])
+    put.mockResolvedValueOnce({ success: false, status: 412 })
     expect(await syncMindMapResult(mm, 'a.epub', manifest)).toBe(true)
-    cfg.autoSync = true
+    expect(await listPending()).toMatchObject([{ name: 'a.epub', maps: { manifest: JSON.stringify(manifest, null, 2) } }])
+    expect(webdavMock.syncFiles).toHaveBeenCalledOnce()
   })
 
-  it('uploadMindMapBundle：沿用单书目录布局，导图写成功后才写 manifest', async () => {
-    webdavMock.syncFiles.mockResolvedValueOnce({ success: true })
-    webdavMock.uploadFile.mockResolvedValueOnce({ success: true })
-    const mm = {
-      title: '书', author: '',
-      chapters: [
-        { id: 'c1', title: '一', content: '', mindMap: { nodeData: { id: 'r', topic: '一' } } as never, processed: true },
-        { id: 'c2', title: '二', content: '', processed: false },
-      ],
-      combinedMindMap: { nodeData: { id: 'r', topic: '书' } } as never,
-    }
-    const manifest = {
-      mode: 'combined-mindmap' as const, fileName: 'a.epub', processedAt: 'now', model: 'm',
-      chapterCount: 2, processedChapters: 1, failedChapters: 1, isPartial: true,
-    }
-    expect(await uploadMindMapBundle(mm, 'a.epub', manifest)).toEqual({ success: true })
-    const files = webdavMock.syncFiles.mock.calls[0][0]
-    expect(files.map((f: { path: string }) => f.path)).toEqual(['a/mindmaps/a_chapter_1_mindmap.json', 'a/a_combined_mindmap.json'])
-    expect(webdavMock.uploadFile.mock.calls[0][0]).toBe('/fr/a/a_mindmap_manifest.json')
-    expect(JSON.parse(webdavMock.uploadFile.mock.calls[0][1])).toMatchObject({ isPartial: true })
+  it('新建导图占位后没有强 ETag，提示不支持条件写，保留原件且不发送分章', async () => {
+    const { put, read } = mapServer(undefined, 'W/"1"')
+    const r = await uploadMindMapBundle(mm, 'a.epub', manifest)
+    expect(r).toMatchObject({ success: false, error: expect.stringContaining('强 ETag') })
+    expect(read()).toMatchObject({ isPartial: true })
+    expect(put).toHaveBeenCalledOnce()
+    expect(webdavMock.syncFiles).not.toHaveBeenCalled()
+    const [job] = await listPending()
+    expect(job.maps?.manifest).toBe(JSON.stringify(manifest, null, 2))
+    const restored = mapServer(JSON.stringify(read()))
+    const confirm = vi.fn().mockResolvedValue(true)
+    expect(await retryUpload(job, false, undefined, confirm)).toBe('saved')
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ kind: 'conflict' }))
+    expect(restored.read()).toEqual(manifest)
+    expect(await fetchPending(job.id)).toBeUndefined()
+  })
 
+  it('批量最终清单 412 后重试复用待传包和原费用，成功后释放副本', async () => {
+    const { put, read } = mapServer()
+    const send = put.getMockImplementation()!
+    put.mockImplementationOnce(send).mockResolvedValueOnce({ success: false, status: 412 })
+    const batch = { chapterCount: 2, processedChapters: 2, skippedChapters: 0, costUSD: 1, costRMB: 7, totalTokens: 12, startTime: 'a', endTime: 'b' }
+    const id = 'batch:map'
+    expect(await uploadMindMapBundle(mm, 'a.epub', manifest, undefined, { id, batch })).toMatchObject({ success: false, status: 412 })
+    expect(read()).toMatchObject({ isPartial: true })
+    const job = await fetchPending(id)
+    expect(job?.batch).toEqual(batch)
+    expect(job?.maps?.files).toEqual(webdavMock.syncFiles.mock.calls[0][0])
+    const retry = retryBatch({ id: 'map', fileName: 'a.epub', uploadOnly: true } as BatchQueueItem)
+    await vi.waitFor(() => expect(useQuestions.getState().queue[0]?.kind).toBe('conflict'))
+    useQuestions.getState().queue[0].answer(true)
+    expect(await retry).toMatchObject({ success: true, metadata: batch })
+    expect(read()).toEqual(manifest)
+    expect(await fetchPending(id)).toBeUndefined()
+  })
+
+  it('批量导图沿用单书目录，断写保留未完成占位，旧结果冲突时文件和清单都不动', async () => {
+    const { read } = mapServer()
     webdavMock.syncFiles.mockResolvedValueOnce({ success: false, error: '部分失败' })
     expect(await uploadMindMapBundle(mm, 'a.epub', manifest)).toEqual({ success: false, error: '部分失败' })
-    expect(webdavMock.uploadFile).toHaveBeenCalledTimes(1)
-    webdavMock.syncFiles.mockResolvedValueOnce({ success: true })
-    webdavMock.uploadFile.mockResolvedValueOnce({ success: false, error: 'm' })
-    expect((await uploadMindMapBundle(mm, 'a.epub', manifest)).error).toBe('m')
+    const files = webdavMock.syncFiles.mock.calls[0][0]
+    expect((await listPending())[0]?.maps?.files).toEqual(files)
+    expect(files.map((f: { path: string }) => f.path)).toEqual(['a/mindmaps/a_chapter_1_mindmap.json', 'a/a_combined_mindmap.json'])
+    expect(read()).toMatchObject({ isPartial: true, source: manifest.source })
+    const remote = mapServer(JSON.stringify({ ...manifest, source: 'sha256-' + '2'.repeat(64) }))
+    expect(await uploadMindMapBundle(mm, 'a.epub', manifest)).toMatchObject({ success: false, error: '同名冲突' })
+    expect(remote.put).not.toHaveBeenCalled()
+    expect(webdavMock.syncFiles).not.toHaveBeenCalled()
   })
 
   it('recordHistory 写入历史；store 抛错不外抛', () => {

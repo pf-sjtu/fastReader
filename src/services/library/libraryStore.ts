@@ -32,6 +32,9 @@ interface LibraryState {
   /** 云端书目（KV）；catalogLoaded 之前书架可能是空的，界面应显示「加载中」而不是「没有书」 */
   catalog: CoverIndex
   catalogLoaded: boolean
+  catalogFailed: boolean
+  mirrorFailed: boolean
+  mirrorLoading: boolean
   /** 正在刷新（镜像已显示时，界面只在角落转圈，不遮住内容） */
   refreshing: boolean
   /** 本次会话内是否成功扫描过 WebDAV；false = 状态/进度来自镜像，可能不是最新 */
@@ -105,6 +108,9 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
   index: emptyIndex(0),
   catalog: {},
   catalogLoaded: false,
+  catalogFailed: false,
+  mirrorFailed: false,
+  mirrorLoading: false,
   refreshing: false,
   fresh: false,
   scannedAt: 0,
@@ -116,14 +122,16 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
 
   loadCatalog: () => {
     if (catalogInflight) return catalogInflight
-    catalogInflight = fetchCoverIndex()
+    let catalogFailed = false
+    catalogInflight = fetchCoverIndex(undefined, () => { catalogFailed = true })
       .then((c) => {
         // 失败时 fetchCoverIndex 返回空：已有目录就别覆盖成空
         if (Object.keys(c).length > 0 || Object.keys(get().catalog).length === 0) set({ catalog: c })
       })
+      .catch(() => { catalogFailed = true })
       .finally(() => {
         catalogInflight = null
-        set({ catalogLoaded: true })
+        set({ catalogLoaded: true, catalogFailed })
       })
     return catalogInflight
   },
@@ -134,12 +142,16 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       set({ unavailable: true, connecting: false })
       return
     }
-    set({ unavailable: false })
+    set({ unavailable: false, mirrorLoading: true, mirrorFailed: false })
     try {
-      const cached = migrateIndex(await readLibraryMirror())
+      const raw = await readLibraryMirror()
+      const cached = migrateIndex(raw)
+      if (raw && !cached) set({ mirrorFailed: true })
       if (cached && Object.keys(get().index.entries).length === 0) set({ index: cached })
     } catch {
-      /* 镜像读不到不要紧：书架照样由云端书目撑起来 */
+      set({ mirrorFailed: true })
+    } finally {
+      set({ mirrorLoading: false })
     }
   },
 

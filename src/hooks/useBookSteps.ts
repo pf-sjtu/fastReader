@@ -5,7 +5,7 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { captureRunConfig } from '@/services/runConfig'
+import { captureStepConfig, type StepModelChoice } from '@/services/regeneration/stepModel'
 import { fixedIO } from '@/services/cloudWrite/io'
 import { syncStep } from '@/services/cloudWrite/syncStep'
 import { buildEntityTable } from '@/services/prompts/chapterMeta'
@@ -20,6 +20,7 @@ import { commitBookStep, createStepAI, watchStepSettings } from './stepRun'
 export type BookStepKind = 'connections' | 'overall'
 
 interface Deps {
+  file?: File | null
   generationRef: { current: GenerationCounter }
   bookSummary: BookSummary | null
   setBookSummary: Dispatch<SetStateAction<BookSummary | null>>
@@ -27,13 +28,13 @@ interface Deps {
   resolveUploadKey: (explicit?: string | null) => string | null
 }
 
-export function useBookSteps({ generationRef, bookSummary, setBookSummary, resolveUploadKey }: Deps) {
+export function useBookSteps({ file, generationRef, bookSummary, setBookSummary, resolveUploadKey }: Deps) {
   const { t } = useTranslation()
   const [running, setRunning] = useState<BookStepKind | null>(null)
   const busyRef = useRef(false)
 
   const retryBookStep = useCallback(
-    async (kind: BookStepKind) => {
+    async (kind: BookStepKind, choice?: StepModelChoice) => {
       if (!bookSummary || busyRef.current) return
       const usable = promptChapters(bookSummary.chapters ?? [])
       if (!usable.length) {
@@ -46,6 +47,11 @@ export function useBookSteps({ generationRef, bookSummary, setBookSummary, resol
         return
       }
       const state = useConfigStore.getState()
+      const run = captureStepConfig(state, choice)
+      if (!run) {
+        toast.error(t('regen.stepUnavailable'))
+        return
+      }
       const davEnabled = state.webdavConfig.enabled
       const cacheName = resolveUploadKey(null)
       const io = fixedIO()
@@ -56,7 +62,6 @@ export function useBookSteps({ generationRef, bookSummary, setBookSummary, resol
       const toastId = toast.loading(t('results.step.running'))
       const stopWatching = watchStepSettings()
       try {
-        const run = captureRunConfig(state)
         const ai = createStepAI(run, bookSummary, () => !isStale())
         const entityTable = buildEntityTable(bookSummary.chapters.map((c) => c.meta))
         const opts = entityTable ? { entityTable } : undefined
@@ -72,9 +77,9 @@ export function useBookSteps({ generationRef, bookSummary, setBookSummary, resol
         if (!isUsableText(text)) throw new Error(t('results.step.emptyResult'))
         // 记下按哪一版章节生成：之后章节再变就能标「基于旧版章节」
         const field = kind === 'connections' ? { connections: text } : { overallSummary: text }
-        const { next, complete } = commitBookStep(bookSummary, kind, field, setBookSummary)
+        const { next, complete } = commitBookStep(bookSummary, kind, run.aiConfig.model, field, setBookSummary)
         if (cacheName && davEnabled) {
-          const reason = await syncStep(io, next, cacheName, kind, complete)
+          const reason = await syncStep(io, next, cacheName, kind, complete, file)
           if (reason) toast.warning(reason)
         }
         toast.success(t('results.step.done'), { id: toastId })
@@ -91,7 +96,7 @@ export function useBookSteps({ generationRef, bookSummary, setBookSummary, resol
         setRunning(null)
       }
     },
-    [bookSummary, generationRef, setBookSummary, resolveUploadKey, t]
+    [file, bookSummary, generationRef, setBookSummary, resolveUploadKey, t]
   )
 
   return { retryBookStep, stepRunning: running }

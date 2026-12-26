@@ -5,6 +5,7 @@ import { logger } from '@/lib/logger'
 import { createUsageHandler } from '@/services/usage/recorder'
 import { idbBackend, emptyStudyData, isStudyStale, legacyStudyKeyOf, mergeStudyData, migrateLegacyFp, sanitizeStudyData, staleParts as stalePartsOf, studyEnvelopeFp, studyKeyOf, type StudyBackend, type StudyData } from './persistence'
 import {
+  artifactTarget,
   bookKeyOf,
   buildEnvelope,
   isInputsStale,
@@ -18,6 +19,8 @@ import {
   type SyncContext,
 } from '@/services/artifacts'
 import { createArtifactOutbox } from '@/services/artifacts/outbox'
+import { protectEdit } from '@/services/localData/status'
+import { readPendingStudy } from '@/services/localData/pending'
 import type { StudyState, StudySyncState } from './studyStoreTypes'
 
 /** 云端写回节流：连点重新生成 / 连答几题不必写几次 WebDAV */
@@ -100,8 +103,11 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
       ...(patch.quiz ? { quizUpdatedAt: now } : {}),
     }
     set({ data, stale: isStudyStale(data, key), staleParts: stalePartsOf(data, key) })
-    void studyDeps.backend.save(key, data).catch((e) => logger.warn('[study] 保存失败', e))
-    scheduleSync(key)
+    const meta = bookMeta
+    const value = { meta, data }
+    protectEdit({ kind: 'study', key, target: artifactTarget(), value },
+      () => studyDeps.backend.save(key, { ...data, artifactBookKey: meta?.bookKey }),
+      meta && meta.fp === key ? id => outbox.enqueue(JSON.stringify([meta.bookKey, key]), { meta, data }, id) : undefined)
     return true
   }
 
@@ -143,11 +149,11 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
         }
         if (merged?.changedLocal && isCurrent() && get().data === local) {
           set({ data: value, stale: isStudyStale(value, key), staleParts: stalePartsOf(value, key) })
-          await studyDeps.backend.save(key, value)
+          await studyDeps.backend.save(key, { ...value, artifactBookKey: meta.bookKey })
         } else if (merged?.changedLocal && known.status === 'ok' && !isCurrent()) {
           const latest = sanitizeStudyData(await studyDeps.backend.load(key))
           const combined = mergeEnvelope(latest, { ...known.env, data: value }, key, true)
-          if (combined.changedLocal) await studyDeps.backend.save(key, combined.data)
+          if (combined.changedLocal) await studyDeps.backend.save(key, { ...combined.data, artifactBookKey: meta.bookKey })
         }
         status('synced')
         return true
@@ -186,7 +192,7 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
     const merged = mergeEnvelope(local, parsed.env, key)
     if (merged.changedLocal) {
       set({ data: merged.data, stale: isStudyStale(merged.data, key), staleParts: stalePartsOf(merged.data, key) })
-      void studyDeps.backend.save(key, merged.data).catch((e) => logger.warn('[study] 保存失败', e))
+      void studyDeps.backend.save(key, { ...merged.data, artifactBookKey: ctx.bookKey }).catch((e) => logger.warn('[study] 保存失败', e))
     }
     set({ sync: 'synced' })
     // 本机有云端没有的东西（比如新答的题）：排一次写回
@@ -227,6 +233,7 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
     })
     // 记下这次加载：同一本书再次 bind（StrictMode / 组件重挂载）会直接早退，
     // 但调用方的 `.then(autoGenerate)` 必须等到本机数据读完——否则它看到的是空数据，会重复生成并清掉答题记录
+    const target = artifactTarget()
     const run = (async () => {
       let loaded = await studyDeps.backend.load(key).catch(() => null)
       // 升级迁移：本机数据还存在旧算法键下（指纹算法改成按内容），读出来换到新键，旧键不删
@@ -238,9 +245,13 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
           migrated = true
         }
       }
+      if (studyDeps.artifacts === defaultArtifactSync) {
+        loaded = await readPendingStudy(nextMeta.bookKey, key, loaded, target)
+      }
       if (binding !== generation) return
+      if (target !== artifactTarget()) return set({ sync: 'offline' })
       const local: StudyData = loaded ? { ...sanitizeStudyData(loaded) } : emptyStudyData()
-      if (migrated) void studyDeps.backend.save(key, local).catch((e) => logger.warn('[study] 迁移保存失败', e))
+      if (migrated) void studyDeps.backend.save(key, { ...local, artifactBookKey: nextMeta.bookKey }).catch((e) => logger.warn('[study] 迁移保存失败', e))
       if (loaded) {
         // 本机这份就是按当前指纹存的：哪一份没写指纹（旧数据）就给哪一份补当前指纹，别把它误判成「按旧总结生成」
         if (local.kit && !local.kitFp) local.kitFp = key

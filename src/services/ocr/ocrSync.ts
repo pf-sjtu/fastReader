@@ -10,6 +10,7 @@
  * （同名不同文件）——既不采用也不覆盖。合并一律「已有的同键条目不被替换，只补缺」。
  */
 import { createStore, get, set } from 'idb-keyval'
+import { paidWrite } from '../localData/status'
 import { buildEnvelope, loadArtifactResult, writeArtifact, type ArtifactLoad, type SyncContext } from '@/services/artifacts'
 import { cacheService } from '@/services/cacheService'
 import { bookPrefix } from '@/services/pipeline/cacheKeys'
@@ -62,7 +63,7 @@ let store: ReturnType<typeof createStore> | null = null
 const ocrDb = () => (store ??= createStore('juhua-ocr', 'books'))
 
 export const idbOcrStore: OcrLocalStore = createOcrLocalStore(
-  { get: (k) => get(k, ocrDb()), set: (k, v) => set(k, v, ocrDb()) },
+  { get: (k) => get(k, ocrDb()), set: (k, v) => paidWrite('ocr:' + k, () => set(k, v, ocrDb())) },
   { get: (k) => cacheService.get(k), delete: (k) => cacheService.delete(k) }
 )
 

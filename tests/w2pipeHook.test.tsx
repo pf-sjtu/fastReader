@@ -6,7 +6,13 @@ import 'fake-indexeddb/auto'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act } from 'react'
 import { create } from 'zustand'
-import { mount } from './uiTestUtils'
+import { click, findButton, mount, waitFor } from './uiTestUtils'
+import { ActionDialogs } from '@/components/ActionDialogs'
+import i18n from '@/i18n'
+import { cacheService } from '@/services/cacheService'
+import { entryPrefix, legacyBookIdsOf } from '@/services/pipeline/cacheKeys'
+import { emptyRevisionBook, recordVersion, revisionDeps, sourceHashOf } from '@/services/regeneration/revisionStore'
+import { bookKeyOf } from '@/services/artifacts'
 
 const h = vi.hoisted(() => ({
   toast: Object.assign(vi.fn(), {
@@ -26,6 +32,7 @@ const h = vi.hoisted(() => ({
     initialize: vi.fn(async () => ({ success: true })),
     existsStatus: vi.fn(async () => 'missing'),
     getFileContents: vi.fn(),
+    putFileContents: vi.fn(async () => ({ success: true })),
     downloadFileAsFile: vi.fn(async () => ({ success: true, data: new File([new TextEncoder().encode('x')], 'late.epub') })),
   },
 }))
@@ -96,14 +103,23 @@ type Api = ReturnType<typeof useBookProcessing>
 const box: { api: Api | null } = { api: null }
 function Harness() {
   box.api = useBookProcessing()
-  return null
+  return <ActionDialogs />
+}
+async function answerClear(start: () => Promise<void>, accept: boolean, detail?: string) {
+  let job!: Promise<void>
+  act(() => { job = start() })
+  const dialog = () => document.querySelector('[role="alertdialog"]')
+  await waitFor(() => expect(dialog()).toBeTruthy())
+  if (detail) expect(dialog()?.textContent).toContain(detail)
+  click(accept ? dialog()?.querySelectorAll('button')[1] : findButton(i18n.t('common.cancel')))
+  await act(async () => { await job })
 }
 const api = () => box.api as Api
 
 const S1_KEYS = [
-  'file', 'processing', 'extractingChapters', 'progress', 'currentStep', 'currentProcessingChapter',
+  'file', 'processing', 'processingStartedAt', 'extractingChapters', 'progress', 'currentStep', 'currentProcessingChapter',
   'extractedChapters', 'bookData', 'selectedChapters', 'customPrompt', 'bookSummary', 'bookMindMap',
-  'expandedChapters', 'cloudCacheMetadata', 'isCheckingCloudCache', 'cloudCacheContent',
+  'expandedChapters', 'dav', 'cloudCacheMetadata', 'isCheckingCloudCache', 'cloudCacheContent',
   'cloudCacheIsPartial', 'cloudCacheStatusUnknown', 'cloudChartsFileFound', 'chartsGenerating', 'stepRunning',
   'rightPanelContent', 'currentViewingChapter', 'currentViewingChapterSummary', 'previewFontSize',
   'isPreviewFullscreen', 'previewCardRef', 'isWebDAVBrowserOpen', 'tokenUsage', 'processingMode',
@@ -138,7 +154,10 @@ const flush = () => act(async () => {
 })
 
 describe('useBookProcessing 组合入口', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    h.webdav.getFileContents.mockReset().mockResolvedValue({ success: false, status: 404, error: '404 Not Found' })
+  })
 
   it('保留既有入口，并提供 PDF 提取状态和取消动作', () => {
     const m = mount(<Harness />)
@@ -176,8 +195,16 @@ describe('useBookProcessing 组合入口', () => {
     expect(h.ai.overall).not.toHaveBeenCalled()
     expect(api().bookSummary?.chapters.map((c) => c.summary)).toEqual(['摘要:第一章', '摘要:第二章'])
 
-    act(() => api().clearChapterCache('chapter-1'))
-    await flush()
+    await answerClear(api().clearBookCache, false, i18n.t('actions.bookDetail', { count: 2, name: file.name }))
+    expect(api().bookSummary?.chapters[0].processed).toBe(true)
+    const failed = vi.spyOn(cacheService, 'deleteByPrefix').mockRejectedValueOnce(new Error('写入失败'))
+    h.toast.success.mockClear()
+    await answerClear(() => api().clearChapterCache('chapter-1'), true, '第一章')
+    expect(api().bookSummary?.chapters[0].processed).toBe(true)
+    expect(h.toast.success).not.toHaveBeenCalled()
+    expect(h.toast.error).toHaveBeenCalledWith(i18n.t('actions.failed'))
+    failed.mockRestore()
+    await answerClear(() => api().clearChapterCache('chapter-1'), true, i18n.t('actions.cost'))
     expect(api().bookSummary?.chapters[0].processed).toBe(false)
     await act(async () => {
       await api().restartProcessing()
@@ -186,6 +213,41 @@ describe('useBookProcessing 组合入口', () => {
     expect(h.ai.summarize).toHaveBeenCalledTimes(1)
     expect(h.ai.summarize.mock.calls[0][0]).toBe('第一章')
     m.unmount()
+  })
+
+  it('整书预告按真实章数去重，单章清除先说明取消采用版，再按原文章键删除', async () => {
+    const page = mount(<Harness />)
+    try {
+      const file = new File(['24 章'], '清理测试.epub')
+      await act(async () => { await api().handleFileSelect(file) })
+      const id = (await api().getBookId())!
+      const key = (i: number) => entryPrefix(id, 'summary', 'chapter-' + i) + 'test'
+      for (let i = 1; i <= 24; i++) await cacheService.set(key(i), '结果')
+      await cacheService.set(entryPrefix(legacyBookIdsOf(id)[0], 'mindmap', 'chapter-1') + 'extra', '图')
+      await cacheService.set(entryPrefix(id, 'summary', 'chapter-1') + 'extra', '另一模型')
+      await answerClear(api().clearBookCache, false, i18n.t('actions.bookDetail', { count: 24, name: file.name }))
+      expect(await cacheService.get(key(1))).toBe('结果')
+      const src = api().extractedChapters![0]
+      const hash = sourceHashOf(src)!
+      const book = { title: '采用版测试', author: '', overallSummary: '', connections: '',
+        chapters: [{ ...src, id: 'cloud-1', processed: true, summary: '采用版' }] }
+      const version = { text: '采用版', provenance: { model: 'A', at: Date.now(), promptFp: '1' } }
+      await revisionDeps.backend.save(bookKeyOf(book), recordVersion(emptyRevisionBook(), hash, src.title, version))
+      act(() => api().setBookSummary(book))
+      await waitFor(() => expect(api().regen.info('cloud-1').revision).toBeTruthy())
+      const clear = () => api().clearChapterCache('cloud-1')
+      await answerClear(clear, false, i18n.t('actions.pin'))
+      expect(await cacheService.get(key(1))).toBe('结果')
+      expect(api().regen.info('cloud-1').revision).toBeTruthy()
+      expect(h.webdav.putFileContents).not.toHaveBeenCalled()
+      await answerClear(clear, true, i18n.t('actions.pin'))
+      expect(await cacheService.get(key(1))).toBeNull()
+      expect(await cacheService.get(key(2))).toBe('结果')
+      expect((await revisionDeps.backend.load(bookKeyOf(book)))?.tombstones?.[hash]).toBeTruthy()
+      expect(api().regen.info('cloud-1').revision).toBeNull()
+      expect(h.webdav.putFileContents).toHaveBeenCalledWith(
+        expect.stringContaining('/revisions.json.gz'), expect.anything(), false, undefined, expect.anything())
+    } finally { page.unmount() }
   })
 
   it('历史加载：解析云端 MD；缺图表时不自动调 AI，用户点「生成」才调', async () => {
@@ -215,7 +277,9 @@ describe('useBookProcessing 组合入口', () => {
     })
     await flush()
     expect(h.ai.charts).toHaveBeenCalledTimes(1)
-    expect(h.autoSync.syncChartsJson.mock.calls[0][0]).toBe('cloud.epub')
+    expect(api().file).toBeNull()
+    expect(api().bookSummary?.charts).toBeTruthy()
+    expect(h.autoSync.syncChartsJson).not.toHaveBeenCalled()
     m.unmount()
   })
 
@@ -373,14 +437,13 @@ describe('useBookProcessing 组合入口', () => {
     expect(h.toast.warning).toHaveBeenCalled() // 不完整提示
     expect(h.ai.charts).not.toHaveBeenCalled() // 不完整缓存不自动补图
 
-    act(() => api().clearSpecificCache('connections'))
-    act(() => api().clearSpecificCache('overall_summary'))
-    act(() => api().clearSpecificCache('key_charts'))
-    act(() => api().clearSpecificCache('merged_mindmap'))
-    act(() => api().clearSpecificCache('selected_chapters'))
+    for (const kind of ['connections', 'overall_summary', 'key_charts', 'merged_mindmap']) {
+      await answerClear(() => api().clearSpecificCache(kind), true, i18n.t('actions.partial'))
+    }
+    await act(async () => { await api().clearSpecificCache('selected_chapters') })
     await flush()
     expect(api().bookSummary).toMatchObject({ connections: '', overallSummary: '', charts: null })
-    act(() => api().clearBookCache())
+    await answerClear(api().clearBookCache, true)
     await flush()
     expect(api().bookSummary).toBeNull()
     m.unmount()
@@ -406,11 +469,13 @@ describe('useBookProcessing 组合入口', () => {
       pending = api().processBook()
     })
     await flush()
+    expect(api().processingStartedAt).toEqual(expect.any(Number))
     act(() => api().cancelProcessing())
     await act(async () => {
       await pending
     })
     expect(api().processing).toBe(false)
+    expect(api().processingStartedAt).toBeUndefined()
     expect(h.toast.info).toHaveBeenCalled()
 
     const chapter = api().extractedChapters![0]

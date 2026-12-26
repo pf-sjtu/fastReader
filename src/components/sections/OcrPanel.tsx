@@ -30,10 +30,10 @@ interface Props {
 export function OcrPanel({ file, active, onApply }: Props) {
   const { t } = useTranslation()
   const ocr = useScannedPdfOcr(file, active, onApply)
-  const [from, setFrom] = useState(1)
-  const [to, setTo] = useState(0)
+  const [from, setFrom] = useState('1')
+  const [to, setTo] = useState<string>()
   const { phase } = ocr
-  const last = to || ocr.totalPages
+  const last = to ?? String(ocr.totalPages)
   const cost = (e: OcrEstimate) => (e.costRMB === null ? t('ocr.costUnknown') : `¥${e.costRMB.toFixed(2)}`)
   // 价格未知时比的是 token 总量（与 calibrate 同口径）
   const amount = (e: OcrEstimate) => (e.costRMB === null ? `${formatCount(e.inputTokens + e.outputTokens)} tokens` : `¥${e.costRMB.toFixed(2)}`)
@@ -65,27 +65,30 @@ export function OcrPanel({ file, active, onApply }: Props) {
             </div>
           ))}
           {ocr.vision === false && <p className="t-note text-warning break-words">{t('ocr.notVision')}</p>}
-          <div className="flex flex-wrap items-end gap-2">
+          <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+            event.preventDefault()
+            if (ocr.vision !== false) ocr.prepare(Number(from), Number(last), ocr.vision === undefined)
+          }}>
             <div className="space-y-1">
               <Label htmlFor="ocr-from">{t('ocr.rangeFrom')}</Label>
-              <Input id="ocr-from" className="w-24" type="number" min={1} max={ocr.totalPages} value={from} onChange={(e) => setFrom(Number(e.target.value) || 1)} />
+              <Input id="ocr-from" className="w-24" type="number" required min={1} max={ocr.totalPages} value={from} onChange={(e) => setFrom(e.target.value)} />
             </div>
             <div className="space-y-1">
               <Label htmlFor="ocr-to">{t('ocr.rangeTo')}</Label>
-              <Input id="ocr-to" className="w-24" type="number" min={1} max={ocr.totalPages} value={last} onChange={(e) => setTo(Number(e.target.value) || ocr.totalPages)} />
+              <Input id="ocr-to" className="w-24" type="number" required min={Number(from) || 1} max={ocr.totalPages} value={last} onChange={(e) => setTo(e.target.value)} />
             </div>
             {ocr.vision === true && (
-              <Button onClick={() => ocr.prepare(from, last)} data-testid="ocr-start">
+              <Button type="submit" data-testid="ocr-start">
                 {t('ocr.start')}
               </Button>
             )}
             {ocr.vision === false && <Button disabled>{t('ocr.start')}</Button>}
             {ocr.vision === undefined && (
-              <Button variant="outline" onClick={() => ocr.prepare(from, last, true)} data-testid="ocr-trial">
+              <Button type="submit" variant="outline" data-testid="ocr-trial">
                 {t('ocr.trial')}
               </Button>
             )}
-          </div>
+          </form>
           {ocr.vision === undefined && <p className="t-note text-muted-foreground break-words">{t('ocr.visionUnknown')}</p>}
         </>
       )}
@@ -121,13 +124,18 @@ export function OcrPanel({ file, active, onApply }: Props) {
       )}
 
       <AlertDialog open={phase.kind === 'confirm'} onOpenChange={(open) => !open && ocr.back()}>
-        <AlertDialogContent data-testid="ocr-confirm">
+        <AlertDialogContent data-testid="ocr-confirm" className="max-h-[90vh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>{t('ocr.confirmTitle')}</AlertDialogTitle>
             <AlertDialogDescription className="break-words">
               {phase.kind === 'confirm' && estimateLine(phase.estimate)}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {phase.kind === 'confirm' && phase.pages.length > 0 && (
+            <p className="t-note break-words">
+              {t('ocr.rangeFrom')} {phase.pages[0]} · {t('ocr.rangeTo')} {phase.pages.at(-1)}
+            </p>
+          )}
           <p className="t-note text-muted-foreground break-words">{t('ocr.confirmNote', { model: ocr.model })}</p>
           {phase.kind === 'confirm' && phase.trial && <p className="t-note text-warning break-words">{t('ocr.trialNote')}</p>}
           <AlertDialogFooter>

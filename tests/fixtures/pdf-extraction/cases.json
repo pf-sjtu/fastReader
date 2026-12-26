@@ -306,8 +306,8 @@
       ],
       "expect": {
         "chapters": [
-          { "title": "第一章 背景", "startPage": 1 },
-          { "title": "第二章 方法", "startPage": 3, "startsWith": "第二章 方法" }
+          { "title": "第一章 背景", "startPage": 1, "endPage": 2 },
+          { "title": "第二章 方法", "startPage": 3, "endPage": 3, "startsWith": "第二章 方法" }
         ]
       }
     }

@@ -2,6 +2,10 @@ import 'fake-indexeddb/auto'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { BatchProcessingConfig, BatchQueueItem } from '../src/stores/batchQueueStore'
 import i18n from '../src/i18n'
+import { sourceDigest } from '@/services/source/identity'
+import { confirmLegacyBatch } from '@/services/batch/source'
+import { useQuestions } from '@/services/cloudWrite/decision'
+import { fetchPending } from '@/services/cloudWrite/pending'
 
 const {
   mockState,
@@ -56,12 +60,14 @@ const {
     }
   },
   webdavServiceMock: {
+    isInitialized: () => true,
+    putFileContents: vi.fn(),
     getFileContents: vi.fn(),
     uploadFile: vi.fn(),
     syncFiles: vi.fn(),
   },
   cloudCacheServiceMock: {
-    getCacheFileName: (name: string) => name,
+    getCacheFileName: (name: string) => name.replace(/\.[^/.]+$/, '') + '-完整摘要.md',
     fetchCacheFileNamesStatus: vi.fn(),
     checkCacheStatus: vi.fn(),
     isCachedByFileName: vi.fn(),
@@ -106,6 +112,25 @@ vi.mock('../src/services/metadataFormatter', async original => ({
 }))
 vi.mock('../src/services/cloudWrite/io', async original => ({
   ...await original<typeof import('../src/services/cloudWrite/io')>(),
+  startMaps: async (name: string) => {
+    const { webdavTargetKey, webdavTargetToken } = await import('../src/services/webdavProxyUtils')
+    const target = webdavTargetKey(mockState.webdavConfig as never)
+    const token = await webdavTargetToken(target)
+    const path = cloudCacheServiceMock.getMindMapManifestPath(name)
+    const saved = await cloudCacheServiceMock.readMindMapManifest(name, token)
+    let text = saved.status === 'ok' ? JSON.stringify(saved.manifest) : undefined
+    const io = {
+      target,
+      read: async () => text ? { status: 'ok', text, etag: '"1"' } : { status: 'missing' },
+      write: async (p: string, value: string, condition: unknown) => {
+        expect(condition).toEqual(text ? { etag: '"1"' } : 'missing')
+        text = value
+        await webdavServiceMock.uploadFile(p, value, true, token)
+        return 'saved'
+      },
+    }
+    return { path, io, base: saved.status === 'unknown' ? { status: 'error' } : await io.read() }
+  },
   startSummary: async (name: string) => {
     const path = cloudCacheServiceMock.getCacheFilePath(name)
     const status = cloudCacheServiceMock.isCachedByFileName(name) ? 'exists' : await cloudCacheServiceMock.checkCacheStatus(name)
@@ -114,7 +139,7 @@ vi.mock('../src/services/cloudWrite/io', async original => ({
     let text: string | undefined
     if (exists) {
       const meta = await cloudCacheServiceMock.readCacheMetadata(name)
-      text = '<!--\nsource: WebDAV\nmodel: M\nisPartial: ' + !!meta.metadata?.isPartial + '\n-->\n# 书'
+      text = meta.content ?? '<!--\nsource: ' + (meta.metadata?.source ?? 'WebDAV') + '\nfileName: ' + (meta.metadata?.fileName ?? '') + '\nmodel: M\nisPartial: ' + !!meta.metadata?.isPartial + '\n-->\n# 书'
     }
     const io = {
       target: JSON.stringify(['server', 'user', '/cache']),
@@ -283,8 +308,8 @@ describe('BatchProcessingEngine 行为测试', () => {
     })
     webdavServiceMock.uploadFile.mockResolvedValue({ success: true })
 
-    metadataFormatterMock.generate.mockReturnValue({ costUSD: 0, costRMB: 0 })
-    metadataFormatterMock.formatUnified.mockReturnValue('# 处理结果')
+    metadataFormatterMock.generate.mockImplementation(({ source, fileName }) => ({ source, fileName, costUSD: 0, costRMB: 0 }))
+    metadataFormatterMock.formatUnified.mockImplementation((_, m) => '<!--\nsource: ' + m.source + '\nfileName: ' + m.fileName + '\n-->\n# 处理结果')
   })
 
   it('AI 服务不可用时应返回可诊断失败信息', async () => {
@@ -334,7 +359,69 @@ describe('BatchProcessingEngine 行为测试', () => {
     expect(webdavServiceMock.getFileContents).not.toHaveBeenCalled()
   })
 
+  it('并发 3 时同主干两本依次核对，第二本不发请求，其他书正常完成', async () => {
+    const engine = new BatchProcessingEngine()
+    const files = new Map<string, string>()
+    const extract = vi.spyOn(internals(engine), 'extractChapters').mockResolvedValue(twoChapters)
+    const path = (name: string) => '/cache/' + cloudCacheServiceMock.getCacheFileName(name)
+    cloudCacheServiceMock.getCacheFilePath.mockImplementation(path)
+    cloudCacheServiceMock.isCachedByFileName.mockImplementation(name => files.has(path(name)))
+    cloudCacheServiceMock.readCacheMetadata.mockImplementation(async name => ({ content: files.get(path(name)) }))
+    webdavServiceMock.getFileContents.mockImplementation(async name => ({ success: true, data: new TextEncoder().encode(name).buffer }))
+    webdavServiceMock.uploadFile.mockImplementation(async (p, md) => { files.set(p, md); return { success: true } })
+    const queue = ['甲.txt', '甲.md', '乙.txt'].map(fileName => ({ ...baseItem, fileName, id: fileName, filePath: '/books/' + fileName }))
+    const result = await engine.startProcessing(queue, { ...baseConfig, fileConcurrency: 3 })
+    expect(result.results[1]).toMatchObject({ success: false, error: '同名冲突' })
+    expect(result.successCount).toBe(2)
+    expect(extract).toHaveBeenCalledTimes(2)
+    expect(aiInstances).toHaveLength(2)
+    expect(files.get(path('甲.md'))).toContain('甲.txt')
+    webdavServiceMock.uploadFile.mockReset()
+  })
+
+  it('开跑前一次列出 12 本待覆盖旧书，取消不下载，新书不预读摘要', async () => {
+    const items = Array.from({ length: 13 }, (_, i) => ({ ...baseItem, id: 'item-' + i, fileName: i + '.epub' }))
+    cloudCacheServiceMock.isCachedByFileName.mockReturnValue(true)
+    const names = new Set(items.slice(0, 12).map(i => cloudCacheServiceMock.getCacheFileName(i.fileName)))
+    const pending = confirmLegacyBatch(items, () => baseConfig, () => true, names)
+    await vi.waitFor(() => expect(useQuestions.getState().queue).toHaveLength(1))
+    const q = useQuestions.getState().queue[0]
+    expect(q).toMatchObject({ kind: 'legacyBatch', count: 12 })
+    expect(q.detail?.split('\n')).toEqual(items.slice(0, 12).map(i => i.fileName))
+    expect(cloudCacheServiceMock.readCacheMetadata).toHaveBeenCalledTimes(12)
+    q.answer(false)
+    expect(await pending).toBeNull()
+    expect(webdavServiceMock.getFileContents).not.toHaveBeenCalled()
+  })
+
+  it('同名旧文件不同扩展时不下载，已知同名不同内容时下载但不提取', async () => {
+    const engine = new BatchProcessingEngine()
+    cloudCacheServiceMock.isCachedByFileName.mockReturnValue(true)
+    cloudCacheServiceMock.readCacheMetadata.mockResolvedValueOnce({ metadata: { fileName: 'book.txt' } })
+    const config = { ...baseConfig, skipProcessed: true }
+    expect((await engine.processItem(baseItem, config)).error).toBe('同名冲突')
+    expect(webdavServiceMock.getFileContents).not.toHaveBeenCalled()
+    const source = await sourceDigest(new ArrayBuffer(9))
+    cloudCacheServiceMock.readCacheMetadata.mockResolvedValueOnce({ metadata: { source } })
+    expect((await engine.processItem(baseItem, config)).error).toBe('同名冲突')
+    expect(webdavServiceMock.getFileContents).toHaveBeenCalledOnce()
+    expect(webdavServiceMock.uploadFile).not.toHaveBeenCalled()
+    expect(aiInstances).toHaveLength(0)
+  })
+
   describe('提取预检（add-extraction-preflight）', () => {
+    it('批量 PDF 即使有文字章也按空页比例阻断，并且不会向模型发送', async () => {
+      const engine = new BatchProcessingEngine()
+      vi.spyOn(internals(engine), 'extractChapters').mockImplementation(async (...args) => {
+        const report = args[4] as (r: unknown) => void
+        report({ totalPages: 10, textPages: [1], emptyPages: [2,3,4,5,6,7,8,9,10], failedPages: [], skippedPages: [] })
+        return twoChapters
+      })
+      const result = await engine.processItem({ ...baseItem, fileName: 'scan.pdf' }, baseConfig)
+      expect(result.skipped).toBe(true)
+      expect(result.skipReason).toMatch(/扫描|scan/i)
+      expect(aiInstances).toHaveLength(0)
+    })
     const garbledBook = [
       { id: '1', title: '第一章', content: '云'.repeat(900) + '�'.repeat(100) },
       { id: '2', title: '第二章', content: '岭'.repeat(900) + '�'.repeat(100) },
@@ -590,7 +677,12 @@ describe('BatchProcessingEngine 行为测试', () => {
       vi.spyOn(internals(engine), 'extractChapters').mockResolvedValue(twoChapters)
       cloudCacheServiceMock.isCachedByFileName.mockReturnValue(true)
       cloudCacheServiceMock.readCacheMetadata.mockResolvedValueOnce({ status: 'ok', metadata: { isPartial: true } })
-      const r1 = await engine.processItem(baseItem, skipCfg, new Set(['x']))
+      const pending = confirmLegacyBatch([baseItem], () => skipCfg, () => true)
+      await vi.waitFor(() => expect(useQuestions.getState().queue[0]?.kind).toBe('legacyBatch'))
+      useQuestions.getState().queue[0].answer(true)
+      const approvals = await pending
+      cloudCacheServiceMock.readCacheMetadata.mockResolvedValueOnce({ status: 'ok', metadata: { isPartial: true } })
+      const r1 = await engine.processItem(baseItem, skipCfg, new Set(['x']), undefined, approvals!)
       expect(r1.skipped).toBeUndefined()
       expect(r1.success).toBe(true)
       expect(webdavServiceMock.uploadFile).toHaveBeenCalledTimes(1)
@@ -636,7 +728,7 @@ describe('BatchProcessingEngine 行为测试', () => {
       expect(ai.generateCombinedMindMap).not.toHaveBeenCalled()
     })
 
-    it('combined-mindmap：生成整书导图；全部失败或上传失败时报错不写标记', async () => {
+    it('combined-mindmap：断写后保留待传包，重试不下载、不重新生成', async () => {
       const engine = new BatchProcessingEngine()
       const combinedConfig = { ...baseConfig, processingMode: 'combined-mindmap' as const }
       vi.spyOn(internals(engine), 'extractChapters').mockResolvedValue(twoChapters)
@@ -652,8 +744,26 @@ describe('BatchProcessingEngine 行为测试', () => {
       webdavServiceMock.syncFiles.mockResolvedValueOnce({ success: false, error: '部分文件上传失败' })
       webdavServiceMock.uploadFile.mockClear()
       const failed = await engine.processItem(baseItem, combinedConfig)
-      expect(failed).toMatchObject({ success: false, error: '部分文件上传失败' })
-      expect(webdavServiceMock.uploadFile).not.toHaveBeenCalled()
+      expect(failed).toMatchObject({ success: false, uploadOnly: true, error: i18n.t('cloudWrite.failed') + ' 部分文件上传失败' })
+      expect(webdavServiceMock.uploadFile).toHaveBeenCalledOnce()
+      let remote = webdavServiceMock.uploadFile.mock.calls[0][1]
+      expect(JSON.parse(remote)).toMatchObject({ isPartial: true, source: expect.stringMatching(/^sha256-/) })
+      const job = await fetchPending('batch:' + baseItem.id)
+      expect(job?.maps?.files).toEqual(webdavServiceMock.syncFiles.mock.calls.at(-1)?.[0])
+      const models = aiInstances.length
+      webdavServiceMock.getFileContents.mockClear().mockImplementation(async () => ({ success: true, data: remote, etag: '"1"' }))
+      webdavServiceMock.putFileContents.mockImplementation(async (_path, text) => {
+        remote = text
+        return { success: true }
+      })
+      const retry = engine.processItem({ ...baseItem, uploadOnly: true }, combinedConfig)
+      await vi.waitFor(() => expect(useQuestions.getState().queue[0]?.kind).toBe('conflict'))
+      useQuestions.getState().queue[0].answer(true)
+      expect(await retry).toMatchObject({ success: true, metadata: job!.batch })
+      expect(aiInstances).toHaveLength(models)
+      expect(webdavServiceMock.getFileContents.mock.calls.every(([path]) => path === job!.path)).toBe(true)
+      expect(JSON.parse(remote).isPartial).toBe(false)
+      expect(await fetchPending(job!.id)).toBeUndefined()
     })
 
     it('导图 skipProcessed：完整标记跳过；不完整 / 模式不符处理；未知致命', async () => {

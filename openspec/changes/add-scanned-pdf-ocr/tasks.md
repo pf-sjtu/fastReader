@@ -14,7 +14,7 @@
 
 - [x] 3.1 `estimateOcr(页数, 模型)`：复用 `calculateCost`，价格未知只给 token
 - [x] 3.2 前 3 页后按真实用量校准；超 1.5 倍暂停再确认
-- [ ] 3.3 确认框：页范围、预估、「先试 1 页」（能力未知时）（`OcrPanel.tsx` 已实现；需浏览器实测）
+- [x] 3.3 确认框：页范围、预估、「先试 1 页」（能力未知时）
 
 ## 4. 缓存与云端
 
@@ -25,12 +25,12 @@
 ## 5. 接回管线与界面
 
 - [x] 5.1 `pdfProcessor` 接受「页码 → 识别文本」补丁后重新划分章节
-- [ ] 5.2 `PdfImportStatus`：入口、进度、失败页列表、重试 / 忽略（`OcrPanel.tsx` 已接在 `PdfImportStatus` 下方；需浏览器实测）
-- [ ] 5.3 夹具：脚本用 pdfjs 无关的方式生成「纯图片页」PDF（如 canvas 画字后嵌图），不入库真书（单测改用无文字层的 mock 页；真图片页渲染需浏览器 canvas）
+- [x] 5.2 `PdfImportStatus`：入口、进度、失败页列表、重试 / 忽略
+- [x] 5.3 夹具：脚本用 pdfjs 无关的方式生成「纯图片页」PDF（如 canvas 画字后嵌图），不入库真书（见 importReuse.e2e.ts 的浏览器画布与请求图像断言）
 
 ## 6. 收尾
 
-- [ ] 6.1 `pnpm test`、`pnpm build`、`pnpm check:functions` 通过（check:functions 与定向测试已过；全量由主代理跑）
+- [x] 6.1 `pnpm test`、`pnpm build`、`pnpm check:functions` 通过
 - [ ] 6.2 用一个真实视觉模型对合成扫描页做一次端到端识别，记录单页 token 与耗时，回填 design 的经验系数（需真模型）
-- [ ] 6.3 确认框与进度区在 390px 下检查（需浏览器实测）
+- [x] 6.3 确认框与进度区在 390px 下检查
 - [x] 6.4 更新项目 `AGENTS.md`（扫描件识别、`ocr` 产物种类）与 `docs/artifact-store.md`

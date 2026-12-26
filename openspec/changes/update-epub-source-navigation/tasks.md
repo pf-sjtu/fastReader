@@ -1,6 +1,6 @@
 ## 1. 复现与夹具
 
-- [ ] 1.1 在浏览器里复现：原文面板点相对路径链接、`#锚点` 链接、外链时的实际行为（是否改地址栏、是否重载），记录结果（需浏览器实测）
+- [x] 1.1 在浏览器里复现：原文面板点相对路径链接、`#锚点` 链接、外链时的实际行为（是否改地址栏、是否重载），记录结果
 - [x] 1.2 用 jszip 现场造夹具 EPUB（参考 `tests/services/epubProcessor.mobiAnchors.test.ts`）：同文件 noteref、跨文件 noteref、书末注释文件（不足 100 字）、Mobi 风格上标编号（空 `span` 锚点）、`role="doc-noteref"` 五种脚注写法，外加跨章内链、单文件多章内链、指向版权页的内链、外链与 `mailto:`；确认 epubjs `section.render()` 是否改写 `href`
 - [x] 1.3 用例清单写进 `tests/fixtures/source-reader/footnote-cases.json` 与 `link-cases.json`（输入链接 → 期望类别与目标）；`tests/securitySanitizeHtml.test.ts` 补「`epub:type`、`target` 仍被删除」的断言
 
@@ -21,6 +21,6 @@
 
 ## 4. 收尾
 
-- [ ] 4.1 `pnpm test` 与 `pnpm build` 通过（相关定向测试已过；全量由主代理跑）
-- [ ] 4.2 390px 下检查脚注浮层不溢出视口（浮层 `right ≤ 视口宽`）、「返回」不遮挡正文（需浏览器实测）
-- [x] 4.3 更新项目 `AGENTS.md` 的 EPUB 段落：链接表在净化前生成、交互只作用于净化后的节点（条目已写在 `.tmp/wave4-agents-update-epub-source-navigation.md`，待主代理合并）
+- [x] 4.1 `pnpm test` 与 `pnpm build` 通过
+- [x] 4.2 390px 下检查脚注浮层不溢出视口（浮层 `right ≤ 视口宽`）、「返回」不遮挡正文
+- [x] 4.3 更新项目 `AGENTS.md` 的 EPUB 段落：链接表在净化前生成、交互只作用于净化后的节点

@@ -4,7 +4,7 @@
  * 目标：尽量少折叠。宽度不够时按下面的顺序一级一级退让，每一级都比上一级多省一点：
  *   1. 全部「图标 + 文字」
  *   2. 次要页签只留图标，主要页签仍带文字
- *   3. 主要页签也只留图标
+ *   3. 除当前页签外只留图标
  *   4. 页签折进「…」菜单（次要的先折、靠后的先折；当前页签永不折）——菜单项仍是「图标 + 文字」
  *   5. 「…」按钮本身先是「图标 + 文字」，空间不够再只剩图标
  */
@@ -44,7 +44,7 @@ const rowWidth = (count: number, sum: number, gap: number) => sum + gap * Math.m
 export function planDockLayout(input: DockLayoutInput): DockLayout {
   const { ids, primary, fullWidth, iconWidth, moreFullWidth, moreIconWidth, gap, available, active } = input
   const w = (id: string) => fullWidth[id] || iconWidth
-  const modesOf = (fn: (id: string) => TabMode) => ids.map((id) => ({ id, mode: fn(id) }))
+  const modesOf = (fn: (id: string) => TabMode) => ids.map((id) => ({ id, mode: id === active ? 'full' as const : fn(id) }))
   const widthOf = (items: { id: string; mode: TabMode }[]) =>
     rowWidth(
       items.length,
@@ -71,7 +71,7 @@ export function planDockLayout(input: DockLayoutInput): DockLayout {
 
   const plan = (folded: number, moreWidth: number) => {
     const hide = new Set(foldOrder.slice(0, folded))
-    const visible = ids.filter((id) => !hide.has(id)).map((id) => ({ id, mode: 'icon' as TabMode }))
+    const visible = ids.filter((id) => !hide.has(id)).map((id) => ({ id, mode: (id === active ? 'full' : 'icon') as TabMode }))
     // 「…」与页签之间也隔一个 gap
     return { visible, fits: widthOf(visible) + gap + moreWidth <= available, hide }
   }

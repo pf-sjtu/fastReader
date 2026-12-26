@@ -48,7 +48,10 @@ export function useScannedPdfOcr(file: File | null, active: boolean, onApply: (p
   const abortRef = useRef<AbortController | null>(null)
   const resumeRef = useRef<((go: boolean) => void) | null>(null)
   const metaRef = useRef<{ title: string; author: string }>({ title: '', author: '' })
-  const vision = aiConfig.supportsVision
+  // 试探成功只对当前识别会话有效。目录显式标注的能力优先，不靠已有页缓存推断。
+  const [trialSucceeded, setTrialSucceeded] = useState(false)
+  const vision = aiConfig.supportsVision ?? (trialSucceeded ? true : undefined)
+  const { providerId, provider, apiUrl } = aiConfig
   const model = aiConfig.model
 
   // onApply 走 ref：它的身份随提取选项变化，不能因此重开会话（重开会重新打开 PDF、重读云端）
@@ -73,6 +76,7 @@ export function useScannedPdfOcr(file: File | null, active: boolean, onApply: (p
   useEffect(() => {
     if (!active || !file || !model) return
     let cancelled = false
+    setTrialSucceeded(false)
     setPhase({ kind: 'checking' })
     void (async () => {
       try {
@@ -101,7 +105,7 @@ export function useScannedPdfOcr(file: File | null, active: boolean, onApply: (p
       pdfRef.current = null
       session.current = null
     }
-  }, [active, file, model, apply])
+  }, [active, file, model, providerId, provider, apiUrl, apply])
 
   /** 打开确认框：页范围内去掉已识别的页再预估 */
   const prepare = useCallback(
@@ -116,8 +120,8 @@ export function useScannedPdfOcr(file: File | null, active: boolean, onApply: (p
   )
 
   const prepareFailed = useCallback(
-    (failed: number[]) => setPhase({ kind: 'confirm', pages: failed, estimate: estimateOcr(failed.length, model), trial: false }),
-    [model]
+    (failed: number[]) => setPhase({ kind: 'confirm', pages: failed, estimate: estimateOcr(failed.length, model), trial: vision === undefined }),
+    [model, vision]
   )
 
   const start = useCallback(
@@ -125,6 +129,7 @@ export function useScannedPdfOcr(file: File | null, active: boolean, onApply: (p
       const s = session.current
       if (!s) return
       const { aiConfig: cfg, aiServiceOptions, processingOptions } = useConfigStore.getState()
+      if (cfg.model !== model || cfg.providerId !== providerId || cfg.provider !== provider || cfg.apiUrl !== apiUrl) return
       const usage = { inputTokens: 0, outputTokens: 0 }
       const record = createUsageHandler(() => metaRef.current)
       const ai = new AIService({ ...cfg }, undefined, {
@@ -147,10 +152,12 @@ export function useScannedPdfOcr(file: File | null, active: boolean, onApply: (p
         signal: ac.signal,
         // 暂停期间在途的页仍会完成：别让它们的进度把确认框顶掉
         onProgress: (progress) => {
+          if (session.current !== s) return
           lastProgress = progress
           if (!paused) setPhase({ kind: 'running', progress, tokens: usage.inputTokens + usage.outputTokens })
         },
         onCalibrate: async (completed) => {
+          if (session.current !== s || ac.signal.aborted) return false
           const { projected, overrun } = calibrate(confirmed, { pages: completed, ...usage }, model)
           if (!overrun) return true
           paused = true
@@ -164,16 +171,20 @@ export function useScannedPdfOcr(file: File | null, active: boolean, onApply: (p
           })
         },
       })
+      if (session.current !== s) return
       abortRef.current = null
       if (result.stopped === 'unsupported') return setPhase({ kind: 'unsupported' })
       if (result.stopped === 'cancelled' || result.stopped === 'declined') return setPhase({ kind: 'ready' })
       if (result.failed.length) return setPhase({ kind: 'finished', failed: result.failed })
       // 试探成功：回到入口，让用户按全书再确认一次
-      if (trial && s.covered().size < s.init.totalPages) return setPhase({ kind: 'ready' })
+      if (trial && s.covered().size < s.init.totalPages) {
+        if (result.texts.size > lastProgress.cached) setTrialSucceeded(true)
+        return setPhase({ kind: 'ready' })
+      }
       if (s.covered().size === 0) return setPhase({ kind: 'ready' })
       apply()
     },
-    [apply, model]
+    [apply, model, providerId, provider, apiUrl]
   )
 
   const resume = useCallback((go: boolean) => {

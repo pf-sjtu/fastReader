@@ -12,8 +12,13 @@ const { processItem, fetchStatus, toastFn } = vi.hoisted(() => ({
   toastFn: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
 }))
 vi.mock('sonner', () => ({ toast: toastFn }))
+vi.mock('../src/services/cloudWrite/io', async original => ({
+  ...await original<typeof import('../src/services/cloudWrite/io')>(),
+  startSummary: async () => ({ base: { status: 'missing' } }),
+  startMaps: async () => ({ base: { status: 'missing' } }),
+}))
 vi.mock('../src/services/batchProcessingEngine', () => ({
-  batchProcessingEngine: { processItem, stop: vi.fn(), pause: vi.fn(), resume: vi.fn(), resetStopFlag: vi.fn() },
+  batchProcessingEngine: { setCallbacks: vi.fn(), processItem, stop: vi.fn(), pause: vi.fn(), resume: vi.fn(), resetStopFlag: vi.fn() },
   assertBatchModeSupported: (mode: string) => {
     if (mode !== 'summary') throw new Error('批量处理暂不支持思维导图模式')
   },
@@ -23,6 +28,9 @@ vi.mock('../src/services/cloudCacheService', () => ({
 }))
 
 import { BatchQueuePanel } from '../src/components/project/BatchQueuePanel'
+import { useBatchQueueControls } from '@/components/project/batch/useBatchQueueControls'
+import { useConfirmation } from '@/lib/confirmAction'
+import { batchProcessingEngine } from '@/services/batchProcessingEngine'
 import { useBatchQueueStore } from '../src/stores/batchQueueStore'
 import { useConfigStore } from '../src/stores/configStore'
 import { useAIConfigStore } from '../src/stores/ai-config'
@@ -65,6 +73,74 @@ describe('BatchQueuePanel', () => {
     m = null
     document.body.innerHTML = ''
     vi.unstubAllGlobals()
+  })
+
+  function runningQueue() {
+    let controls!: ReturnType<typeof useBatchQueueControls>
+    function Harness() {
+      controls = useBatchQueueControls()
+      return null
+    }
+    m = mount(<Harness />)
+    const store = useBatchQueueStore.getState
+    store().startProcessing()
+    store().updateItem(store().queue[0].id, { status: 'processing', failedSpend: { rmb: 2.45, tokens: 120 } })
+    return { controls, store }
+  }
+
+  it.each(['stop', 'clear'] as const)('%s 确认期间新增书籍，同轮仍可停止，但不能清除新增项', async action => {
+    const { controls, store } = runningQueue()
+    const first = controls[action]()
+    const question = useConfirmation.getState().pending!
+    expect(question.description).toContain('2.45')
+    expect(question.description).toContain('120')
+    expect(batchProcessingEngine.stop).not.toHaveBeenCalled()
+    store().addToQueue([{ fileName: 'new.epub', filePath: '/new.epub' }])
+    question.respond(true)
+    await first
+    if (action === 'clear') {
+      expect(batchProcessingEngine.stop).not.toHaveBeenCalled()
+      expect(store().queue).toHaveLength(3)
+      const next = controls.clear()
+      useConfirmation.getState().pending!.respond(true)
+      await next
+    }
+    expect(batchProcessingEngine.stop).toHaveBeenCalledOnce()
+    expect(store().queue).toHaveLength(action === 'clear' ? 0 : 3)
+  })
+
+  it.each(['stop', 'clear'] as const)('%s 确认期间有结算、单书完成、顺序变化与心跳，仍对原队列生效', async action => {
+    const { controls, store } = runningQueue()
+    const pending = controls[action]()
+    const [one, two] = store().queue
+    store().markItemCompleted(one.id, { totalTokens: 25, costRMB: 0.5 })
+    store().updateItem(two.id, { status: 'processing' })
+    useBatchQueueStore.setState(s => ({
+      queue: [...s.queue].reverse(), runner: { ...s.runner!, heartbeatAt: new Date(Date.now() + 5000).toISOString() },
+    }))
+    useConfirmation.getState().pending!.respond(true)
+    await pending
+    expect(batchProcessingEngine.stop).toHaveBeenCalledOnce()
+    expect(store().isProcessing).toBe(false)
+    expect(store().runner).toBeNull()
+    expect(store().stats.totalTokens).toBe(145)
+    expect(store().queue).toHaveLength(action === 'clear' ? 0 : 2)
+  })
+
+  it.each(['stop', 'clear'] as const)('%s 确认期间切换轮次或重新取得租约，旧确认失效', async action => {
+    const { controls, store } = runningQueue()
+    for (const field of ['round', 'lease', 'owner']) {
+      const pending = controls[action]()
+      const { ledger, runner } = store()
+      if (field === 'round') useBatchQueueStore.setState({ ledger: { ...ledger, round: 'another' } })
+      else if (field === 'lease') useBatchQueueStore.setState({ runner: { ...runner!, startedAt: new Date(0).toISOString() } })
+      else useBatchQueueStore.setState({ runner: { ...runner!, clientId: 'other' } })
+      useConfirmation.getState().pending!.respond(true)
+      await pending
+      expect(batchProcessingEngine.stop).not.toHaveBeenCalled()
+      expect(store().isProcessing).toBe(true)
+      expect(store().queue).toHaveLength(2)
+    }
   })
 
   it('自动接管先回收中断项，换来源后不列目录、不处理、不能改绑', async () => {

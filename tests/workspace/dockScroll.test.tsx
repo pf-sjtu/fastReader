@@ -62,7 +62,7 @@ describe('CompanionDock 页签：图标 + 文字，宽度不够时逐级退让',
   })
 
   it('略窄：次要页签先只剩图标（带 aria-label / title），主要页签仍带文字', () => {
-    // 主要 4×100 + 次要 4×36 + 间距 14 = 558 → 给 600 放得下；全图文 814 放不下
+    // 主要 4×100 + 次要 4×40 + 间距 14 = 574 → 给 600 放得下；全图文 814 放不下
     stubWidths(606)
     mounted = mount(<CompanionDock tabs={tabs} active="graph" onActiveChange={() => {}} />)
     const byId = Object.fromEntries(tabEls().map((t, i) => [ids[i], t]))
@@ -76,19 +76,20 @@ describe('CompanionDock 页签：图标 + 文字，宽度不够时逐级退让',
     expect(moreBtn()).toBeNull()
   })
 
-  it('更窄：主要页签也只剩图标，但仍全部直接显示', () => {
-    stubWidths(8 * 36 + 7 * 2 + 6) // 全图标恰好放得下
+  it('更窄：只有当前页签保留文字，恰好放下时仍全部显示', () => {
+    stubWidths(100 + 7 * 40 + 7 * 2 + 6) // 当前页签图文 + 其余七个图标 + 间距 + 内边距
     mounted = mount(<CompanionDock tabs={tabs} active="graph" onActiveChange={() => {}} />)
     expect(tabEls()).toHaveLength(8)
-    expect(tabEls().some(hasText)).toBe(false)
+    expect(tabEls().filter(hasText).map(el => el.textContent)).toEqual(['L-graph'])
     expect(moreBtn()).toBeNull()
   })
 
   it('再窄才折进「更多」：菜单里是「图标 + 文字」，点选即切换；次要且靠后的先折，主要页签留在外面', async () => {
-    stubWidths(230)
+    stubWidths(100 + 4 * 40 + 4 * 2 + 6) // 当前页签、另三个主要页签与更多
     const onActiveChange = vi.fn()
     mounted = mount(<CompanionDock tabs={tabs} active="graph" onActiveChange={onActiveChange} />)
     expect(moreBtn()).toBeTruthy()
+    expect(moreBtn()?.closest('[role="tablist"]')).toBeNull()
     const shown = tabIds()
     for (const id of ['graph', 'study', 'ask', 'source']) expect(shown).toContain(id)
     act(() => {
@@ -104,6 +105,19 @@ describe('CompanionDock 页签：图标 + 文字，宽度不够时逐级退让',
     // 菜单里的页签一定不在外面重复出现
     const inMenu = items.map((i) => i.textContent!.replace('L-', ''))
     for (const id of inMenu) expect(shown).not.toContain(id)
+  })
+
+  it('230px 时主要页签也按后优先折叠，状态保留在更多提示和菜单内', async () => {
+    stubWidths(230)
+    const stale = tabs.map(tab => tab.id === 'overall' ? { ...tab, status: '已过期' } : tab)
+    mounted = mount(<CompanionDock tabs={stale} active="graph" onActiveChange={() => {}} />)
+    expect(tabIds()).toEqual(['graph', 'study'])
+    expect(tabEls()[0].textContent).toBe('L-graph')
+    expect(moreBtn()?.getAttribute('aria-description')).toContain('含状态更新')
+    await act(async () => {
+      moreBtn()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    expect(document.querySelector('[role="menuitem"][aria-label="L-overall"]')?.textContent).toContain('已过期')
   })
 
   it('「更多」按钮：放得下带文字「更多」，空间不够只剩图标', () => {

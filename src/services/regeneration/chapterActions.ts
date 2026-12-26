@@ -21,8 +21,10 @@ import { recordVersion, revisionDeps, rollbackVersion, sourceHashOf, type Chapte
 import { pushRevisions } from './revisionSync'
 import { writeChaptersBack, type WritebackIO, type WritebackOutcome } from './cloudWriteback'
 import type { ChapterChange } from './cloudMerge'
+import { sourceDigest } from '../source/identity'
 
 export interface ActionContext {
+  file?: File | null
   book: BookSummary
   bookKey: string
   sources: readonly ChapterInput[]
@@ -103,7 +105,7 @@ async function persist(
     return { ...changeOf(c), sourceTitle: src?.title, content: src?.content, config: c.excludeFromResume ? undefined : config, bookContext: c.bookContext }
   })
   const outcome = await writeChaptersBack(
-    { fileName: ctx.cloudKey, changes, localOrder: localOrder(book.chapters), clearPartial },
+    { fileName: ctx.cloudKey, source: ctx.file ? await sourceDigest(ctx.file) : undefined, changes, localOrder: localOrder(book.chapters), clearPartial },
     ctx.writebackIO
   )
   const pushed = await pushRevisions(ctx.artifacts, revisions, { title: book.title, author: book.author }, ctx.now)

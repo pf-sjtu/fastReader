@@ -1,5 +1,6 @@
 // 批量队列执行逻辑：与 BatchQueuePanel 组件分离，全部经 store.getState() 读写，便于测试且不受组件闭包影响
 import { notifyBatch } from '@/services/batchNotification'
+import { confirmLegacyBatch, type LegacyApprovals } from '@/services/batch/source'
 import { reasons } from '@/services/failure/describe'
 import { toast } from 'sonner'
 import i18n from '../../i18n'
@@ -140,7 +141,7 @@ function stopQueueOnFatal(reason: string) {
  * 处理队列中下一个 pending 项。全部通过 store.getState() 读写，不依赖组件闭包（避免读到旧 stats）。
  * @returns false 表示应停止循环（无待处理项或遇到致命错误）
  */
-export async function processNextPendingItem(cachedNames: CachedNamesRef): Promise<boolean> {
+export async function processNextPendingItem(cachedNames: CachedNamesRef, approvals?: LegacyApprovals): Promise<boolean> {
   const store = useBatchQueueStore.getState()
 
   const { writable, writeErrors } = useSyncStatusStore.getState()
@@ -196,7 +197,9 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef): Promi
     // 只有设了上限才传「已花费」，未设上限时调用形态与之前完全一致
     const current = useBatchQueueStore.getState()
     const spentArg = hasLimit(batchConfig.costLimit) ? [spentThisRound(current)] : []
-    const result = await batchProcessingEngine.processItem(nextPending, batchConfig, cachedNames.current ?? undefined, ...spentArg)
+    const result = approvals?.size
+      ? await batchProcessingEngine.processItem(nextPending, batchConfig, cachedNames.current ?? undefined, spentArg[0], approvals)
+      : await batchProcessingEngine.processItem(nextPending, batchConfig, cachedNames.current ?? undefined, ...spentArg)
     const { markItemCompleted, markItemFailed, markItemSkipped } = useBatchQueueStore.getState()
 
     if (result.fatal && result.error === BATCH_CONFIG_MISMATCH) {
@@ -309,6 +312,33 @@ const hasPending = () => useBatchQueueStore.getState().queue.some((i) => i.statu
 
 /** 队列主循环：每轮从 store 读取最新 isProcessing/isPaused，暂停/停止后在当前项结束时退出 */
 export async function runBatchQueue(cachedNames: CachedNamesRef): Promise<void> {
+  const initial = useBatchQueueStore.getState()
+  const pending = initial.queue.filter(item => item.status === 'pending')
+  const current = () => {
+    const s = useBatchQueueStore.getState()
+    return s.isProcessing && !s.isPaused && s.runner?.clientId === s.clientId &&
+      s.runner?.startedAt === initial.runner?.startedAt && checkPendingConfig(pending[0])
+  }
+  let approvals: LegacyApprovals | null = null
+  if (pending.length && current() && pending.every(checkPendingConfig)) {
+    const configFor = (item: BatchQueueItem) => getBatchItemConfig(item, initial.config)
+    const summaries = pending.filter(item => !item.uploadOnly && configFor(item).processingMode === 'summary')
+    // 名单只在本轮复用。暂停或两次启动之间，其他设备可能写入了新的旧版摘要。
+    cachedNames.sourceTarget = pending[0].sourceTarget
+    cachedNames.current = null
+    if (summaries.length > 1 || summaries.some(item => configFor(item).skipProcessed)) {
+      const listing = await cloudCacheService.fetchCacheFileNamesStatus()
+      if (!current()) return
+      if (listing.status === 'changed') return pauseForSourceChange(pending[0])
+      if (listing.status === 'unknown') return stopQueueOnFatal(listing.error)
+      cachedNames.current = listing.names
+    }
+    approvals = await confirmLegacyBatch(pending, configFor, current, cachedNames.current ?? undefined)
+    if (!approvals) {
+      if (current()) useBatchQueueStore.getState().pauseProcessing()
+      return
+    }
+  }
   for (;;) {
     const state = useBatchQueueStore.getState()
     if (!state.isProcessing || state.isPaused) return
@@ -316,7 +346,7 @@ export async function runBatchQueue(cachedNames: CachedNamesRef): Promise<void> 
       finishQueue()
       return
     }
-    if (!(await processNextPendingItem(cachedNames))) return
+    if (!(await processNextPendingItem(cachedNames, approvals ?? undefined))) return
     // store.nextItem() 在最后一项后会自动置 isProcessing=false，这里补上完成提示
     if (!hasPending()) {
       finishQueue()

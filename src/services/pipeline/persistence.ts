@@ -26,6 +26,7 @@ import { cacheService as defaultStore, type CacheService } from '@/services/cach
 import { useProcessingHistoryStore } from '@/stores/processingHistory'
 import type { ProcessingMode } from '@/types/book'
 import { logger } from '@/lib/logger'
+import { cacheResult } from '@/services/localData/status'
 import {
   bookPrefix,
   buildEntryKey,
@@ -184,11 +185,13 @@ export async function createLocalPipelineCache(
       )
     },
     setChapter: async (kind, ch, value) => {
-      await store.set(await buildEntryKey(ctx.bookId, kind, ch.id, await chapterParts(kind, ch)), value)
+      const key = await buildEntryKey(ctx.bookId, kind, ch.id, await chapterParts(kind, ch))
+      cacheResult(key, await store.set(key, value))
     },
     getBook: async (kind, input) => lookup(kind, '_', await bookParts(kind, input)),
     setBook: async (kind, input, value) => {
-      await store.set(await buildEntryKey(ctx.bookId, kind, '_', await bookParts(kind, input)), value)
+      const key = await buildEntryKey(ctx.bookId, kind, '_', await bookParts(kind, input))
+      cacheResult(key, await store.set(key, value))
     },
   }
 }
@@ -270,7 +273,8 @@ export async function saveChartsArtifact(
   store: CacheStore = defaultStore
 ): Promise<void> {
   if (!fileName || !charts || !canHash()) return
-  await store.set(await chartsArtifactKey(fileName), serializeCharts(charts))
+  const key = await chartsArtifactKey(fileName)
+  cacheResult(key, await store.set(key, serializeCharts(charts)))
 }
 
 export async function readChartsArtifact(

@@ -27,6 +27,7 @@ export interface SummaryData {
   chapters: readonly Input[]
   charts?: unknown
   stepsFp?: BookStepsFp
+  stepModels?: Partial<Record<keyof BookStepsFp, string>>
   model?: string
   configFp?: string
 }

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { ChartPluginProps } from '../../types'
 import { layoutEntityTimeline } from './layout'
 import { readChartTheme, readableTextOn, resolveCssVarColor, subscribeThemeChange } from '../../theme'
-import { flashElement } from '@/utils/scrollTo'
+import { scrollBehavior, flashElement } from '@/utils/scrollTo'
 import {
   Sheet,
   SheetContent,
@@ -96,7 +96,7 @@ export function EntityTimelineChart({
     const el = sel ? box.querySelector<HTMLElement>(sel) : null
     if (!el) return
     handledNonce.current = nonce
-    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: scrollBehavior() })
     return flashElement(el)
   }, [active, nonce, focusedEventId, focusedEntityId, layout])
 
@@ -132,6 +132,8 @@ export function EntityTimelineChart({
     <>
       <div
         ref={scrollRef}
+        role="region"
+        aria-label={t('workspace.timelineDescription', { count: data.events.length })}
         className="w-full max-h-[max(280px,calc(100dvh-13rem))] overflow-auto border border-border rounded-lg bg-card relative"
         style={fillHeight ? { maxHeight: fillHeight } : undefined}
       >

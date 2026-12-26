@@ -113,7 +113,7 @@ export function PersonGraphChart({
     nodes.forEach((n, i) => {
       n.animate(
         { position: { x: mx + (pts[i].x - mx) * s, y: my + (pts[i].y - my) * s } },
-        { duration: 280, easing: 'ease-out' }
+        { duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 280, easing: 'ease-out' }
       )
     })
     window.setTimeout(() => {
@@ -364,6 +364,8 @@ export function PersonGraphChart({
       />
       <div
         ref={containerRef}
+        role="img"
+        aria-label={t('workspace.graphDescription', { people: graph.nodes.length, edges: graph.edges.length })}
         // 高度由 useFillHeight 按对照栏实际剩余高度设定；下面是量不出来（jsdom / 尚未布局）时的兜底
         className="w-full h-[max(280px,calc(100dvh-19rem))] border border-border rounded-lg bg-card"
         style={fillHeight ? { height: fillHeight } : undefined}

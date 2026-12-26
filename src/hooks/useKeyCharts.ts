@@ -4,7 +4,7 @@
 import { useCallback, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { captureRunConfig } from '@/services/runConfig'
+import { captureStepConfig, type StepModelChoice } from '@/services/regeneration/stepModel'
 import { fixedIO } from '@/services/cloudWrite/io'
 import { syncStep } from '@/services/cloudWrite/syncStep'
 import { useConfigStore } from '@/stores/configStore'
@@ -17,6 +17,7 @@ import { saveChartsArtifact } from '@/services/pipeline/persistence'
 import { commitBookStep, createStepAI, watchStepSettings } from './stepRun'
 
 export interface KeyChartsDeps {
+  file?: File | null
   generationRef: MutableRefObject<GenerationCounter>
   bookSummary: BookSummary | null
   setBookSummary: Dispatch<SetStateAction<BookSummary | null>>
@@ -28,7 +29,7 @@ export interface KeyChartsDeps {
 
 export function useKeyCharts(deps: KeyChartsDeps) {
   const { t } = useTranslation()
-  const { generationRef, bookSummary, setBookSummary, resolveUploadKey, onUploadKey } = deps
+  const { file, generationRef, bookSummary, setBookSummary, resolveUploadKey, onUploadKey } = deps
   const [chartsGenerating, setChartsGenerating] = useState(false)
   const busyRef = useRef(false)
   const abortRef = useRef<AbortController | null>(null)
@@ -50,7 +51,7 @@ export function useKeyCharts(deps: KeyChartsDeps) {
   }, [])
 
   const runKeyChartsGeneration = useCallback(
-    async (source: BookSummary, options?: { silent?: boolean; cacheFileName?: string | null }) => {
+    async (source: BookSummary, options?: { silent?: boolean; cacheFileName?: string | null; choice?: StepModelChoice }) => {
       const silent = !!options?.silent
       if (!isUsableText(source.overallSummary)) {
         if (!silent) toast.error(t('results.charts.needOverall'))
@@ -67,6 +68,11 @@ export function useKeyCharts(deps: KeyChartsDeps) {
       }
       // 换书会递增代数并 abort：旧结果不写回、不上传
       const state = useConfigStore.getState()
+      const run = captureStepConfig(state, options?.choice)
+      if (!run) {
+        toast.error(t('regen.stepUnavailable'))
+        return
+      }
       const davEnabled = state.webdavConfig.enabled
       const cacheName = resolveUploadKey(options?.cacheFileName)
       const io = fixedIO()
@@ -82,7 +88,6 @@ export function useKeyCharts(deps: KeyChartsDeps) {
       const stopWatching = watchStepSettings()
 
       try {
-        const run = captureRunConfig(state)
         const ai = createStepAI(run, source, () => !isStale())
         const charts = await ai.generateKeyCharts(
           source.title || '',
@@ -97,7 +102,7 @@ export function useKeyCharts(deps: KeyChartsDeps) {
           return
         }
         // 记下这份图表按哪一版章节生成（下游过期判断）
-        const { next: nextSummary, complete } = commitBookStep(source, 'charts', { charts, chartsError: null }, setBookSummary)
+        const { next: nextSummary, complete } = commitBookStep(source, 'charts', run.aiConfig.model, { charts, chartsError: null }, setBookSummary)
         if (cacheName) {
           onUploadKey(cacheName)
           void saveChartsArtifact(cacheName, charts).catch((e) => logger.warn('[charts] 本地副本失败:', e))
@@ -108,7 +113,7 @@ export function useKeyCharts(deps: KeyChartsDeps) {
         else if (!davEnabled) cloudErr = t('progress.chartsWebdavDisabled', { defaultValue: 'WebDAV 未启用' })
         else {
           try {
-            cloudErr = await syncStep(io, nextSummary, cacheName, 'charts', complete)
+            cloudErr = await syncStep(io, nextSummary, cacheName, 'charts', complete, file)
           } catch (e) {
             cloudErr = e instanceof Error ? e.message : String(e)
           }
@@ -152,18 +157,18 @@ export function useKeyCharts(deps: KeyChartsDeps) {
         if (abortRef.current === controller) abortRef.current = null
       }
     },
-    [t, generationRef, setBookSummary, resolveUploadKey, onUploadKey]
+    [file, t, generationRef, setBookSummary, resolveUploadKey, onUploadKey]
   )
 
   /** 手动重新生成（显式传入 cache 键，避免漏传导致跳过上传） */
-  const regenerateKeyCharts = useCallback(async () => {
+  const regenerateKeyCharts = useCallback(async (choice?: StepModelChoice) => {
     if (!bookSummary) {
       toast.error(t('results.charts.needChapters'))
       return
     }
     const cacheFileName = resolveUploadKey(null)
     if (!cacheFileName) toast.warning(t('progress.chartsNoCacheKey'))
-    await runKeyChartsGeneration(bookSummary, { silent: false, cacheFileName })
+    await runKeyChartsGeneration(bookSummary, { silent: false, cacheFileName, choice })
   }, [bookSummary, runKeyChartsGeneration, resolveUploadKey, t])
 
   // 打开已精读的书不自动调用 AI：缺图表时由对照栏的「生成」按钮让用户确认后再生成（规格 ux-audit）

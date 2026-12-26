@@ -2,6 +2,7 @@ import { useCallback, useMemo, type ReactNode } from 'react'
 import type { TFunction } from 'i18next'
 import { usableOrEmpty, usableSummaryChapters } from '@/utils/chapterResults'
 import { isUsableText } from '@/utils/resultStatus'
+import { useNotesStore } from '@/notes/notesStore'
 import { useConfigStore } from '@/stores/configStore'
 import { estimateRun } from '@/services/runEstimate'
 import { RunEstimateLine } from '@/components/study/RunEstimateLine'
@@ -49,6 +50,8 @@ export function useWorkspaceTabs({
   mergedCharts, link, handleNavClick, stale, textIndex,
 }: Options): DockTab[] {
   const chapters = bookSummary.chapters
+  const noteCount = useNotesStore(s => s.notes.length)
+  const chartStatus = chartsGenerating ? t('results.charts.generating') : stale.charts ? t('workspace.stale') : undefined
   const clearCharts = useCallback(() => onClearSpecificCache('key_charts'), [onClearSpecificCache])
   const clearOverall = useCallback(() => onClearSpecificCache('overall_summary'), [onClearSpecificCache])
   const canRegenerate = isUsableText(bookSummary.overallSummary) && chapters.length > 0
@@ -87,11 +90,11 @@ export function useWorkspaceTabs({
   )
   return useMemo<DockTab[]>(() => {
     const list: DockTab[] = [
-      { id: 'graph', label: t('results.charts.entityGraph'), keepMounted: true, content: (
+      { id: 'graph', status: chartStatus, label: t('results.charts.entityGraph'), keepMounted: true, content: (
           chartPanel('entity-graph', <GraphOptions />)
         ),
       },
-      { id: 'timeline', label: t('results.charts.timeline'), keepMounted: true, content: chartPanel('entity-timeline') },
+      { id: 'timeline', status: chartStatus, label: t('results.charts.timeline'), keepMounted: true, content: chartPanel('entity-timeline') },
       {
         id: 'people',
         label: t('people.tab'),
@@ -101,10 +104,11 @@ export function useWorkspaceTabs({
       },
       { id: 'study', label: t('study.tabs.study'), content: <StudyKitPanel bookSummary={bookSummary} onJumpChapter={handleNavClick} /> },
       { id: 'quiz', label: t('study.tabs.quiz'), content: <QuizPanel bookSummary={bookSummary} currentChapterId={currentViewingChapter} onJumpChapter={handleNavClick} /> },
-      { id: 'notes', label: t('notes.tab'), content: <NotesPanel bookTitle={bookSummary.title} chapters={bookSummary.chapters} onJumpChapter={handleNavClick} trace={trace} /> },
+      { id: 'notes', count: noteCount, status: noteCount ? t('notes.count', { count: noteCount }) : undefined, label: t('notes.tab'), content: <NotesPanel bookTitle={bookSummary.title} chapters={bookSummary.chapters} onJumpChapter={handleNavClick} trace={trace} /> },
       { id: 'ask', label: t('study.tabs.ask'), content: <AskPanel bookSummary={bookSummary} onJumpChapter={handleNavClick} trace={trace} textIndex={textIndex} /> },
       {
         id: 'overall',
+        status: stepRunning === 'overall' ? t('progress.generatingOverallSummary') : stale.overall ? t('workspace.stale') : undefined,
         label: t('results.tabs.overallSummary'),
         content: (
           <>
@@ -128,6 +132,7 @@ export function useWorkspaceTabs({
     if (!isMobile) {
       list.push({
         id: 'source',
+        status: trace?.sourceState.status === 'unavailable' ? t('workspace.unavailable') : undefined,
         label: t('workspace.tabs.source'),
         content: source ?? (
           <Card>
@@ -139,5 +144,5 @@ export function useWorkspaceTabs({
       })
     }
     return list
-  }, [t, chartPanel, bookSummary, clearOverall, onRetryStep, stepRunning, isMobile, source, link.linking, link.openEntity, currentViewingChapter, handleNavClick, trace, textIndex, stale.overall])
+  }, [t, chartStatus, noteCount, chartPanel, bookSummary, clearOverall, onRetryStep, stepRunning, isMobile, source, link.linking, link.openEntity, currentViewingChapter, handleNavClick, trace, textIndex, stale.overall])
 }

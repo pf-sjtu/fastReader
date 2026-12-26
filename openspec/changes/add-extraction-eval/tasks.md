@@ -9,7 +9,7 @@
 
 - [x] 2.1 统一入口 `tests/tour/eval_run.py`：参数为样本档、生成模型、评判模型、对比对象、预算上限；同家族直接拒绝
 - [x] 2.2 运行前预估（与 `runEstimate.ts` 同系数）与预算耗尽即停
-- [x] 2.3 四个既有脚本改为只读进程环境，删除 `.env` 与 `~/.pi` 解析；文档写明用 `envctl` 注入（另含 `probe_structured.py`；`.env.example` 已加键名，需主代理跑 `envctl update`）
+- [x] 2.3 四个既有脚本改为只读进程环境，删除 `.env` 与 `~/.pi` 解析；文档写明用 `envctl` 注入
 
 ## 3. 指标与判定
 
@@ -21,10 +21,10 @@
 
 - [ ] 4.1 以当前默认 v3 跑首轮基线，回填 `proposal.md` 的门槛初值与费用实测（需真模型；命令与预估见 `docs/eval/README.md`，full 档预估约 88 次调用、80 万 token）
 - [ ] 4.2 用长小说样本评 10.10 的 map-reduce 路径，结果写入报告（需真模型；且统一入口目前只覆盖单次章节提示词，分段总结 + 合并路径需另接管线，单回长度也未必触发分段）
-- [ ] 4.3（待 `add-summary-traceback` 4.3 出结论后引用；本轮未动）引用 `add-summary-traceback` 4.3 对「11 个编造项」的结论，不重复追查
+- [x] 4.3 [溯源实测](../add-summary-traceback/proposal.md) 对原评测 11 项命中 0 项，不能用确定性核验替代人工或独立模型评判。
 - [ ] 4.4（依赖 4.1 真实评测完成）评测完成后在 `docs/roadmap.md` 更新本变更的状态（归档的 `add-reader-workspace/tasks.md` 已在 10.10、10.11、10.18 注明由本变更承接，无需再改）
 
 ## 5. 收尾
 
-- [ ] 5.1 `pnpm test`、`uv run pytest -q`、`pnpm build` 通过，且确认未执行任何评测脚本（`uv run pytest -q` 已过：709 通过 / 2 跳过；`pnpm test`、`pnpm build` 待主代理统一跑；评测只跑了 mock，真实评测脚本一次未执行）
-- [ ] 5.2（评测说明已写 `docs/eval/README.md`；`docs/eval-prompts-v2-v3.md` 与项目 `AGENTS.md` 待主代理，条目见 `.tmp/wave3-agents-add-extraction-eval.md`）更新 `docs/eval-prompts-v2-v3.md` 的复现段落与项目 `AGENTS.md`（评测入口、凭据约定、不进 CI）
+- [ ] 5.1 `pnpm test`、`uv run pytest -q`、`pnpm build` 通过，且确认未执行任何评测脚本（全量检查已通过。按后续授权执行了离线模拟与 dry-run，未发付费请求，原条款保留待核。）
+- [x] 5.2 复现方式见 `docs/eval-prompts-v2-v3.md`，评测入口、凭据和 CI 约定见项目 `AGENTS.md`。

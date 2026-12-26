@@ -1,26 +1,18 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { FileText, Loader2, ChevronLeft, ChevronRight } from 'lucide-react'
-import type { ChapterData, BookData, PdfProcessor, RenderedPage } from '@/services/pdfProcessor'
+import type { ChapterData, BookData } from '@/services/pdfProcessor'
 import { PdfPageOverlay } from './pdf/PdfPageOverlay'
 import { PdfNoteLayer } from './pdf/PdfNoteLayer'
 import { pageHasText } from './pdf/pageText'
-import type { PageHighlight } from './pdf/PdfTextLayer'
+import { usePdfPage } from './pdf/usePdfPage'
 import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next'
 import { useIsDarkMode } from './useTheme'
-import { resolvePageLocator } from '@/services/source/locator'
 import type { SourceJumpTarget } from '@/services/source/jumpDom'
-
-// pdfjs 体积大：动态 import，避免进入首屏 modulepreload
-let pdfProcessorPromise: Promise<PdfProcessor> | null = null
-function getPdfProcessor(): Promise<PdfProcessor> {
-  pdfProcessorPromise ??= import('@/services/pdfProcessor').then((m) => new m.PdfProcessor())
-  return pdfProcessorPromise
-}
 
 interface PdfReaderProps {
   chapter: ChapterData
@@ -31,8 +23,6 @@ interface PdfReaderProps {
   /** 「跳到原文位置」目标；只在 chapterId 与当前章一致时生效 */
   jumpTarget?: SourceJumpTarget
 }
-
-type PageContent = RenderedPage
 
 interface PdfPagerProps {
   /** 0 起始的当前页索引 */
@@ -86,7 +76,7 @@ function PdfPager({ current, total, pdfPage, onPrevious, onNext, compact = false
   }
 
   return (
-    <div className="flex items-center justify-between gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-2">
       <Button
         variant="outline"
         size="sm"
@@ -98,7 +88,7 @@ function PdfPager({ current, total, pdfPage, onPrevious, onNext, compact = false
         {t('reader.pdf.previousPage')}
       </Button>
 
-      <div className="flex items-center gap-2" aria-live="polite">
+      <div className="flex flex-col items-center gap-1" aria-live="polite">
         <span className="text-sm text-muted-foreground">
           {t('reader.pdf.pageInfo', { current: current + 1, total })}
         </span>
@@ -125,65 +115,29 @@ function PdfPager({ current, total, pdfPage, onPrevious, onNext, compact = false
 
 export function PdfReader({ chapter, bookData, onClose, className, showHeader = true, jumpTarget }: PdfReaderProps) {
   const { t } = useTranslation()
-  const [chapterPages, setChapterPages] = useState<PageContent[]>([])
-  const [currentPageIndex, setCurrentPageIndex] = useState(0)
-  const [isLoadingPages, setIsLoadingPages] = useState(false)
-  // chapterPages 属于哪一章：换章期间旧页面还在，跳转必须等新章的页面到位
-  const [pagesOf, setPagesOf] = useState('')
-  // 待处理的页内高亮（跳到原文位置 / 搜索命中）；文本层处理完或翻页后清掉
-  const [highlight, setHighlight] = useState<PageHighlight | undefined>()
+  const { total: totalPages, index: currentPageIndex, page: currentPage, loading: isLoadingPages,
+    highlight, move, retry } = usePdfPage(bookData?.pdfDocument, chapter, jumpTarget)
+  const goToPreviousPage = () => move(-1)
+  const goToNextPage = () => move(1)
   const canvasContainerRef = useRef<HTMLDivElement>(null)
   const pageWrapRef = useRef<HTMLDivElement>(null)
-  const lastCanvasRef = useRef<HTMLCanvasElement | null>(null)
   // 订阅主题：切换明暗后重新应用 canvas 边框 / 背景
   const isDarkMode = useIsDarkMode()
 
-  // 加载章节的页面内容
-  useEffect(() => {
-    let cancelled = false
-    const loadChapterPages = async () => {
-      if (!chapter || !bookData?.pdfDocument) {
-        setChapterPages([])
-        return
-      }
-
-      setIsLoadingPages(true)
-      try {
-        const processor = await getPdfProcessor()
-        const pages = await processor.getChapterPages(bookData.pdfDocument, chapter)
-        if (cancelled) return
-        setChapterPages(pages)
-        setPagesOf(chapter.id)
-        setCurrentPageIndex(0)
-      } catch (error) {
-        if (cancelled) return
-        console.error('加载PDF章节页面失败:', error)
-        // 如果获取页面失败，设置空数组
-        setChapterPages([])
-      } finally {
-        if (!cancelled) setIsLoadingPages(false)
-      }
-    }
-
-    loadChapterPages()
-    return () => {
-      // 快速切章时丢弃旧结果
-      cancelled = true
-    }
-  }, [chapter, bookData])
-
-  // 渲染当前页面的canvas
-  useEffect(() => {
-    if (chapterPages[currentPageIndex]?.canvas && canvasContainerRef.current) {
-      const canvas = chapterPages[currentPageIndex].canvas!
+  useLayoutEffect(() => {
+    if (currentPage?.canvas && canvasContainerRef.current) {
+      const canvas = currentPage.canvas
       canvasContainerRef.current.innerHTML = ''
       canvasContainerRef.current.appendChild(canvas)
       // 换页后回到页顶，避免停留在上一页的滚动位置（仅主题变化时不重置）
-      if (lastCanvasRef.current !== canvas) {
-        lastCanvasRef.current = canvas
-        const viewport = canvasContainerRef.current.closest('[data-slot="scroll-area-viewport"]')
-        if (viewport) viewport.scrollTop = 0
-      }
+      const viewport = canvasContainerRef.current.closest('[data-slot="scroll-area-viewport"]')
+      if (viewport) viewport.scrollTop = 0
+    }
+  }, [currentPage])
+
+  useLayoutEffect(() => {
+    const canvas = currentPage?.canvas
+    if (canvas) {
 
       // 设置canvas样式
       canvas.style.maxWidth = '100%'
@@ -195,39 +149,7 @@ export function PdfReader({ chapter, bookData, onClose, className, showHeader = 
         : '0 4px 6px -1px rgba(0, 0, 0, 0.1)'
       canvas.style.backgroundColor = isDarkMode ? '#1e293b' : '#ffffff'
     }
-  }, [currentPageIndex, chapterPages, isDarkMode, isLoadingPages])
-
-  const totalPages = chapterPages.length
-
-  // 「跳到原文位置」：页面加载完后翻到目标页（块序号即章内页序号；页数不够退回章首）
-  const handledJump = useRef(0)
-  useEffect(() => {
-    if (!jumpTarget || jumpTarget.chapterId !== chapter.id || pagesOf !== chapter.id || !totalPages) return
-    if (handledJump.current === jumpTarget.nonce) return
-    handledJump.current = jumpTarget.nonce
-    const resolved = resolvePageLocator(jumpTarget.locator, totalPages)
-    setCurrentPageIndex(resolved.block)
-    // 页内高亮：引文在文本层里定位（页数不够退回章首时不高亮；找不到由文本层提示「只定位到页」）
-    const { quote, prefix, suffix } = jumpTarget.locator
-    setHighlight(resolved.precision !== 'chapter' && quote ? { nonce: jumpTarget.nonce, quote, prefix, suffix } : undefined)
-  }, [jumpTarget, chapter.id, pagesOf, totalPages])
-
-  // 用户自己翻页后，没处理完的高亮请求作废（否则会落到别的页上）
-  const goToPreviousPage = () => {
-    if (currentPageIndex > 0) {
-      setHighlight(undefined)
-      setCurrentPageIndex(currentPageIndex - 1)
-    }
-  }
-
-  const goToNextPage = () => {
-    if (currentPageIndex < totalPages - 1) {
-      setHighlight(undefined)
-      setCurrentPageIndex(currentPageIndex + 1)
-    }
-  }
-  const clearHighlight = useCallback(() => setHighlight(undefined), [])
-  const currentPage = chapterPages[currentPageIndex]
+  }, [currentPage, isDarkMode])
 
   return (
     <div className={cn("w-full", className)}>
@@ -236,7 +158,7 @@ export function PdfReader({ chapter, bookData, onClose, className, showHeader = 
         {showHeader && (
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
-              <CardTitle className="flex items-center gap-2">
+              <CardTitle className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
                 <FileText className="h-5 w-5" />
                 {chapter.title}
                 {chapter.startPage && chapter.endPage && (
@@ -279,6 +201,11 @@ export function PdfReader({ chapter, bookData, onClose, className, showHeader = 
                 <Loader2 className="h-6 w-6 animate-spin mr-2" />
                 <span>{t('reader.pdf.loadingPages')}</span>
               </div>
+            ) : !currentPage ? (
+              <div role="alert" className="flex flex-col items-center gap-2 py-8">
+                {t('ocr.reason.render-failed')}
+                {totalPages > 0 && <Button variant="outline" size="sm" onClick={retry}>{t('common.retry')}</Button>}
+              </div>
             ) : (
               <div className="flex flex-col items-center gap-2">
                 {/* relative：文本层以画布所在容器为基准绝对定位（按章 + 页 key，翻页即卸载上一页的文本层） */}
@@ -289,15 +216,14 @@ export function PdfReader({ chapter, bookData, onClose, className, showHeader = 
                   />
                   {currentPage && (
                     <PdfPageOverlay
-                      key={`${pagesOf}:${currentPageIndex}`}
+                      key={`${chapter.id}:${currentPageIndex}`}
                       page={currentPage}
                       highlight={highlight}
-                      onHighlightDone={clearHighlight}
                     />
                   )}
                   {currentPage && (
                     <PdfNoteLayer
-                      key={`notes:${pagesOf}:${currentPageIndex}`}
+                      key={`notes:${chapter.id}:${currentPageIndex}`}
                       wrapRef={pageWrapRef}
                       chapter={chapter}
                       pageIndex={currentPageIndex}
@@ -312,7 +238,7 @@ export function PdfReader({ chapter, bookData, onClose, className, showHeader = 
             )}
           </ScrollArea>
           {/* 无头部（侧栏 / 抽屉预览）时翻页控件放在画布下方 */}
-          {!showHeader && !isLoadingPages && totalPages > 1 && (
+          {!showHeader && totalPages > 1 && (
             <div className="pt-3">
               <PdfPager
                 compact

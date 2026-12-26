@@ -15,6 +15,7 @@ import { GeminiProvider } from '@/services/ai/geminiProvider'
 import { AnthropicProvider } from '@/services/ai/anthropicProvider'
 import { OllamaProvider } from '@/services/ai/ollamaProvider'
 import { computeAIConfig } from '@/stores/ai-config'
+import { isImageUnsupportedError } from '@/services/ocr/visionError'
 import type { AIState } from '@/types/ai'
 
 const fixture = JSON.parse(readFileSync(resolve(__dirname, '../fixtures/catalog/vision-sources.json'), 'utf8'))
@@ -67,6 +68,21 @@ describe('四个 provider 的图片编码', () => {
   }
   const cfg = { apiUrl: 'https://api.example.com/v1', model: 'm', temperature: 0.2 }
   const opts = { maxRetries: 0, baseRetryDelay: 1 }
+
+  it.each([
+    ['upstream', 'This model does not support image inputs', true],
+    ['upstream', 'Unsupported image format', false],
+    ['upstream', 'image too large', false],
+    ['proxy', 'This model does not support image inputs', false],
+  ] as const)('脱敏异常只保留上游明确拒图的判断 %s %s', async (source, message, unsupported) => {
+    const body = { error: { message: message + ' fixture-private-detail' }, echo: 'This model does not support image inputs' }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(body, { status: 400, headers: { 'X-Juhua-Error-Source': source } })))
+    const provider = new OpenAIProvider({ ...cfg, provider: 'openai' }, opts)
+    const error = await provider.generateContent({ prompt: '转写', images: [image] }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(Error)
+    expect(isImageUnsupportedError(error)).toBe(unsupported)
+    expect(String(error) + JSON.stringify(error)).not.toContain('fixture-private-detail')
+  })
 
   it('OpenAI 兼容：user 内容为 text + image_url(data URL)', async () => {
     const body = await captureBody(() => new OpenAIProvider({ ...cfg, provider: 'openai' }, opts).generateContent({ prompt: '转写', images: [image] }))

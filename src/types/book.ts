@@ -63,6 +63,7 @@ export interface BookSummary {
   model?: string
   /** 关联 / 综述 / 图表各自生成时的章节总结指纹 */
   stepsFp?: BookStepsFp
+  stepModels?: Partial<Record<keyof BookStepsFp, string>>
 }
 
 export interface BookMindMap {

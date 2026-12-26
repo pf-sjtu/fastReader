@@ -83,6 +83,7 @@ class ProcessingResult:
     input_tokens: int = 0
     output_tokens: int = 0
     processing_time: float = 0.0
+    reused_tokens: Optional[int] = 0
 
 
 @dataclass
@@ -97,6 +98,24 @@ class BatchResult:
     processing_time: float = 0.0
     failed_books: list = field(default_factory=list)
     skipped_books: list = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    reused_tokens: Optional[int] = 0
+    book_usage: list[dict] = field(default_factory=list)
+    interrupted: bool = False
+
+    def add_usage(self, book: ProcessingResult) -> None:
+        self.total_cost_usd += book.cost_usd
+        self.total_cost_cny += book.cost_cny
+        self.input_tokens += book.input_tokens
+        self.output_tokens += book.output_tokens
+        if self.reused_tokens is None or book.reused_tokens is None:
+            self.reused_tokens = None
+        else:
+            self.reused_tokens += book.reused_tokens
+        self.book_usage.append(dict(name=book.book_name, success=book.success, interrupted=self.interrupted,
+                                    tokens=book.input_tokens + book.output_tokens,
+                                    reused=book.reused_tokens, usd=book.cost_usd, cny=book.cost_cny))
 
 
 @dataclass

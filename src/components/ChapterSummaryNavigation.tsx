@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/utils/scrollTo'
 import { memo, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -33,7 +34,7 @@ function ChapterTitle({ title }: { title: string }) {
   return (
     <>
       {m[1]}
-      <span className="font-normal opacity-60">
+      <span className="font-normal text-muted-foreground">
         {m[2]}
         {m[3]}
       </span>
@@ -93,9 +94,9 @@ export const ChapterSummaryNavigation = memo(function ChapterSummaryNavigation({
     const padding = 12
 
     if (elRect.top < listRect.top + padding) {
-      list.scrollBy({ top: elRect.top - listRect.top - padding, behavior: 'smooth' })
+      list.scrollBy({ top: elRect.top - listRect.top - padding, behavior: scrollBehavior() })
     } else if (elRect.bottom > listRect.bottom - padding) {
-      list.scrollBy({ top: elRect.bottom - listRect.bottom + padding, behavior: 'smooth' })
+      list.scrollBy({ top: elRect.bottom - listRect.bottom + padding, behavior: scrollBehavior() })
     }
   }, [currentViewingChapter])
 
@@ -196,7 +197,7 @@ export const ChapterSummaryNavigation = memo(function ChapterSummaryNavigation({
                       'min-h-8 w-full min-w-0 py-1 text-left text-sm leading-snug line-clamp-2 transition-colors',
                       isViewing && 'text-primary font-semibold',
                       // 已读：更浅
-                      isRead && !isViewing && 'text-muted-foreground/45 hover:text-muted-foreground/70',
+                      isRead && !isViewing && 'text-muted-foreground hover:text-foreground',
                       // 未读：稍深
                       isUnread && 'text-foreground/75 hover:text-foreground',
                       !chapter.processed && !isProcessing && 'text-muted-foreground/35',

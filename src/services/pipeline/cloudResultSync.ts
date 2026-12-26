@@ -7,7 +7,8 @@ import { useConfigStore } from '@/stores/configStore'
 import type { BookMindMap, BookSummary, ProcessingMode } from '@/types/book'
 import { logger } from '@/lib/logger'
 import type { Start } from '../cloudWrite/io'
-import { PendingStorageError } from '../cloudWrite/pending'
+import { clearPending, PendingStorageError } from '../cloudWrite/pending'
+import type { WebDAVOperationResult } from '../webdav/types'
 
 export interface SummarySyncOutcome {
   report?: SummaryReport
@@ -45,43 +46,31 @@ export async function syncSummaryResult(
 
 /**
  * 单书导图结果上云（autoSync 控制）；返回是否失败，目标变更时返回待传记录供用户选择。
- * 传入 manifest 时，在导图真正上传成功后补写「已处理」标记，使批量 skipProcessed 能识别单书产物
+ * 单书与批量共用清单的条件占位，文件写完才提交最终状态。
  */
 export async function syncMindMapResult(
   mindMap: BookMindMap,
   fileName: string,
   manifest?: MindMapManifest,
-  target = targetKey()
+  target = targetKey(),
+  start?: Start
 ): Promise<boolean | Pending> {
   const enabled = () => {
     const config = useConfigStore.getState().webdavConfig
     return config.enabled && config.autoSync
   }
   if (!enabled()) return false
-  const base = fileName.replace(/\.[^/.]+$/, '')
-  const keep = async () => {
-    if (!enabled()) return false
-    return retainMaps(fileName, { files: mapFiles(mindMap, base), manifest: JSON.stringify(manifest, null, 2) }, target)
-  }
-  try {
-    if (target !== targetKey()) return await keep()
-    const ok = await autoSyncService.syncMindMap(mindMap, base, target)
-    if (ok === 'changed' || target !== targetKey()) return await keep()
-    if (!ok) return true
-    if (manifest && enabled()) {
-      const up = await sendMaps(fileName, { files: [], manifest: JSON.stringify(manifest, null, 2) }, target)
-      if (up.status === 409) return await keep()
-      if (!up.success) return true
-    }
-    return false
-  } catch (e) {
-    if (e instanceof PendingStorageError) throw e
-    logger.error('[persistence] 导图同步失败:', e)
-    return true
-  }
+  if (!manifest) return true
+  const { job, result } = await saveMaps(mindMap, fileName, manifest, target, undefined, start)
+  // 仅目录变化触发换目录确认，其余错误在原目标保留待传副本。
+  if (result.status === 409 && enabled()) return job
+  if (!result.success) return true
+  useConfigStore.getState().updateWebDAVLastSyncTime()
+  return false
 }
 
 export interface MindMapManifest {
+  source?: string
   mode: ProcessingMode
   fileName: string
   processedAt: string
@@ -101,10 +90,26 @@ export async function uploadMindMapBundle(
   fileName: string,
   manifest: MindMapManifest,
   target = targetKey(),
-  queue?: Pick<Pending, 'id' | 'batch'>
+  queue?: Pick<Pending, 'id' | 'batch'>,
+  start?: Start
+) {
+  return (await saveMaps(mindMap, fileName, manifest, target, queue, start)).result
+}
+
+/** 首次占位前保留完整包，断线或关页后仍能仅重传。最终清单成功才释放。 */
+async function saveMaps(
+  mindMap: BookMindMap, fileName: string, manifest: MindMapManifest, target: string,
+  queue?: Pick<Pending, 'id' | 'batch'>, start?: Start
 ) {
   const maps = { files: mapFiles(mindMap, fileName.replace(/\.[^/.]+$/, '')), manifest: JSON.stringify(manifest, null, 2) }
-  const result = await sendMaps(fileName, maps, target)
-  if (result.status === 409) await retainMaps(fileName, maps, target, queue)
-  return result
+  const job = await retainMaps(fileName, maps, target, queue)
+  let result: WebDAVOperationResult<boolean>
+  try {
+    result = await sendMaps(fileName, maps, target, start)
+    if (result.success) await clearPending(job.id)
+  } catch (e) {
+    logger.error('[persistence] 导图同步失败:', e)
+    result = { success: false, error: '导图同步失败' }
+  }
+  return { job, result }
 }

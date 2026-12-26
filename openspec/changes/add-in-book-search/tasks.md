@@ -15,12 +15,12 @@
 
 - [x] 3.1 `BookSearchDialog`：范围勾选、忽略标点开关、200ms 防抖、保留上次的查询与结果
 - [x] 3.2 跳转：原文调用跳到原文位置；总结展开章并高亮命中文本（不改动文本节点）；笔记跳到划线处或笔记页签（jsdom 测过接线与 DOM 定位，真实浏览器里的滚动与 CSS 高亮未实测）
-- [x] 3.3 在夹具上测性能（中位数 ≤ 150ms）：随机 2-8 字查询中位数约 5ms，忽略标点整章扫描约 57ms（`tests/services/search/searchPerf.test.ts`，结果未回填 proposal.md，因属主代理合并范围）
+- [x] 3.3 在夹具上测性能（中位数 ≤ 150ms）：随机 2-8 字查询中位数约 5ms，忽略标点整章扫描约 57ms（`tests/services/search/searchPerf.test.ts`）
 - [x] 3.4 `/` 快捷键（输入框、对话框内不触发）、命令面板「在书中搜索」、快捷键帮助列表；确认没有拦截 Ctrl/Cmd+F
 - [x] 3.5 i18n：zh、en 同步补文案
 
 ## 4. 收尾
 
-- [ ] 4.1 `pnpm test` 与 `pnpm build` 通过（需主代理统一跑全量）
-- [ ] 4.2 在 390px 下检查对话框：`scrollWidth === clientWidth`，没有越界子元素（需浏览器实测）
-- [x] 4.3 更新项目（需主代理合并 `.tmp/wave4-agents-add-in-book-search.md`） `AGENTS.md`：书内搜索的数据来源、匹配规则、快捷键
+- [x] 4.1 `pnpm test` 与 `pnpm build` 通过
+- [x] 4.2 在 390px 下检查对话框：`scrollWidth === clientWidth`，没有越界子元素
+- [x] 4.3 更新项目 `AGENTS.md`：书内搜索的数据来源、匹配规则、快捷键

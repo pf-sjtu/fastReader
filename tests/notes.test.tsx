@@ -1,7 +1,8 @@
 import i18n from '../src/i18n'
 import { describe, it, expect, vi, afterEach, beforeAll, afterAll, beforeEach } from 'vitest'
 import { act } from 'react'
-import { mount, click, flush, type Mounted } from './uiTestUtils'
+import { mount, click, flush, findButton, type Mounted } from './uiTestUtils'
+import { ActionDialogs } from '@/components/ActionDialogs'
 import {
   captureContext,
   groupNotes,
@@ -30,7 +31,7 @@ const chapters = [
   { id: 'c2', title: '第二章 转折', summary: '转折发生了。' },
 ]
 const note = (over: Partial<Note> = {}): Note => ({
-  id: 'n1', chapterId: 'c1', chapterIndex: 0, chapterTitle: '第一章 起点', quote: 'KKR 发起了收购', prefix: '', suffix: '', comment: '', color: 1, createdAt: 1, ...over,
+  id: 'n1', chapterId: 'c1', chapterIndex: 0, chapterTitle: '第一章 起点', quote: 'KKR 发起了收购', prefix: '', suffix: '', comment: '', color: 1, createdAt: 1, updatedAt: 1, ...over,
 })
 
 describe('notes 纯函数', () => {
@@ -149,7 +150,7 @@ describe('NotesPanel / SelectionToolbar', () => {
   let m: Mounted | null = null
   beforeEach(() => {
     notesDeps.backend = { load: async () => null, save: async () => {} }
-    useNotesStore.setState({ bookKey: 'k', notes: [], editingId: null })
+    useNotesStore.setState({ bookKey: 'k', notes: [], allNotes: [], editingId: null })
   })
   afterEach(() => {
     m?.unmount()
@@ -159,7 +160,7 @@ describe('NotesPanel / SelectionToolbar', () => {
   })
 
   it('空状态给引导；有笔记后列出引用与批注，点批注进入编辑，失焦保存，删除生效', async () => {
-    m = mount(<NotesPanel bookTitle="书" chapters={chapters} onJumpChapter={() => {}} />)
+    m = mount(<><NotesPanel bookTitle="书" chapters={chapters} onJumpChapter={() => {}} /><ActionDialogs /></>)
     expect(m.container.textContent).toContain('还没有笔记')
     act(() => useNotesStore.getState().add(note({ comment: '' })))
     expect(m.container.textContent).toContain('KKR 发起了收购')
@@ -175,6 +176,9 @@ describe('NotesPanel / SelectionToolbar', () => {
     expect(useNotesStore.getState().notes[0].comment).toBe('我的看法')
     click(m.container.querySelector('button[aria-label="删除笔记"]'))
     expect(useNotesStore.getState().notes).toHaveLength(0)
+    click(findButton('撤销'))
+    await flush()
+    expect(useNotesStore.getState().notes[0]).toMatchObject({ comment: '我的看法', id: 'n1' })
   })
 
   it('点章节标题跳转', () => {

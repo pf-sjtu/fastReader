@@ -15,10 +15,10 @@
 - [x] 3.1 回归测试：`getChapterHTML` 对夹具书的输出与变更前快照逐字节相同
 - [x] 3.2 处理元数据 `extractionVersion`（若 `update-pdf-extraction-quality` 已实现则复用字段与确认框）
 - [x] 3.3 续跑与批量重跑按记录版本提取；对旧版本的书在开始处理时给出二选一确认框，默认沿用原提取，另一项写明「重新处理会重新计费」并显示预估
-- [ ] 3.4 回归用例：打开已处理的 EPUB 不产生任何 AI 调用（未新增端到端用例；「版本 1 章节正文与缓存键不变、全部命中」已锁死在 `tests/extractionVersion.test.ts`）
+- [x] 3.4 旧 EPUB 打开零模型请求见 `tests/e2e/runSetup.e2e.ts`，版本 1 正文与缓存键见 `tests/extractionVersion.test.ts`。
 
 ## 4. 收尾
 
-- [ ] 4.1 `pnpm test` 与 `pnpm build` 通过；`uv run pytest -q` 通过（由主代理统一跑全量）
-- [ ] 4.2 确认框在 390px 下检查（需浏览器实测）
+- [x] 4.1 `pnpm test` 与 `pnpm build` 通过；`uv run pytest -q` 通过
+- [x] 4.2 390px 下实测沿用旧规则与升级提示，取消后无请求。
 - [x] 4.3 更新项目 `AGENTS.md` 的 EPUB 段落：保真规则只作用于纯文本、提取版本规则

@@ -1,3 +1,4 @@
+import { Component, createRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/hint'
@@ -10,6 +11,47 @@ import { reasons } from '@/services/failure/describe'
 import type { RunStopReason } from '@/services/failure/run'
 
 type Reason = FailureKind | RunStopReason
+
+// 写回结果会在正文上方插入或移除本机保存提示。提交前后量同一个锚点，
+// 只补浏览器没有自动抵消的位移。提示仍在原位置，向上滚动即可回看。
+type NoticeProps = { localOnly: boolean; children?: ReactNode }
+class StableNotice extends Component<NoticeProps> {
+  private edge = createRef<HTMLDivElement>()
+  private tail?: HTMLDivElement
+
+  getSnapshotBeforeUpdate(prev: NoticeProps) {
+    if (prev.localOnly === this.props.localOnly) return null
+    return this.edge.current?.getBoundingClientRect().bottom ?? null
+  }
+
+  componentDidUpdate(_prev: NoticeProps, _state: unknown, bottom: number | null) {
+    if (bottom === null) return
+    this.tail?.remove()
+    this.tail = undefined
+    const edge = this.edge.current
+    const body = edge?.closest<HTMLElement>('[data-click-delegate="workspace-body"]')
+    if (!body || !edge) return
+    const target = body.scrollTop + edge.getBoundingClientRect().bottom - bottom
+    // 短正文可能没有足够的滚动余量。以正文实际末端计算缺口，不给长书额外留白。
+    if (this.props.localOnly && target > body.scrollHeight - body.clientHeight) {
+      const tail = document.createElement('div')
+      tail.setAttribute('aria-hidden', 'true')
+      body.append(tail)
+      const end = tail.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop
+      tail.style.height = Math.max(0, Math.ceil(target + body.clientHeight - end)) + 'px'
+      this.tail = tail
+    }
+    body.scrollTop = target
+  }
+
+  componentWillUnmount() {
+    this.tail?.remove()
+  }
+
+  render() {
+    return <div ref={this.edge} className="grid grid-cols-1 gap-2 pb-2 empty:pb-0">{this.props.children}</div>
+  }
+}
 
 export function RegenerationBar({ regen, processing, chartsGenerating = false, onGenerateCharts }: {
   regen: ChapterRegeneration
@@ -36,7 +78,7 @@ export function RegenerationBar({ regen, processing, chartsGenerating = false, o
   const status = first === 'unknown' ? regen.chapters?.find(c => c.failure?.kind === first)?.failure?.status : null
   const explanation = status ? `${reasons[first]}（HTTP ${status}）` : reasons[first]
   const hasIssue = !!(failed || pending || regen.stopReason)
-  if (!hasIssue && !regen.localOnly) return null
+  if (!hasIssue && !regen.localOnly) return <StableNotice localOnly={false} />
 
   const retry = (resume = false) => (
     <Button size="sm" variant="outline" disabled={!!regen.running || !(resume ? regen.resumeCount : regen.failedCount)}
@@ -61,7 +103,7 @@ export function RegenerationBar({ regen, processing, chartsGenerating = false, o
   }
   const primaryRetry = retryAction(first)
   return (
-    <div className="mb-2 grid grid-cols-1 gap-2">
+    <StableNotice localOnly={regen.localOnly}>
       {hasIssue && (
         <Hint tone="warning" boxed className="grid min-w-0 grid-cols-1 gap-2 px-3 py-2" data-testid="regen-failed-bar">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -95,6 +137,6 @@ export function RegenerationBar({ regen, processing, chartsGenerating = false, o
           {t('regen.localOnly')}
         </Hint>
       )}
-    </div>
+    </StableNotice>
   )
 }

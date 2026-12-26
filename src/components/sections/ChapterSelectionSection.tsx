@@ -4,8 +4,9 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { List, Brain, Loader2, BookOpen } from 'lucide-react'
-import { toast } from 'sonner'
+import { List, BookOpen } from 'lucide-react'
+import { RunDecisionBar } from './RunDecisionBar'
+import { useReadingPurposeStore } from '@/stores/readingPurposeStore'
 import { useConfigStore } from '@/stores/configStore'
 import type { ChapterData } from '@/services/epubProcessor'
 import { memo, useState, useMemo, useLayoutEffect, useRef } from 'react'
@@ -70,8 +71,20 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
   getBookId,
 }: ChapterSelectionSectionProps) {
   const { t, i18n } = useTranslation()
+  const zh = !i18n.language?.startsWith('en')
+  const purpose = useReadingPurposeStore(s => s.purpose)
+  const [expanded, setExpanded] = useState(false)
+  const [filter, setFilter] = useState<'issues' | 'selected' | null>(null)
+  const visible = extractedChapters.filter(chapter => filter === 'issues'
+    ? preflight?.report?.chapterFindings[chapter.id]?.length
+    : filter !== 'selected' || selectedChapters.has(chapter.id))
+  const block = preflight?.report?.findings.find(f => f.severity === 'block')
   // 密钥只在服务端：这里看「当前模型是否有可用凭据」，而不是明文 apiKey
-  const hasCredentials = useConfigStore(state => state.aiConfig.hasCredentials === true && Boolean(state.aiConfig.model))
+  const hasCredentials = useConfigStore(({ aiConfig, ai }) => {
+    const provider = ai.providers.find(p => p.id === aiConfig.providerId)
+    const model = provider?.models.find(m => m.id === aiConfig.model)
+    return aiConfig.hasCredentials === true && !!aiConfig.model && model?.enabled !== false
+  })
 
   const model = useConfigStore(state => state.aiConfig.model)
 
@@ -84,7 +97,8 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
   })
   const [input, setInput] = useState<{ file: File; draft: RunLimitDraft }>()
   const draft = input?.file === file ? input?.draft : file ? getRunLimitDraft(file) : undefined
-  const disabled = pending || failed || parseRunLimit(draft, pricingKnown) === null ||
+  const invalidLimit = parseRunLimit(draft, pricingKnown) === null
+  const disabled = !hasCredentials || pending || failed || invalidLimit ||
     extractedChapters.length === 0 || processing || extractingChapters || selectedChapters.size === 0
   // 等待本机历史探测期间选择或配置已改变时，不能沿用旧预估启动。
   const active = useRef<object | null>(null)
@@ -118,13 +132,7 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
   }, [extractedChapters])
 
   const handleStartProcessing = () => {
-    if (!hasCredentials) {
-      toast.error(t('chapters.apiKeyRequired'), {
-        duration: 3000,
-        position: 'top-center',
-      })
-      return
-    }
+    if (disabled) return
     // 整书阻断（疑似扫描件、全书乱码）：先说明原因，用户选「忽略并继续」才往下走
     if (preflight?.report?.blocked) {
       setConfirmOpen(true)
@@ -140,7 +148,7 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
           <List className="h-5 w-5" />
           {t('chapters.title')}
         </CardTitle>
-        <CardDescription>
+        <CardDescription className="break-words">
           {bookData?.title} - {bookData?.author} | {t('chapters.totalChapters', { count: extractedChapters.length })} · {t('chapters.selectedChapters', { count: selectedChapters.size })}
         </CardDescription>
         <ChapterSelectionControls
@@ -154,14 +162,29 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
       </CardHeader>
       <CardContent className="space-y-4">
         <PreflightSummary preflight={preflight ?? null} />
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-          {extractedChapters.map((chapter) => {
+        <div className="flex flex-wrap items-center gap-1">
+          <Button variant={filter === 'issues' ? 'secondary' : 'outline'} size="sm"
+            aria-pressed={filter === 'issues'} onClick={() => setFilter(filter === 'issues' ? null : 'issues')}>
+            {zh ? '只看有问题的章' : 'Flagged only'}
+          </Button>
+          <Button variant={filter === 'selected' ? 'secondary' : 'outline'} size="sm"
+            aria-pressed={filter === 'selected'} onClick={() => setFilter(filter === 'selected' ? null : 'selected')}>
+            {zh ? '只看已选' : 'Selected only'}
+          </Button>
+          <Button variant="ghost" size="sm" className="ml-auto" aria-expanded={expanded}
+            aria-controls="chapter-list" onClick={() => setExpanded(!expanded)}>
+            {expanded ? (zh ? '收起' : 'Collapse') : (zh ? '展开全部' : 'Expand all')}
+          </Button>
+        </div>
+        <div id="chapter-list" tabIndex={-1} className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 ${expanded ? '' : 'max-h-[42dvh] overflow-y-auto'}`}>
+          {!visible.length && <p className="t-note text-muted-foreground">{zh ? '没有符合条件的章节' : 'No matching chapters'}</p>}
+          {visible.map((chapter) => {
             const charCount = chapterCharCounts[chapter.id] || 0
 
             return (
               <div
                 key={chapter.id}
-                className="flex items-center gap-2 p-2 bg-muted rounded-lg hover:bg-accent transition-colors"
+                className="flex min-w-0 items-center gap-2 p-2 bg-muted rounded-lg hover:bg-accent transition-colors"
               >
                 <Checkbox
                   id={`chapter-${chapter.id}`}
@@ -195,7 +218,15 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
           })}
         </div>
 
-        <ConnectedReadingPurposePicker disabled={processing || extractingChapters} />
+        <details className="space-y-3 rounded-lg border p-3">
+          <summary className="cursor-pointer text-sm font-medium">
+            {zh ? '提炼偏好' : 'Preferences'}
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              {t('readingPurpose.label')}{zh ? '：' : ': '}{t(`readingPurpose.${purpose}`)}
+              {' · '}{customPrompt.trim() ? (zh ? '已有补充说明' : 'Instructions added') : (zh ? '无补充说明' : 'No instructions')}
+            </span>
+          </summary>
+          <ConnectedReadingPurposePicker disabled={processing || extractingChapters} />
         <div className="space-y-2">
           <Label htmlFor="custom-prompt" className="text-sm font-medium">
             {t('chapters.customPrompt')}
@@ -213,6 +244,7 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
           </p>
         </div>
 
+        </details>
         {pending ? (
           <p className="text-xs text-muted-foreground" role="status">
             {i18n.language?.startsWith('en') ? 'Checking reusable results…' : '正在核对可复用结果…'}
@@ -225,23 +257,17 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
         {file && getBookId && <RunBudgetInput draft={draft} pricingKnown={pricingKnown}
           onChange={next => setInput({ file, draft: next })} />}
 
-        <Button
-          onClick={handleStartProcessing}
-          disabled={disabled}
-          className="w-full"
-        >
-          {processing ? (
-            <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              {t('chapters.processing')}
-            </>
-          ) : (
-            <>
-              <Brain className="mr-2 h-4 w-4" />
-              {t('progress.startProcessing')}
-            </>
-          )}
-        </Button>
+        <RunDecisionBar count={selectedChapters.size} total={extractedChapters.length}
+          estimate={estimate} pending={pending} failed={failed} retry={retry}
+          invalidLimit={invalidLimit} hasCredentials={hasCredentials} disabled={disabled}
+          processing={processing} extracting={extractingChapters}
+          onChoose={() => {
+            setFilter(null)
+            const list = document.getElementById('chapter-list')
+            list?.focus()
+            list?.scrollIntoView({ block: 'center' })
+          }}
+          blockedReason={block && t(`preflight.rule.${block.rule}`)} onStart={handleStartProcessing} />
         <PreflightConfirmDialog
           open={confirmOpen}
           onOpenChange={setConfirmOpen}

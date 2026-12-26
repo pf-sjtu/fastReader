@@ -17,7 +17,7 @@ export function UsagePanelButton({ tokenUsage = 0 }: { tokenUsage?: number }) {
         size="sm"
         className="shrink-0 gap-1.5 px-2 font-normal text-muted-foreground"
         title={t('usage.entry')}
-        aria-label={t('usage.entry')}
+        aria-label={tokenUsage > 0 ? `${t('usage.entry')} ${fmtCompact(tokenUsage)}` : t('usage.entry')}
         onClick={() => setOpen(true)}
       >
         <BarChart3 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

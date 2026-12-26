@@ -15,7 +15,7 @@
 
 - [x] 3.1 处理选项新增开关（默认关闭），处理设置与批量对话框可切换，说明文字写明「会增加输入 token」
 - [x] 3.2 `runEstimate.ts`：开启时单列「书级上下文」一项
-- [ ] 3.3 对已有结果的书在开启状态下发起处理时，确认框提示「重新处理会重新计费」（已实现 `BookContextRebillDialog`，「已有结果」= 云端摘要存在或本机有 summary 条目；需浏览器实测）
+- [x] 3.3 开启后对已有本机结果发起处理，确认框提示重新计费，取消不调用模型。见 `tests/e2e/runSetup.e2e.ts`。
 
 ## 4. CLI
 
@@ -24,6 +24,6 @@
 ## 5. 评测与收尾
 
 - [ ] 5.1 在 `add-extraction-eval` 的评测集上跑开 / 关对比，按 spec 的四项条件出结论，写入 `docs/`（需真模型，未跑）
-- [ ] 5.2 `pnpm test`、`uv run pytest -q` 与 `pnpm build` 通过（全量由主代理统一跑；定向测试已通过）
-- [ ] 5.3 设置开关与确认框在 390px 下检查（需浏览器实测）
-- [x] 5.4 更新项目 `AGENTS.md` 的提示词段落：快照规则、插入位置、缓存键扩展、默认关闭的理由（条目在 `.tmp/wave4-agents-add-book-context-snapshot.md`，待主代理合并）
+- [x] 5.2 `pnpm test`、`uv run pytest -q` 与 `pnpm build` 通过
+- [x] 5.3 在 390px 下实测设置开关与确认框。
+- [x] 5.4 更新项目 `AGENTS.md` 的提示词段落：快照规则、插入位置、缓存键扩展、默认关闭的理由

@@ -1,6 +1,8 @@
 import { act, useRef, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
+import * as confirmation from '@/lib/confirmAction'
+import { revisionDeps } from '@/services/regeneration/revisionStore'
 import { mount, type Mounted } from '../uiTestUtils'
 import { extraction, fixture } from '../runRecovery/fixture'
 import { useProcessingRun } from '@/hooks/useProcessingRun'
@@ -66,6 +68,8 @@ beforeEach(() => {
   useAIConfigStore.setState({ aiConfig: { ...initial.aiConfig, provider: 'openai', model: 'A', apiUrl: 'https://example.invalid/v1' } })
   useProcessingStore.setState({ processingOptions: { ...initial.processingOptions, processingMode: 'summary', chapterConcurrency: 1 } })
   vi.spyOn(budgets, 'askRunBudget').mockResolvedValue(null)
+  // 预算用例没有采用版。避免异步磁盘加载回调落在 act 外。
+  vi.spyOn(revisionDeps.backend, 'load').mockResolvedValue(null)
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (String(url).includes('/api/state')) return Response.json({})
     const request = JSON.parse(String(init.body))
@@ -92,14 +96,16 @@ afterEach(() => {
 async function start(limit?: string) {
   const file = new File(['书'], '书.md')
   page = mount(<Harness file={file} />)
-  budgets.prepareRunSetup(file, estimate, limit ? { unit: 'tokens', value: limit } : undefined,
-    captureRunConfig(useConfigStore.getState(), { customPrompt: '' }))
+  act(() => {
+    budgets.prepareRunSetup(file, estimate, limit ? { unit: 'tokens', value: limit } : undefined,
+      captureRunConfig(useConfigStore.getState(), { customPrompt: '' }))
+  })
   await act(async () => { await api.processBook() })
   return file
 }
 
 function switchModel() {
-  useAIConfigStore.setState({ aiConfig: { ...useConfigStore.getState().aiConfig, model: 'B' } })
+  act(() => useAIConfigStore.setState({ aiConfig: { ...useConfigStore.getState().aiConfig, model: 'B' } }))
   requests.length = 0
 }
 
@@ -132,7 +138,7 @@ it('有限额换模型，工作台提示回选章且直接重启也不清屏、�
 it.each([{ unit: 'rmb', value: '10' }, { unit: 'tokens', value: '0' }] as const)('单位或金额失效时回选章并保留工作台结果 %o', async draft => {
   const file = await start('100000')
   const previous = summary
-  budgets.prepareRunSetup(file, estimate, draft, captureRunConfig(useConfigStore.getState(), { customPrompt: '' }))
+  act(() => { budgets.prepareRunSetup(file, estimate, draft, captureRunConfig(useConfigStore.getState(), { customPrompt: '' })) })
   const review = vi.fn()
   requests.length = 0
   await act(async () => { await api.restartProcessing(review) })
@@ -172,9 +178,11 @@ it.each([false, true])('登录停派后工作台继续，补齐综述才清理�
   const current = await records.readRun()
   expect(current).not.toBeNull()
   expect(summary?.runRecordId).toBe(current!.id)
-  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const confirm = vi.spyOn(confirmation, 'confirmAction').mockResolvedValueOnce(true)
   failure = undefined
   await act(async () => { await regen.retryFailed(true) })
+  expect(confirm).toHaveBeenCalledOnce()
+  confirm.mockRestore()
   expect(summary?.chapters.every(c => c.processed)).toBe(true)
   expect(summary?.stopReason).toBe('login')
   expect((await records.readRun())?.id).toBe(current!.id)

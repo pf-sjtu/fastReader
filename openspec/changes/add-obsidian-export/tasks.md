@@ -16,12 +16,12 @@
 ## 3. 验证
 
 - [x] 3.1 断言导出过程无 `/api/ai` 请求（测试里把全局 fetch 换成 spy，断言一次都没被调用）
-- [ ] 3.2 构建产物检查：入口 chunk 不含 jszip（需主代理跑 `pnpm build` 后检查；源码里 jszip 只有 `src/study/obsidian/zip.ts` 一处动态 import）
+- [x] 3.2 构建产物检查：入口 chunk 不含 jszip
 - [x] 3.3 用 jszip 读回 zip，断言中文路径与清单一致
 
 ## 4. 收尾
 
-- [ ] 4.1 `pnpm test` 与 `pnpm build` 通过（定向测试已通过；全量 test / build 由主代理跑）
+- [x] 4.1 `pnpm test` 与 `pnpm build` 通过
 - [ ] 4.2 真实 Obsidian 打开导出包：frontmatter 属性面板正常、wikilink 可跳、mermaid 渲染、callout 显示；在 Windows 资源管理器解压中文不乱码，记录结果（需真实 Obsidian 与人工验收）
-- [ ] 4.3 标题栏在 390px 下检查：新增按钮按顶栏降级约定收进「更多操作」，不溢出（需浏览器实测）
-- [x] 4.4 新增 `docs/obsidian-export.md`（文件组织与字段表），更新项目 `AGENTS.md` 的导出段落（文档已写；AGENTS 条目见 `.tmp/wave4-agents-add-library-collections.md`，需主代理合并）
+- [x] 4.3 标题栏在 390px 下检查：按 update-workspace-status-feedback 3.1 从统一「导出」菜单访问，不溢出
+- [x] 4.4 新增 `docs/obsidian-export.md`（文件组织与字段表），更新项目 `AGENTS.md` 的导出段落

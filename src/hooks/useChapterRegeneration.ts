@@ -22,9 +22,11 @@ import { canHash, nameBookId } from '@/services/pipeline/cacheKeys'
 import { estimateRun, type RunEstimate } from '@/services/runEstimate'
 import { createStepAI, watchStepSettings } from './stepRun'
 import { clampConcurrency } from '@/utils/async'
-import { chaptersComplete, missingBookStep, promptChapters, usableOrEmpty } from '@/utils/chapterResults'
+import { chaptersComplete, missingBookStep } from '@/utils/chapterResults'
+import type { StepModelChoice } from '@/services/regeneration/stepModel'
 import { isAbortError, type GenerationCounter } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
+import { confirmAction } from '@/lib/confirmAction'
 import type { BookStepKind } from './useBookSteps'
 import { pipelineModelId, findFailedTargets, skipSeedsForRetry } from '@/services/regeneration/regenerate'
 import { emptyRevisionBook, revisionDeps, sourceHashOf, unpinChapter, type ChapterRevision, type RevisionBook } from '@/services/regeneration/revisionStore'
@@ -41,7 +43,7 @@ export type RegenDialog =
   | { type: 'chapter'; chapterId: string }
   | { type: 'compare'; chapterId: string }
   | { type: 'failed'; resume?: boolean }
-  | { type: 'step'; kind: BookStepKind }
+  | { type: 'step'; kind: BookStepKind | 'charts' }
 
 export interface ChapterRegenInfo {
   /** 不可用的原因；null = 可以重生成 */
@@ -60,18 +62,22 @@ interface Deps {
   extractedChapters: ChapterData[] | null
   sourceState: SourceState
   processing: boolean
+  stepRunning?: BookStepKind | null
+  chartsGenerating?: boolean
   customPrompt: string
   getBookId: () => Promise<string | null>
   resolveUploadKey: (explicit?: string | null) => string | null
   /** 云端头部记录的章节数（云端加载时用来认出没写进 MD 的失败章） */
   expectedTotal?: number | null
-  retryBookStep: (kind: BookStepKind) => Promise<void> | void
+  file?: File | null
+  retryBookStep: (kind: BookStepKind, choice?: StepModelChoice) => Promise<void> | void
+  regenerateKeyCharts?: (choice?: StepModelChoice) => Promise<void> | void
 }
 
 export function useChapterRegeneration(deps: Deps) {
   const { t } = useTranslation()
   const { generationRef, bookSummary, setBookSummary, extractedChapters, sourceState, processing } = deps
-  const { getBookId, resolveUploadKey, customPrompt, retryBookStep } = deps
+  const { getBookId, resolveUploadKey, customPrompt, retryBookStep, regenerateKeyCharts, file } = deps
   const [dialog, setDialog] = useState<RegenDialog | null>(null)
   const [running, setRunning] = useState<string | null>(null)
   const [localOnly, setLocalOnly] = useState(false)
@@ -194,15 +200,6 @@ export function useChapterRegeneration(deps: Deps) {
     }
   }, [targets, chapters, mappings, model, contextOn, contextLang, bookSummary, sources, resolveCacheCtx, resolveUploadKey, customPrompt])
 
-  const stepEstimate = useCallback(
-    (kind: BookStepKind): RunEstimate => {
-      const texts = promptChapters(chapters).map((c) => c.summary ?? '')
-      if (kind === 'overall') texts.push(usableOrEmpty(bookSummary?.connections))
-      return estimateRun(texts, model)
-    },
-    [chapters, bookSummary?.connections, model]
-  )
-
   /** 组装一次动作的上下文；拿不到书时返回 null */
   const buildContext = useCallback(
     async (signal: AbortSignal, isCurrent: () => boolean): Promise<ActionContext | null> => {
@@ -228,6 +225,7 @@ export function useChapterRegeneration(deps: Deps) {
       return {
         ...(processingOptions.bookContextSnapshot === true ? { bookContext: bookContextFrom(bookSummary.title, bookSummary.author, sources, processingOptions.outputLanguage) } : {}),
         book: bookSummary,
+        file,
         bookKey,
         sources,
         mappings,
@@ -240,7 +238,7 @@ export function useChapterRegeneration(deps: Deps) {
         signal,
       }
     },
-    [bookSummary, bookKey, sources, mappings, revisions, resolveUploadKey, customPrompt, resolveCacheCtx]
+    [bookSummary, bookKey, sources, mappings, revisions, resolveUploadKey, customPrompt, resolveCacheCtx, file]
   )
 
   /** 跑一个动作：同一时间只跑一个；换书后丢弃结果；结果写回界面并给出提示 */
@@ -309,26 +307,37 @@ export function useChapterRegeneration(deps: Deps) {
   )
   const retryFailed = useCallback(
     async (resume = false) => {
-      if (bookSummary?.endedWithLimit && !window.confirm('原任务已结束，本次补跑将另行计费，不沿用原费用上限。要限制费用请返回选章页重新设置。仍要补跑吗？')) return
+      if (bookSummary?.endedWithLimit) {
+        const generation = generationRef.current.current
+        const action = t('actions.retry')
+        if (!await confirmAction({ title: action, description: t('actions.retryDetail'), action, destructive: false })
+          || !generationRef.current.isCurrent(generation)) return
+      }
       return execute('failed', (ctx) => retryFailedAction(ctx, deps.expectedTotal, resume))
     },
-    [execute, deps.expectedTotal, bookSummary?.endedWithLimit]
+    [execute, deps.expectedTotal, bookSummary?.endedWithLimit, generationRef, t]
   )
   const cancel = useCallback(() => abortRef.current?.abort(), [])
 
   /** 书级步骤：确认后才调用（StepRetryNote 的入口改走这里） */
-  const requestStep = useCallback((kind: BookStepKind) => setDialog({ type: 'step', kind }), [])
+  const requestStep = useCallback((kind: BookStepKind | 'charts') => setDialog({ type: 'step', kind }), [])
+  // 弹窗打开后也可能启动另一项任务。保留本次选择，空闲后由用户重新确认。
+  const stepBlock = processing ? 'regen.block.processing'
+    : deps.chartsGenerating ? 'results.charts.busy'
+    : deps.stepRunning || running ? 'regen.block.busy' : null
   const confirmStep = useCallback(
-    (kind: BookStepKind) => {
+    (kind: BookStepKind | 'charts', choice?: StepModelChoice) => {
+      if (stepBlock) return
       setDialog(null)
-      void retryBookStep(kind)
+      if (kind === 'charts') void regenerateKeyCharts?.(choice)
+      else void retryBookStep(kind, choice)
     },
-    [retryBookStep]
+    [retryBookStep, regenerateKeyCharts, stepBlock]
   )
 
   /** 用户清掉某章缓存 = 想要全新的一版：同时取消它的钉选 */
   const unpin = useCallback(
-    (chapterId: string) => {
+    async (chapterId: string) => {
       const ch = chapters.find((c) => c.id === chapterId)
       const map = mappingFor(mappings, chapterId)
       const src = map.sourceId ? sources.find((s) => s.id === map.sourceId) : undefined
@@ -336,11 +345,10 @@ export function useChapterRegeneration(deps: Deps) {
       if (!hash || !bookKey || !bookSummary || !revisions.chapters[hash]) return
       // 写墓碑并推送：只删本机的话，下次打开书时云端的钉选会被合并回来
       const local = unpinChapter(revisions, hash, Date.now())
-      setRevisions(local)
       const meta = { title: bookSummary.title, author: bookSummary.author }
-      void saveAndPushRevisions(bookKey, local, meta, syncContextFor(bookKey))
-        .then((next) => setRevisions((cur) => (cur === local ? next : cur)))
-        .catch((e) => logger.warn('[regeneration] 取消钉选失败', e))
+      const next = await saveAndPushRevisions(bookKey, local, meta, syncContextFor(bookKey))
+      setRevisions(cur => cur === revisions ? next : cur)
+      if (next.chapters[hash]) throw new Error('采用版已有更新')
     },
     [chapters, mappings, sources, bookKey, bookSummary, revisions]
   )
@@ -359,12 +367,12 @@ export function useChapterRegeneration(deps: Deps) {
     resumeCount: resumeTargets.length,
     failedEstimate,
     info,
-    stepEstimate,
     regenerate,
     rollback,
     retryFailed,
     cancel,
     requestStep,
+    stepBlock,
     confirmStep,
     unpin,
   }

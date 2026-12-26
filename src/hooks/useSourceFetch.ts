@@ -7,6 +7,7 @@
  */
 import { useCallback, useRef, useState } from 'react'
 import { logger } from '@/lib/logger'
+import { compareSource, confirmSource, sourceDigest, type SourceRecord } from '@/services/source/identity'
 import { baseName } from '@/services/library/libraryIndex'
 import {
   deriveSourceState,
@@ -45,6 +46,7 @@ export function useSourceFetch({ generationRef, setFile, extractChapters, extrac
   const lastPath = useRef<string | null>(null)
   const lastTarget = useRef<string | undefined>(undefined)
   const lastCacheOnly = useRef(false)
+  const sourceIdentityRef = useRef<(SourceRecord & { approvedName?: string }) | null>(null)
 
   const fetchSource = useCallback(
     async (path: string | null | undefined, cacheOnlyToc = false, defer = false, target = currentDavTarget()): Promise<void> => {
@@ -74,6 +76,16 @@ export function useSourceFetch({ generationRef, setFile, extractChapters, extrac
         const r = await downloadSource(path, baseName(path), target)
         if (stale()) return
         if (!r?.success || !r.data) return fail('download-failed')
+        const saved = sourceIdentityRef.current
+        if (saved) {
+          const match = compareSource({ fileName: r.data.name, source: await sourceDigest(r.data) }, saved)
+          if (stale()) return
+          if (match === 'different' || (match === 'suspect' && saved.approvedName !== r.data.name)) {
+            fail('source-mismatch')
+            if (!await confirmSource(r.data.name, saved) || stale()) return
+            setPhase({ phase: 'fetching' })
+          }
+        }
         setFile(r.data, { path, target })
         const outcome = cacheOnlyToc ? await extractChapters(r.data, true) : await extractChapters(r.data)
         if (stale()) return
@@ -99,10 +111,11 @@ export function useSourceFetch({ generationRef, setFile, extractChapters, extrac
   }, [fetchSource])
 
   const resetSource = useCallback(() => {
+    sourceIdentityRef.current = null
     lastPath.current = null
     setPhase({ phase: 'idle' })
   }, [])
 
   const sourceState: SourceState = deriveSourceState({ hasChapters, extracting, fetch: phase })
-  return { sourceState, fetchSource, retrySource, resetSource }
+  return { sourceState, fetchSource, retrySource, resetSource, sourceIdentityRef }
 }

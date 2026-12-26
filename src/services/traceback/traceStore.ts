@@ -75,6 +75,13 @@ let kv: ReturnType<typeof createStore> | null = null
 const store = () => (kv ??= createStore('juhua-traceback', 'chapters'))
 /** 同一会话里的内存层：切换章节、重渲染不再读 IndexedDB */
 const memo = new Map<string, ChapterTrace>()
+export const TRACE_MEMO_LIMIT = 32
+function remember(key: string, value: ChapterTrace) {
+  memo.delete(key)
+  memo.set(key, value)
+  if (memo.size > TRACE_MEMO_LIMIT) memo.delete(memo.keys().next().value!)
+  return value
+}
 
 export interface TraceBackend {
   load(key: string): Promise<ChapterTrace | undefined>
@@ -95,7 +102,7 @@ export async function loadOrCompute(
 ): Promise<ChapterTrace> {
   const key = traceKey(summary, src, entities)
   const hot = memo.get(key)
-  if (hot) return hot
+  if (hot) return remember(key, hot)
   let cached: ChapterTrace | undefined
   try {
     cached = await backend.load(key)
@@ -103,11 +110,10 @@ export async function loadOrCompute(
     cached = undefined
   }
   if (cached?.v === TRACE_VERSION) {
-    memo.set(key, cached)
-    return cached
+    return remember(key, cached)
   }
   const trace = computeChapterTrace(summary, src, entities)
-  memo.set(key, trace)
+  remember(key, trace)
   // 没有 IndexedDB 的环境里 idb-keyval 会同步抛错，Promise.resolve().then 把它也收进 catch
   Promise.resolve()
     .then(() => backend.save(key, trace))

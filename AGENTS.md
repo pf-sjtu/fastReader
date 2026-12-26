@@ -111,6 +111,9 @@ git push -u origin HEAD
 - **MindMap**: mind-elixir
 
 ## Key Patterns
+- 原书身份核对使用完整文件摘要，不能用前 64KB 的章节缓存键授权覆盖。旧头部的 `source: WebDAV` 不作为身份凭据。单步模型写入 `stepModels`，不改变全书模型和已完成章节的缓存键。
+- CLI 续跑按请求累计本轮用量，复用的历史用量另列。模板改变时由用户选择 `--checkpoint reuse` 或 `--checkpoint restart`，后者可能重新付费。
+- 删除或中断操作走 `confirmAction` 与可撤销提示，异步确认后必须核对原目标。配置导出不包含笔记等用户数据，新增本机库须登记备份和清理策略。
 - 单书运行由 `useProcessingRun` 组合 `services/singleRun.ts`。整轮请求、模板、缓存键和来源使用 `captureRunConfig` 冻结的配置，密钥仍由服务端注入。批量必须在列目录前核对来源与入队配置，禁止把已有来源绑定到新目标。
 - `RunControl` 负责停止新请求，保留在途结果。新 provider 每次实际发送均走 `sendGeneration`（含参数降级），预算按尝试号先预留并保存、后结算。总量不拆分，预留扣减不记入用量账本。预估读缓存不得更新 LRU 或迁移旧键。
 - `services/runRecovery/` 只在本机记录最近一项，原文件完整摘要与章节缓存键分离。核对阶段禁调模型，用户确认后持有任务锁直至处理和结算结束，按任务 id 更新与清除。回归见 `tests/singleRun.test.ts`、`tests/runRecovery/`、`tests/runBudget/`。
@@ -184,7 +187,7 @@ git push -u origin HEAD
 - **原文词法索引**（`src/services/textIndex/`）：CJK 二元组 + 拉丁词（截 8 字），与问书总结检索共用分词；只存「排序后的词项 → 块号 + 词频」，不直接存正文与位置——这只是为了不重复存一份正文，**不是保密手段**（按块收集二元组走欧拉路径仍能拼回大部分原句）。改分词或格式就把 `TOKENIZER_VERSION` 加一（整本重建，零成本）。独立库 `juhua-text-index`（64MB 按书 LRU、单书 >16MB 只留内存），Worker 构建、无 Worker 退主线程。书内 / 跨书搜索复用 `queryBookIndex`。
   问书材料（`study/askMaterials.ts`）按原文片段 50% / 总结 30% / 综述 15% / 历史 5% 分配；回答里「〔原n〕」点击走 `jumpToSource`，无片段时标「仅依据总结」。问书不走章节缓存，改 `ask-book.md` 不会让旧书重新付费。
 - **用量**：服务商经 `onUsage(UsageReport)` 上报真实输入 / 输出（`services/ai/usageReport.ts`；Anthropic 输入含提示缓存读写），只有总数的整笔记 `blindTokens` 不拆分；调用点用 `services/usage/recorder.ts#createUsageHandler`，不要再用只带总数的 `onTokenUsage` 记账。`usage` 分区合并规则 `functions/_lib/usageMerge.js` ↔ `services/usage/ledger.ts`（契约 `tests/fixtures/usage-insights/merge-cases.json`）。价格未知只记 token，不估价、不回填历史；写入本地累加、120 秒或一本书结束时提交。
-- **批量纯文本**：与单书同一份 `BOOK_EXTENSIONS` 和 `decodePlainText` / `splitPlainText`；主干名相同的书写同一个云端摘要，只提示不改名（改名会让缓存失联）。
+- **批量纯文本**：与单书同一份 `BOOK_EXTENSIONS` 和 `decodePlainText` / `splitPlainText`；主干名相同的书共用摘要路径，按路径串行，核对完整来源指纹。不同来源禁止自动覆盖，旧结果授权仅对当前目标和版本生效。
 - **评测**（`tests/tour/eval_run.py`，见 `docs/eval/README.md`）：公版样本下载到 `.tmp/eval-corpus/`（不入库）；真实运行有费用、不进 CI、须用户批准，`--mock` 零成本验证管线。凭据只读进程环境（`envctl run -- ...`，`EVAL_GEN_*` / `EVAL_JUDGE_*`），脚本不得解析 `.env`；生成与评判模型必须不同厂商。
 - **代理限速与响应头**：`/api/ai`、`/api/dav` 按 IP 60 秒窗口计数（`functions/_lib/rateLimit.js`，只用 isolate 内存、软上限，默认 3000 次/分，`RATE_LIMIT_*_PER_MIN` 覆盖、`0` 关闭），超限 429 + `Retry-After`。HSTS 与 Permissions-Policy 在 `public/_headers` 与 `_middleware.js` 两处，`tests/securityHeaders.test.ts` 守一致。
 

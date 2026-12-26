@@ -93,12 +93,14 @@ describe('autoSyncService.syncSummary', () => {
 
   it('待传库写满时内存副本可取，释放空间并落实副本后才可上传', async () => {
     const fail = () => { throw new DOMException('空间不足', 'QuotaExceededError') }
-    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(fail).mockImplementationOnce(fail)
+    const full = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(fail)
     const report = await autoSyncService.syncSummary(book, 'b.epub')
     expect(report.storageError).toBeTruthy()
     const job = await fetchPending(report.pendingId!)
     expect(job?.packet?.md).toContain('S1')
     await expect(retryUpload(job!)).rejects.toThrow(report.storageError)
+    expect(full).toHaveBeenCalledTimes(4) // 两次操作都先写一次，清理索引后各重试一次
+    full.mockRestore()
     expect(webdavService.putFileContents).not.toHaveBeenCalled()
     expect(await retryUpload(job!)).toBe('saved')
     expect(up).toHaveBeenCalledOnce()
@@ -143,7 +145,8 @@ describe('autoSyncService.syncSummary', () => {
     type Sidecar = { count: number; chapters: { index: number; meta?: unknown; source?: { id: string } }[] }
 
     // 无旁路：只给已处理的第 0 章写 source（原文章 id + 哈希），未处理章不写
-    expect((await autoSyncService.syncSummary(book, 'b.epub')).outcome).toBe('saved')
+    const options = { runMetadata: { source: 'sha256-' + 'a'.repeat(64), chapterDetectionMode: 'normal' } }
+    expect((await autoSyncService.syncSummary(book, 'b.epub', 'auto', options)).outcome).toBe('saved')
     expect(metaUp).toHaveBeenCalledOnce()
     const [, plain] = metaUp.mock.calls[0] as [string, Sidecar]
     expect(plain.chapters.map((c) => c.index)).toEqual([0])
@@ -152,7 +155,7 @@ describe('autoSyncService.syncSummary', () => {
 
     const meta = { oneLine: 'x', takeaways: [], entities: [{ name: 'KKR', aliases: ['K'] }], terms: [] }
     const withMeta = { ...book, chapters: [book.chapters[0], { ...book.chapters[1], meta }] }
-    expect((await autoSyncService.syncSummary(withMeta, 'b.epub')).outcome).toBe('saved')
+    expect((await autoSyncService.syncSummary(withMeta, 'b.epub', 'auto', options)).outcome).toBe('saved')
     expect(metaUp).toHaveBeenCalledTimes(2)
     const [fileName, sidecar] = metaUp.mock.calls[1] as [string, Sidecar]
     expect(fileName).toBe('b.epub')
@@ -162,12 +165,12 @@ describe('autoSyncService.syncSummary', () => {
 
     // 加载来的书（cloud-N id）既无 source 也无 meta → 不写空文件
     const loaded = { ...book, chapters: book.chapters.map((c, i) => ({ ...c, id: `cloud-${i}` })) }
-    expect((await autoSyncService.syncSummary(loaded, 'b.epub')).outcome).toBe('saved')
+    expect((await autoSyncService.syncSummary(loaded, 'b.epub', 'auto', options)).outcome).toBe('saved')
     expect(metaUp).toHaveBeenCalledTimes(2)
 
     metaUp.mockResolvedValue({ success: false, error: 'x' })
     // 同字节会跳过 PUT，先构造一份真正需要更新的旁路。
-    expect((await autoSyncService.syncSummary(book, 'b.epub')).outcome).not.toBe('saved')
+    expect((await autoSyncService.syncSummary(book, 'b.epub', 'auto', options)).outcome).not.toBe('saved')
     expect(metaUp).toHaveBeenCalledTimes(3)
     expect((await listPending()).at(-1)?.committed).toBe(true)
   })

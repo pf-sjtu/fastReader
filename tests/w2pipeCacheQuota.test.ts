@@ -22,14 +22,14 @@ import { CacheService } from '../src/services/cacheService'
 const quota = () => Object.assign(new Error('quota'), { name: 'QuotaExceededError' })
 
 describe('CacheService 配额错误处理', () => {
-  it('配额错误：淘汰旧条目后重试一次成功', async () => {
+  it('配额错误：先清可再生数据，重试成功，保留预算内的付费条目', async () => {
     let clock = 1
     const cache = new CacheService({ dbName: 'w2pipe-quota-1', now: () => clock++ })
     await cache.set('old1', 'o'.repeat(100))
     await cache.set('old2', 'p'.repeat(100))
     Object.assign(failPlan, { key: 'new', times: 1, error: quota() })
     expect(await cache.set('new', 'n'.repeat(10))).toBe(true)
-    expect(await cache.get('old1')).toBeNull() // 最久未访问的被淘汰
+    expect(await cache.get('old1')).toBe('o'.repeat(100))
     expect(await cache.get('new')).toBe('n'.repeat(10))
   })
 

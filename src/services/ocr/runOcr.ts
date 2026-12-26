@@ -7,6 +7,9 @@
 import type { ImageInput } from '@/types/ai'
 import { renderWithFallback, toBase64, type PageEncoder } from './renderPage'
 import { CALIBRATE_AFTER_PAGES } from './estimate'
+import { isImageUnsupportedError } from './visionError'
+
+export { isImageUnsupportedError }
 
 export type OcrFailReason = 'too-large' | 'render-failed' | 'request-failed' | 'empty-response'
 
@@ -49,14 +52,6 @@ const BLANK_MARK = /^（空白页）$|^\(blank page\)$/i
 export function normalizeOcrText(raw: string): string {
   const text = raw.replace(/^```[a-z]*\n?|\n?```$/gi, '').trim()
   return BLANK_MARK.test(text) ? '' : text
-}
-
-/** 上游拒绝图片输入的报错（各家措辞不同，只认明确提到图片 / 视觉 / 多模态的 4xx） */
-export function isImageUnsupportedError(error: unknown): boolean {
-  const e = error as { status?: number; message?: string }
-  const msg = String(e?.message ?? error)
-  const status = typeof e?.status === 'number' ? e.status : /\b(400|415|422)\b/.test(msg) ? 400 : 0
-  return status >= 400 && status < 500 && /image|vision|multimodal|multi-modal|图片|图像|视觉/i.test(msg)
 }
 
 export async function runOcr(opts: OcrRunOptions): Promise<OcrRunResult> {

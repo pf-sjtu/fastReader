@@ -7,11 +7,15 @@ const { processItem, fetchStatus, toastFn } = vi.hoisted(() => {
 })
 
 vi.mock('sonner', () => ({ toast: toastFn }))
+vi.mock('../src/services/cloudWrite/io', () => ({
+  startSummary: async () => ({ base: { status: 'missing' } }),
+  startMaps: async () => ({ base: { status: 'missing' } }),
+}))
 vi.mock('../src/services/batchProcessingEngine', () => ({
   batchProcessingEngine: { processItem, stop: vi.fn(), resume: vi.fn(), pause: vi.fn() },
 }))
 vi.mock('../src/services/cloudCacheService', () => ({
-  cloudCacheService: { fetchCacheFileNamesStatus: fetchStatus },
+  cloudCacheService: { fetchCacheFileNamesStatus: fetchStatus, getCacheFileName: (name: string) => name.replace(/\.epub$/, '-完整摘要.md') },
 }))
 
 import { useBatchQueueStore, type BatchProcessingConfig } from '../src/stores/batchQueueStore'

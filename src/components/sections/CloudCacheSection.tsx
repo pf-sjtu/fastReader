@@ -64,6 +64,7 @@ export function CloudCacheSection({
           </span>
           <div className="min-w-0 flex-1 basis-40">
             <p className="t-title">{t('cloudCache.found')}</p>
+            {cloudCacheMetadata.fileName && <p className="t-note break-all">{cloudCacheMetadata.fileName}</p>}
             <p className="t-caption tabular-nums">{new Date(cloudCacheMetadata.processedAt).toLocaleString()}</p>
           </div>
           <Button type="button" onClick={onLoadFromCloudCache} className="gap-1.5">

@@ -108,6 +108,9 @@ export function buildImportPlanFromLocal(snapshot: LocalLegacySnapshot): ImportP
     processingOptions: snapshot.processingOptions,
     aiServiceOptions: snapshot.aiServiceOptions,
   })
+  // 其它字段保留旧迁移的补齐和夹紧逻辑；未导出的模式由导入目标决定。
+  const processing: Partial<ProcessingOptions> = normalized.processingOptions
+  if (!snapshot.processingOptions?.processingMode) delete processing.processingMode
 
   const webdavRaw = snapshot.webdav ?? {}
   const passwordRaw = webdavRaw.password
@@ -131,7 +134,7 @@ export function buildImportPlanFromLocal(snapshot: LocalLegacySnapshot): ImportP
     providerSecrets: migrated.secretKeys,
     webdav,
     ...(webdavPassword ? { webdavPassword } : {}),
-    processing: normalized.processingOptions as ImportPlan['processing'],
+    processing,
     exchangeRateUsdToCny: normalized.exchangeRateUsdToCny,
     prompts: prompts as PromptOverrides,
     notes: [...migrated.notes, '来源：本浏览器旧配置'],

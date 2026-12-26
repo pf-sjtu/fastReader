@@ -47,6 +47,7 @@ export interface AIResponseInfo {
  * 处理结果信息
  */
 export interface ProcessResultInfo {
+  source?: string
   fileName: string
   bookTitle?: string
   model: string
@@ -97,7 +98,7 @@ export function generateMetadata(result: ProcessResultInfo): ProcessingMetadata 
   const { costUSD, costRMB, pricingKnown } = calculateCost(model, inputTokens, outputTokens, result.pricing)
 
   const metadata: ProcessingMetadata = {
-    source: 'WebDAV',
+    source: result.source ?? 'WebDAV',
     fileName: fileName,
     processedAt: new Date().toISOString(),
     model: model,

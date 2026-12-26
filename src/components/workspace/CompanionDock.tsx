@@ -3,7 +3,7 @@
  * 以后新增「人物志 / 问书 / 自测 / 笔记」只需往 tabs 里加一项。
  *
  * 页签尽量不折叠：宽度够就「图标 + 文字」全部直接显示；不够时按 dockLayout 的顺序退让
- * （次要页签先收成图标 → 主要页签也收成图标 → 折进「…」菜单；「…」本身也是先图文、再只剩图标）。
+ * （次要页签先收成图标 → 保留当前页签文字 → 折进「…」菜单；「…」本身也是先图文、再只剩图标）。
  */
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
@@ -31,6 +31,8 @@ import { planDockLayout } from './dockLayout'
 export interface DockTab {
   id: CompanionTab
   label: string
+  status?: string
+  count?: number
   content: ReactNode
   /** 切走后保持挂载（图谱：避免重新跑布局） */
   keepMounted?: boolean
@@ -61,8 +63,8 @@ const TAB_ICONS: Record<CompanionTab, LucideIcon> = {
 const PRIMARY_TABS: ReadonlySet<string> = new Set<CompanionTab>(['graph', 'study', 'ask', 'source'])
 
 /** 只有图标的页签宽度（size-4 图标 + px-2.5） */
-const ICON_WIDTH = 36
-const MORE_ICON_WIDTH = 36
+const ICON_WIDTH = 40
+const MORE_ICON_WIDTH = 40
 const GAP = 2
 /** TabsList 的内边距（p-[3px] × 2） */
 const LIST_PADDING = 6
@@ -109,12 +111,12 @@ export function CompanionDock({ tabs, active, onActiveChange, onCollapse, classN
     // 隐藏着挂载、之后才显示（切到对照栏页签 / 折叠展开）：量尺寸的那排页签从 0 变成有宽度时要重量一次
     const mroot = measureRef.current
     const mro = mroot ? new ResizeObserver(measureNatural) : null
-    if (mroot) mro?.observe(mroot)
+    mroot?.querySelectorAll('[data-measure]').forEach(item => mro?.observe(item))
     return () => {
       ro.disconnect()
       mro?.disconnect()
     }
-  }, [measureNatural])
+  }, [measureNatural, labelKey])
 
   const layout = useMemo(
     () =>
@@ -135,7 +137,9 @@ export function CompanionDock({ tabs, active, onActiveChange, onCollapse, classN
   if (tabs.length === 0) return null
 
   const byId = new Map(tabs.map((x) => [x.id, x]))
-  const triggerClass = 'min-w-0 text-sm'
+  const triggerClass = 'relative min-w-0 text-sm'
+  const hiddenStatus = layout.overflow.some(id => byId.get(id as CompanionTab)?.status)
+  const moreHint = hiddenStatus ? t('workspace.statusHint') : undefined
 
   return (
     <Tabs
@@ -145,39 +149,49 @@ export function CompanionDock({ tabs, active, onActiveChange, onCollapse, classN
     >
       <div className="flex shrink-0 items-center gap-1">
         <div ref={listRef} data-slot="dock-list" className="relative min-w-0 flex-1">
-          <TabsList className="h-9 w-full justify-start" style={{ gap: GAP }}>
-            {layout.visible.map(({ id, mode }) => {
-              const tab = byId.get(id as CompanionTab)!
-              const Icon = TAB_ICONS[tab.id]
-              const iconOnly = mode === 'icon'
-              return (
-                <TabsTrigger
-                  key={id}
-                  value={id}
-                  // 只有图标时必须有可访问名称与悬浮提示
-                  aria-label={iconOnly ? tab.label : undefined}
-                  title={iconOnly ? tab.label : undefined}
-                  className={cn(triggerClass, iconOnly ? 'w-9 flex-none px-0' : 'flex-auto px-2.5')}
-                >
-                  <Icon className="size-4" aria-hidden="true" />
-                  {!iconOnly && <span className="truncate">{tab.label}</span>}
-                </TabsTrigger>
-              )
-            })}
+          <div data-slot="dock-row" className="flex h-9 w-full items-center rounded-lg bg-muted p-[3px]" style={{ gap: GAP }}>
+            <TabsList className="h-full min-w-0 flex-1 justify-start p-0" style={{ gap: GAP }}>
+              {layout.visible.map(({ id, mode }) => {
+                const tab = byId.get(id as CompanionTab)!
+                const Icon = TAB_ICONS[tab.id]
+                const iconOnly = mode === 'icon'
+                return (
+                  <TabsTrigger
+                    key={id}
+                    value={id}
+                    // 只有图标时必须有可访问名称与悬浮提示
+                    aria-label={tab.label}
+                    aria-description={tab.status}
+                    title={[tab.label, tab.status].filter(Boolean).join(' · ')}
+                    className={cn(triggerClass, iconOnly ? 'w-[40px] flex-none px-0' : 'flex-auto px-2.5')}
+                  >
+                    <Icon className="size-4" aria-hidden="true" />
+                    {!iconOnly && <span className="truncate">{tab.label}</span>}
+                    {tab.status && (
+                      <span aria-hidden="true" className="absolute right-0 top-0 rounded-full bg-primary px-1 text-xs leading-tight text-primary-foreground">
+                        {tab.count ? (tab.count > 99 ? '99+' : tab.count) : '!'}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                )
+              })}
+            </TabsList>
             {layout.more && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
                     aria-label={moreLabel}
-                    title={moreLabel}
+                    title={[moreLabel, moreHint].filter(Boolean).join(' · ')}
+                    aria-description={moreHint}
                     className={cn(
-                      'inline-flex h-[calc(100%-1px)] shrink-0 items-center justify-center gap-1 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                      layout.more === 'icon' ? 'w-9 px-0' : 'px-2.5'
+                      'relative inline-flex h-[calc(100%-1px)] shrink-0 items-center justify-center gap-1 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                      layout.more === 'icon' ? 'w-[40px] px-0' : 'px-2.5'
                     )}
                   >
                     <MoreHorizontal className="size-4" aria-hidden="true" />
                     {layout.more === 'full' && moreLabel}
+                    {hiddenStatus && <span aria-hidden="true" className="absolute right-0 top-0 rounded-full bg-primary px-1 text-xs leading-tight text-primary-foreground">!</span>}
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
@@ -185,23 +199,24 @@ export function CompanionDock({ tabs, active, onActiveChange, onCollapse, classN
                     const tab = byId.get(id as CompanionTab)!
                     const Icon = TAB_ICONS[tab.id]
                     return (
-                      <DropdownMenuItem key={id} onSelect={() => onActiveChange(tab.id)}>
+                      <DropdownMenuItem key={id} aria-label={tab.label} aria-description={tab.status} onSelect={() => onActiveChange(tab.id)}>
                         <Icon className="size-4" aria-hidden="true" />
                         {tab.label}
+                        {tab.status && <span className="ml-auto text-xs text-muted-foreground">{tab.status}</span>}
                       </DropdownMenuItem>
                     )
                   })}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-          </TabsList>
+          </div>
 
           {/* 测量用：与真实页签同样式的「图标 + 文字」自然宽度，看不见、不占位、不进无障碍树 */}
-          <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex h-0 overflow-hidden whitespace-nowrap">
+          <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 grid h-0 w-max justify-items-start overflow-hidden whitespace-nowrap">
             {tabs.map((tab) => {
               const Icon = TAB_ICONS[tab.id]
               return (
-                <span key={tab.id} data-measure={tab.id} className="inline-flex items-center gap-1.5 px-2.5 text-sm font-medium">
+                <span key={tab.id} data-measure={tab.id} className="inline-flex items-center gap-1.5 border border-transparent px-2.5 text-sm font-medium">
                   <Icon className="size-4" />
                   {tab.label}
                 </span>

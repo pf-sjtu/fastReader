@@ -1,9 +1,11 @@
 import { expect, test } from '@playwright/test'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { startSmokeServer, TEST_PASSWORD } from './server'
 import { installAiStub } from './aiStub'
 import { makeEpub } from './fixtures/makeEpub'
 
-test('整书收到两次 412 都要重新确认，窄屏没有溢出，拒绝后零旁路写入', async ({ page, context }) => {
+test('同源整书收到两次 412 都要重新确认，窄屏没有溢出，拒绝后零旁路写入', async ({ page, context }) => {
   const server = await startSmokeServer({
     webdav: {
       enabled: true, autoSync: true, serverUrl: 'https://dav.invalid',
@@ -11,6 +13,7 @@ test('整书收到两次 412 都要重新确认，窄屏没有溢出，拒绝后
     }, processing: { processingMode: 'summary' }
   })
   const epub = await makeEpub()
+  const source = 'sha256-' + createHash('sha256').update(await readFile(epub.file)).digest('hex')
   const ai = await installAiStub(context)
   const puts: string[] = []
   const targets = new Set<string>()
@@ -25,6 +28,7 @@ test('整书收到两次 412 都要重新确认，窄屏没有溢出，拒绝后
     })
     if (req.method() === 'PUT' && path.includes('完整摘要')) {
       puts.push(path)
+      expect(req.postData()).toContain('source: ' + source)
       targets.add(h['x-webdav-target'])
       if (!version) expect(h['if-none-match']).toBe('*')
       else expect(h['if-match']).toBe('"' + version + '"')
@@ -33,7 +37,10 @@ test('整书收到两次 412 都要重新确认，窄屏没有溢出，拒绝后
     }
     if (path.endsWith('完整摘要.md') && version > 0) {
       targets.add(h['x-webdav-target'])
-      return route.fulfill({ status: 200, headers: { etag: '"' + version + '"' }, body: '<!--\nmodel: ' + 'M'.repeat(160) + '\n-->\n# 书' + version })
+      return route.fulfill({
+        status: 200, headers: { etag: '"' + version + '"' },
+        body: '<!--\nsource: ' + source + '\nmodel: ' + 'M'.repeat(160) + '\n-->\n# 书' + version
+      })
     }
     return route.fulfill({ status: 404 })
   })
@@ -41,7 +48,9 @@ test('整书收到两次 412 都要重新确认，窄屏没有溢出，拒绝后
     await page.goto(server.origin)
     await page.getByPlaceholder('请输入共享密码').fill(TEST_PASSWORD)
     await page.getByRole('button', { name: '登录', exact: true }).click()
-    await page.getByRole('tab', { name: '设置', exact: true }).click()
+    const settings = page.getByRole('tablist', { name: '书库、设置与处理' }).getByRole('tab', { name: '设置', exact: true })
+    await settings.click()
+    await expect(settings).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('radio', { name: /^文字总结模式/ }).click()
     await page.locator('input#file').setInputFiles(epub.file)
     await page.getByRole('radio', { name: '全选所有章节' }).click()
@@ -52,11 +61,16 @@ test('整书收到两次 412 都要重新确认，窄屏没有溢出，拒绝后
     if (await reuse.isVisible()) await reuse.click()
     for (const n of [1, 2]) {
       await expect(dialog).toContainText('"' + n + '"')
+      await expect(dialog).toContainText('/fixture/灯塔观测手记-完整摘要.md')
+      expect(puts).toHaveLength(n)
       expect(await dialog.evaluate(el => el.scrollWidth === el.clientWidth &&
         [...el.querySelectorAll('*')].every(child => child.getBoundingClientRect().right <= innerWidth + 0.5))).toBe(true)
       await dialog.getByRole('button', { name: n === 1 ? '覆盖云端' : '只留本机' }).click()
     }
     await expect(dialog).toBeHidden()
+    await expect(page.getByText('结果只在本机，云端同步失败')).toBeVisible()
+    await expect(page.getByText('章节资料 未写')).toBeVisible()
+    await expect(page.getByRole('button', { name: '重试同步' })).toHaveCount(0)
     expect(puts).toHaveLength(2)
     expect(puts.every(p => p.endsWith('完整摘要.md'))).toBe(true)
     expect([...targets]).toEqual([expect.stringMatching(/^[a-f0-9]{64}$/)])

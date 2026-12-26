@@ -3,6 +3,7 @@ import { act } from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { click, findButton, flush, mount, pressKey, waitFor } from './uiTestUtils'
 import { PendingUploads } from '@/components/PendingUploads'
+import { ActionDialogs } from '@/components/ActionDialogs'
 import { CloudWriteDialog } from '@/components/CloudWriteDialog'
 import { clearPending, fetchPending, keepPending, listPending, type Pending } from '@/services/cloudWrite/pending'
 import { retryUpload } from '@/services/cloudWrite/upload'
@@ -24,7 +25,9 @@ const a = { ...saved, enabled: true, autoSync: true, syncPath: '/目录甲' }
 const b = { ...a, syncPath: '/目录乙' }
 const target = webdavTargetKey(a)
 const name = '付费书.epub'
-const step = { fileName: name, step: 'overall', value: '付费综述', fp: 'cfg' } as const
+const source = 'sha256-' + '3'.repeat(64)
+const head = '<!--\nsource: ' + source + '\n-->\n'
+const step = { fileName: name, source, step: 'overall', value: '付费综述', fp: 'cfg' } as const
 const cost = { chapterCount: 1, processedChapters: 1, skippedChapters: 0, costUSD: 1, costRMB: 7, totalTokens: 12, startTime: 'a', endTime: 'b' }
 const makeJob = async (extra: Partial<Pending> = {}): Promise<Pending> => {
   const entry = { id: 'saved', target, name, path: mdPath(name, fixedIO(target)),
@@ -54,9 +57,9 @@ it.each(['换目录', '拒绝覆盖', 'Esc'])('待传面板重试既有整书，
   try {
     await waitFor(() => expect(findButton(i18n.t('cloudWrite.upload'))).toBeDefined())
     click(findButton(i18n.t('cloudWrite.upload')))
-    await waitFor(() => expect(findButton(i18n.t('cloudWrite.keep'))).toBeDefined())
+    await waitFor(() => expect(useQuestions.getState().queue[0]?.kind).toBe(reason === '换目录' ? 'changed' : 'source'))
     if (reason === 'Esc') pressKey(document.body, 'Escape')
-    else click(findButton(i18n.t('cloudWrite.keep')))
+    else click(findButton(i18n.t(reason === '换目录' ? 'cloudWrite.keep' : 'common.cancel')))
     await waitFor(() => expect(useQuestions.getState().queue).toHaveLength(0))
     await flush()
     expect(await fetchPending(job.id)).toEqual(job)
@@ -94,7 +97,7 @@ it.each([false, true])('刷新未得到新目录，已提交记录不克隆、�
 it('面板区分待上传与仅待补旁路，异目录整书只可确认删除', async () => {
   const old = await makeJob({ committed: true })
   useConfigStore.setState({ webdavConfig: b })
-  const ui = mount(<PendingUploads />)
+  const ui = mount(<><PendingUploads /><ActionDialogs /></>)
   try {
     await waitFor(() => expect(ui.container.textContent).toContain(name))
     expect(ui.container.textContent).toContain(a.syncPath)
@@ -102,12 +105,13 @@ it('面板区分待上传与仅待补旁路，异目录整书只可确认删除'
     expect(ui.container.textContent).toMatch(/自动补传|automatically/i)
     expect(findButton(i18n.t('cloudWrite.upload'))).toBeUndefined()
     expect(findButton(i18n.t('cloudWrite.mergeHere'))).toBeUndefined()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
     click(findButton(i18n.t('common.delete')))
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(name)
+    click(findButton(i18n.t('common.cancel')))
     expect(await fetchPending(old.id)).toEqual(old)
     click(findButton(i18n.t('common.delete')))
+    click(findButton(i18n.t('actions.deletePending')))
     await waitFor(() => expect(ui.container.textContent).not.toContain(name))
-    expect(confirm).toHaveBeenCalledTimes(2)
     await act(async () => { await makeJob() })
     await waitFor(() => expect(ui.container.textContent).toMatch(/待上传|Awaiting upload/i))
     expect(webdavService.putFileContents).not.toHaveBeenCalled()
@@ -118,7 +122,7 @@ it('已提交局部更新补传遇代理 409，确认后只按乙的当前摘要
   const p = await packet('# 甲', { meta: '{}' }, {}, true)
   const job = await makeJob({ local: step, packet: p, committed: true })
   vi.mocked(shared.resync).mockImplementation(async () => { useConfigStore.setState({ webdavConfig: b }) })
-  const base = '# 乙\n\n## 章节摘要\n\n### 章\n\n乙的付费章节'
+  const base = head + '# 乙\n\n## 章节摘要\n\n### 章\n\n乙的付费章节'
   const remote = new Map([[mdPath(name, fixedIO(webdavTargetKey(b))), base]])
   vi.spyOn(webdavService, 'getFileContents').mockImplementation(async key => {
     if (key.startsWith(a.syncPath)) return { success: false, status: 409 }
@@ -179,7 +183,7 @@ it('新建单书已在甲提交，转乙又遇 412 后拒绝，只留下甲的�
   const run = saveWhole({ io, path: mdPath(name, io), base: { status: 'missing' } }, name, p)
   await vi.waitFor(() => expect(useQuestions.getState().queue[0]?.kind).toBe('changed'))
   useQuestions.getState().queue[0].answer(true)
-  await vi.waitFor(() => expect(useQuestions.getState().queue[0]?.kind).toBe('conflict'))
+  await vi.waitFor(() => expect(useQuestions.getState().queue[0]?.kind).toBe('source'))
   useQuestions.getState().queue[0].answer(false)
   expect(await run).toBe('conflict')
   expect(await listPending()).toEqual([expect.objectContaining({ target, committed: true, packet: p })])
@@ -203,7 +207,7 @@ it('面板补传整书途中发现远端已切乙，只刷新归属，不向乙�
 
 it('局部更新提交摘要后被另一设备的新版取代，按已保存提示，不再声称保留了副本', async () => {
   await keepPending({ id: 'local', target, name, path: mdPath(name, fixedIO(target)), local: step })
-  let md = '# 书\n\n## 章节摘要\n\n### 章\n\n原文'
+  let md = head + '# 书\n\n## 章节摘要\n\n### 章\n\n原文'
   vi.spyOn(webdavService, 'getFileContents').mockImplementation(async (key: string) =>
     key.endsWith('.md') ? { success: true, data: md, etag: '"1"' } : { success: false, status: 404 })
   const put = vi.spyOn(webdavService, 'putFileContents').mockImplementation(async (key: string, body) => {

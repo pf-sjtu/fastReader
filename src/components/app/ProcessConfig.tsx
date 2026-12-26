@@ -13,6 +13,7 @@ export function ProcessConfig({ book, webdavEnabled, onLoadFromCloudCache, onSta
       <div className="flex-1 space-y-4 min-w-0">
         <FileUploadCard
           file={file}
+          selectionReady={!!extractedChapters && !!bookData}
           processing={book.processing}
           extractingChapters={book.extractingChapters}
           pdfImport={book.pdfImport}

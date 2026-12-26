@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Info } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -10,6 +11,7 @@ import { useReadingFocusStore } from '@/stores/readingFocus'
 export function GraphOptions() {
   const { t } = useTranslation()
   const id = useId()
+  const setTab = useReadingFocusStore(s => s.setCompanionTab)
   const colorize = useReadingFocusStore((s) => s.colorizeGraph)
   const progressive = useReadingFocusStore((s) => s.progressiveGraph)
   const setColorize = useReadingFocusStore((s) => s.setColorizeGraph)
@@ -43,6 +45,7 @@ export function GraphOptions() {
           </TooltipContent>
         </Tooltip>
       </div>
+      <Button size="xs" variant="outline" onClick={() => setTab('people')}>{t('people.tab')}</Button>
     </div>
   )
 }

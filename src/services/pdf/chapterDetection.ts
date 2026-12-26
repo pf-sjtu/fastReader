@@ -123,7 +123,8 @@ export function detectChapters(pageTexts: string[], chapterNamingMode: 'auto' | 
           id: `chapter-${chapterCount}`,
           title: currentChapter.title,
           content: currentChapter.content.trim(),
-          startPage: currentChapter.startPage
+          startPage: currentChapter.startPage,
+          endPage: i
         })
       }
 
@@ -156,7 +157,8 @@ export function detectChapters(pageTexts: string[], chapterNamingMode: 'auto' | 
       id: `chapter-${chapterCount}`,
       title: currentChapter.title,
       content: currentChapter.content.trim(),
-      startPage: currentChapter.startPage
+      startPage: currentChapter.startPage,
+      endPage: pageTexts.length
     })
   }
 

@@ -8,6 +8,7 @@ vi.mock('../../src/stores/configStore', () => ({
   useConfigStore: { getState: () => ({ webdavConfig: { enabled: true, syncPath: '/fr' } }) },
 }))
 
+import { sourceDigest } from '@/services/source/identity'
 import { bookContextFrom } from '@/services/pipeline/bookContext'
 import { resolveSourceChapters } from '../../src/services/source/mapping'
 import { emptyRevisionBook, revisionDeps } from '../../src/services/regeneration/revisionStore'
@@ -19,6 +20,7 @@ import { formatUnifiedMarkdown, generateMetadata, parseUnifiedMarkdown } from '.
 import type { WritebackIO } from '../../src/services/regeneration/cloudWriteback'
 import { countingAI, memRevisionBackend, memStore } from './helpers'
 
+const file = new File(['书'], '书.epub')
 const sources = Array.from({ length: 8 }, (_, i) => ({ id: `chapter-${i + 1}`, title: `第${i + 1}章 标题${i + 1}`, content: `第${i + 1}章的正文。`.repeat(60) }))
 
 const ctxFor = (book: BookSummary, ai: ReturnType<typeof countingAI>['ai']): ActionContext => ({
@@ -30,7 +32,7 @@ const ctxFor = (book: BookSummary, ai: ReturnType<typeof countingAI>['ai']): Act
   ai,
   cacheCtx: { bookId: 'b', modelId: 'openai:m', outputLanguage: 'zh', bookType: 'non-fiction', promptConfig: null },
   settings: { model: 'm', bookType: 'non-fiction', outputLanguage: 'zh', promptConfig: null },
-  cloudKey: null,
+  file, cloudKey: null,
   artifacts: null,
   store: memStore(),
 })
@@ -81,7 +83,7 @@ describe('只补跑失败章', () => {
   it.each([['', ''], ['关联', ''], ['', '综述'], ['关联', '综述']])('继续补齐停派章节，关联「%s」与综述「%s」都可用才清除停派和云端部分标记', async (connections, overallSummary) => {
     const chapters = sources.map((s, i) => ({ ...s, processed: i !== 1, summary: i !== 1 ? '已完成' : '【未处理】' }))
     const book = { title: '书', author: '', chapters, connections, overallSummary, stopReason: 'key' as const }
-    const metadata = generateMetadata({ fileName: '书.epub', model: 'A', chapterDetectionMode: 'normal',
+    const metadata = generateMetadata({ fileName: file.name, source: await sourceDigest(file), model: 'A', chapterDetectionMode: 'normal',
       selectedChapters: [], chapterCount: 8, originalCharCount: 1, processedCharCount: 1, isPartial: true })
     const path = '/fr/书-完整摘要.md'
     const files = new Map([[path, formatUnifiedMarkdown(book, metadata)]])
@@ -103,7 +105,7 @@ describe('只补跑失败章', () => {
   it('云端头部的 isPartial：没补齐时原样保留（不会把部分失败的书标成完整），补齐了才清掉', async () => {
     const md = formatUnifiedMarkdown(
       { title: '书', connections: '关联', overallSummary: '综述', chapters: sources.filter((_, i) => i !== 1 && i !== 4).map((s) => ({ id: s.id, title: s.title, summary: `${s.title}的云端总结` })) },
-      { ...generateMetadata({ fileName: '书.epub', model: 'A', chapterDetectionMode: 'normal', selectedChapters: [], chapterCount: 8, originalCharCount: 1, processedCharCount: 1 }), isPartial: true }
+      { ...generateMetadata({ fileName: file.name, source: await sourceDigest(file), model: 'A', chapterDetectionMode: 'normal', selectedChapters: [], chapterCount: 8, originalCharCount: 1, processedCharCount: 1 }), isPartial: true }
     )
     const run = async (failOn: string | null, cloudMd = md) => {
       const files = new Map([['/fr/书-完整摘要.md', cloudMd]])

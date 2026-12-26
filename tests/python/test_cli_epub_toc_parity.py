@@ -6,6 +6,7 @@ epub-toc 切章与网页对齐：两份共用夹具（tests/fixtures/epub-toc、
 import json
 import shutil
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -132,7 +133,7 @@ def test_new_checkpoint_carries_split_version(tmp_path):
     assert len(ChapterCheckpoint(tmp_path / "c.json", "m", "v3", "t", "zh")) == 1
 
 
-def _run_with_legacy_checkpoint(tmp_path, epub_path, legacy: bool, capsys):
+def _run_with_legacy_checkpoint(tmp_path, epub_path, legacy: bool, capsys, restart=False):
     config = _processor(tmp_path)
     ai = FakeAI()
     book = BookFile(name="旅程.EPUB", path="/books/旅程.EPUB", extension=".epub", size=1,
@@ -157,6 +158,9 @@ def _run_with_legacy_checkpoint(tmp_path, epub_path, legacy: bool, capsys):
             raw.pop(SPLIT_VERSION_KEY, None)
             ck.path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
             n_old = len(old)
+        if restart:
+            processor.checkpoint_policy = "restart"
+            webdav.upload_file.return_value = False
         result = processor.run()
     out = capsys.readouterr().out
     return (result, ai, out, n_old) if legacy else (result, ai, out, None)
@@ -169,6 +173,17 @@ def test_legacy_checkpoint_resumes_with_zero_duplicate_calls(tmp_path, capsys):
     assert result.success == 1
     assert not [p for p in ai.prompts_seen if "章节内容" in p]  # 章节 0 次重复调用
     assert f"沿用旧切章以复用 {n_old} 章断点" in out
+
+
+def test_restart_uses_current_split_with_legacy_original(tmp_path, capsys):
+    path, case = _anchor_book(tmp_path)
+    result, ai, out, _ = _run_with_legacy_checkpoint(tmp_path, path, True, capsys, restart=True)
+    assert "沿用旧切章" not in out and result.reused_tokens == 0
+    assert sum("章节内容" in p for p in ai.prompts_seen) == len(case["expect"]["chapters"]) == 3
+    folder = Path(_processor(tmp_path).output.localDir) / ".checkpoints"
+    original = json.loads((folder / "旅程.json").read_text(encoding="utf-8"))
+    staged = json.loads((folder / "restart" / "旅程.json").read_text(encoding="utf-8"))
+    assert SPLIT_VERSION_KEY not in original and staged[SPLIT_VERSION_KEY] == SPLIT_VERSION
 
 
 def test_without_checkpoint_uses_anchor_split(tmp_path, capsys):

@@ -7,6 +7,7 @@ import { markDirty, registerSection } from '../../services/shared/sharedState'
 
 const SECTION = 'processing' as const
 
+// 旧分区缺字段及尚未确认远端状态时，保持旧客户端的解释。
 export const defaultProcessingOptions: ProcessingOptions = {
   processingMode: 'mindmap',
   bookType: 'non-fiction',
@@ -20,6 +21,12 @@ export const defaultProcessingOptions: ProcessingOptions = {
   epubTocDepth: 1,
   epubTocRestructure: true,
   chapterConcurrency: 3,
+}
+
+const newProcessingOptions: ProcessingOptions = { ...defaultProcessingOptions, processingMode: 'summary' }
+
+function newProcessingData() {
+  return normalizeProcessingData({ processingOptions: newProcessingOptions })
 }
 
 export const defaultAIServiceOptions: AIServiceOptions = {
@@ -139,12 +146,16 @@ export const useProcessingStore = create<ProcessingState>()((set, get) => {
       commit({ processingOptions: { ...get().processingOptions, ...options } }),
 
     replaceProcessing: (data) => {
-      set(normalizeProcessingData({ ...get(), ...data }))
+      const current = get()
+      set(normalizeProcessingData({
+        ...current, ...data,
+        processingOptions: { ...current.processingOptions, ...data.processingOptions },
+      }))
       markDirty(SECTION)
     },
 
     resetProcessingOptions: () => {
-      set(normalizeProcessingData(undefined))
+      set(newProcessingData())
       markDirty(SECTION)
     },
   }
@@ -158,6 +169,7 @@ registerSection<ProcessingSectionData>(
       return { processingOptions, exchangeRateUsdToCny, aiServiceOptions }
     },
     setData: (data) => useProcessingStore.setState(normalizeProcessingData(data)),
+    onMissing: () => useProcessingStore.setState(newProcessingData()),
     debounceMs: 800,
   },
   { autoWrite: false }

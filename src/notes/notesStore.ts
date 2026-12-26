@@ -12,6 +12,9 @@ import { createStore, get, set } from 'idb-keyval'
 import { artifactPath, artifactTarget, buildEnvelope, loadArtifactResult, syncContextFor, writeArtifact, type ArtifactIO, type ArtifactLoad, type SyncContext } from '@/services/artifacts'
 import { webdavTargetToken } from '@/services/webdavProxyUtils'
 import { createArtifactOutbox } from '@/services/artifacts/outbox'
+import { protectEdit } from '@/services/localData/status'
+import { readPendingNotes } from '@/services/localData/pending'
+import { restoreNote } from './undoDeletion'
 import { cloudCacheService } from '@/services/cloudCacheService'
 import { webdavService } from '@/services/webdavService'
 import { logger } from '@/lib/logger'
@@ -219,14 +222,15 @@ interface NotesState {
   bind: (key: string | null) => Promise<void>
   add: (note: Note, opts?: { edit?: boolean }) => void
   update: (id: string, patch: Partial<Pick<Note, 'comment' | 'color'>>) => void
-  remove: (id: string) => void
+  remove: (id: string) => Note | undefined
+  restoreDeleted: (key: string, deleted: Note, target: string) => Promise<boolean>
   setEditing: (id: string | null) => void
 }
 
 export const useNotesStore = create<NotesState>()((setState, getState) => {
   let generation = 0
   let indexScope: ReturnType<typeof currentIndexScope> = null
-  /** 本机立即写（spec：先写本机）。失败只 warn：离线是常态，不能打断编辑 */
+  /** 合并远端副本时的本机缓存，不产生新的手写版本。 */
   const persistLocal = (key: string, notes: Note[]) => {
     void notesDeps.backend
       .save(key, notesFileOf(notes))
@@ -234,16 +238,17 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
   }
 
   /** 改动笔记的唯一出口：本机立即落盘 + 云端防抖写 */
-  const commit = (notes: Note[]) => {
-    setState({ notes: visibleNotes(notes), allNotes: notes })
-    const key = getState().bookKey
+  const commit = (notes: Note[], key = getState().bookKey) => {
+    const active = key === getState().bookKey
+    if (active) setState({ notes: visibleNotes(notes), allNotes: notes })
     if (!key) return
-    persistLocal(key, notes)
-    if (indexScope?.scopeKey === currentIndexScope()?.scopeKey) {
-      void updateIndexedNotes(bookKeyOfNotesKey(key), notes, indexScope)
+    protectEdit({ kind: 'notes', key, target: artifactTarget(), value: notes },
+      () => notesDeps.backend.save(key, notesFileOf(notes)), id => outbox.enqueue(key, notes, id))
+    const scope = active ? indexScope : currentIndexScope()
+    if (scope?.scopeKey === currentIndexScope()?.scopeKey) {
+      void updateIndexedNotes(bookKeyOfNotesKey(key), notes, scope)
     }
-    setState({ sync: 'pending' })
-    outbox.enqueue(key, notes)
+    if (active) setState({ sync: 'pending' })
   }
 
   return {
@@ -262,14 +267,16 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
       if (!key) return
 
       // 1) 本机先显示：断网 / 没配 WebDAV 时用户看到的仍是自己的笔记
+      const target = artifactTarget()
       let local: Note[] = []
       try {
         local = sanitizeNotes(await notesDeps.backend.load(key), notesDeps.now())
       } catch (e) {
         logger.warn('[notes] 本机读取失败', key, e)
       }
-      // 加载期间已换书：丢弃，不覆盖新书
-      if (binding !== generation) return
+      // 主库写入失败时，待同步队列可能是某次编辑的唯一副本。
+      local = await readPendingNotes(key, local, target)
+      if (binding !== generation || target !== artifactTarget()) return
       local = mergeNotes(getState().allNotes, local, notesDeps.now())
       setState({ notes: visibleNotes(local), allNotes: local })
 
@@ -278,7 +285,7 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
       let remote: Note[] | null = null
       const parsed = await notesDeps.artifacts.load(key2)
       // 云端是慢操作，回来时可能已经换书：丢弃
-      if (binding !== generation) return
+      if (binding !== generation || target !== artifactTarget()) return
       local = getState().allNotes
 
       if (parsed.status !== 'ok') {
@@ -320,8 +327,32 @@ export const useNotesStore = create<NotesState>()((setState, getState) => {
       const target = current.find((n) => n.id === id)
       // 已经是墓碑就当删过了：重复写一次只会白白刷新 updatedAt
       if (!target || target.deleted) return
-      commit(current.map((n) => (n.id === id ? markDeleted(n, notesDeps.now()) : n)))
+      const deleted = markDeleted(target, Math.max(notesDeps.now(), target.updatedAt + 1))
+      commit(current.map(n => n.id === id ? deleted : n))
       if (getState().editingId === id) setState({ editingId: null })
+      return deleted
+    },
+
+    restoreDeleted: async (key, deleted, target) => {
+      if (target !== artifactTarget()) return false
+      // 删除可能已同步。重新核对云端，等待期间可能换书或又删除了别条笔记。
+      const remote = await notesDeps.artifacts.load(bookKeyOfNotesKey(key))
+      if (remote.status === 'newer' || target !== artifactTarget()) return false
+      // bind 刚切回原书时 allNotes 可能仍为空。即便当前书相同，也须合并主库、待传版本和最新内存。
+      const disk = sanitizeNotes(await notesDeps.backend.load(key), notesDeps.now())
+      const pending = await readPendingNotes(key, disk, target)
+      if (target !== artifactTarget()) return false
+      const state = getState()
+      const local = state.bookKey === key ? mergeNotes(state.allNotes, pending, notesDeps.now()) : pending
+      const merged = remote.status === 'ok'
+        ? mergeNotes(local, sanitizeNotes(remote.env.data, notesDeps.now()), notesDeps.now()) : local
+      const restored = restoreNote(merged, deleted)
+      if (restored) commit(restored, key)
+      else if (!notesEqual(merged, local)) {
+        if (state.bookKey === key) setState({ allNotes: merged, notes: visibleNotes(merged) })
+        persistLocal(key, merged)
+      }
+      return !!restored
     },
 
     setEditing: (id) => setState({ editingId: id }),

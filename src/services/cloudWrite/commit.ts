@@ -13,7 +13,7 @@ export async function prepareSummary(md: string, summary: SummaryData, config = 
   const chapters = summary.chapters.map(c => c.provenance && summary.model && c.provenance.model !== summary.model ? { ...c, excludeFromResume: true } : c)
   const hashes = config ? await buildChapterHashes(chapters, config, md) : null
   if (hashes) data.hash = encode(hashes)
-  const meta = buildMetaSidecar(chapters, summary.stepsFp)
+  const meta = buildMetaSidecar(chapters, summary.stepsFp, summary.stepModels)
   if (meta) data.meta = encode(meta)
   if (summary.charts && typeof summary.charts === 'object') data.charts = encode(summary.charts)
   return packet(md, data)

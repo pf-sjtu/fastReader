@@ -8,8 +8,10 @@ import { fixedIO, mdPath, refreshTarget, targetKey, type Start, type WritebackIO
 import { clearPending, fetchPending, keepPending, isVolatile, type Pending } from './pending'
 import type { Packet } from './parts'
 import { ask, type Choice } from './decision'
-import { parseUnifiedMarkdown } from '../metadataFormatter'
+import { parseMetadataFromContent } from '../metadataHeader'
 import { writeLocal } from '../regeneration/cloudWriteback'
+import { compareSource, confirmSource, hasDigest } from '../source/identity'
+import { storedSource } from './source'
 
 type Destination = (io: WritebackIO, path: string) => void
 type Prompt = (choice: Choice) => Promise<boolean>
@@ -32,15 +34,21 @@ export async function upload(job: Pending, start: Start, prompt?: Prompt, confir
   const p = job.packet!
   let base = start.base
   let conflicted = false
+  const source = parseMetadataFromContent(p.md)?.source
   if (job.committed) return finish(job, await sendParts(io, path, p, report))
   for (; ;) {
-    if (confirmExisting && base.status === 'ok') {
+    const saved = base.status === 'ok' ? parseMetadataFromContent(base.text) : null
+    const checkSource = base.status === 'ok' &&
+      (conflicted || !hasDigest(source) || start.confirmedSource !== source) &&
+      compareSource({ fileName: job.name, source }, saved) !== 'same'
+    if (checkSource) {
+      if (job.batch || !prompt || !await confirmSource(job.name, saved, prompt)) return 'conflict'
+    } else if (confirmExisting && base.status === 'ok') {
       if (!conflicted && base.text === p.md) {
         await retain({ ...job, committed: true }, report)
         return finish(job, await sendParts(io, path, p, report))
       }
-      const info = parseUnifiedMarkdown(base.text).metadata
-      const detail = [path, info?.processedAt, info?.model, base.etag].filter(Boolean).join(' · ')
+      const detail = [path, saved?.processedAt, saved?.model, base.etag].filter(Boolean).join(' · ')
       if (!await prompt?.({ kind: 'conflict', name: job.name, detail })) return 'conflict'
     }
     // 用户确认同名覆盖以后、首次 PUT 以前再持久化新目录。拒绝时保留原记录。
@@ -109,18 +117,26 @@ export async function retryUpload(job: Pending, changed = false, io: WritebackIO
     }
   }
   if (job.packet) startReport(report, newCopy ? undefined : job.id, job.packet, job.committed)
-  if (job.packet && !job.committed && isVolatile(job)) await retain(job, report)
+  if ((job.packet || job.maps) && !job.committed && isVolatile(job)) await retain(job, report)
   destination?.(io, job.path)
   if (job.maps) {
     if (!webdavService.isInitialized() && !(await webdavService.initialize(useConfigStore.getState().webdavConfig, { readOnly: true })).success) return 'failed'
     const base = await io.read(job.path)
     if (base.status === 'changed') return changed ? 'changed' : retryUpload(job, true, io, prompt, destination, report)
     if (base.status === 'error') return 'failed'
-    if (base.status === 'ok' && !await prompt({ kind: 'conflict', name: job.name, detail: job.path })) return 'conflict'
+    const start: Start = { io, path: job.path, base }
+    if (base.status === 'ok') {
+      const saved = storedSource(start, true)
+      const source = job.maps.manifest && JSON.parse(job.maps.manifest).source
+      if (compareSource({ fileName: job.name, source }, saved) !== 'same') {
+        if (job.batch || !await confirmSource(job.name, saved, prompt)) return 'conflict'
+        start.confirmedSource = source
+      } else if (!await prompt({ kind: 'conflict', name: job.name, detail: job.path })) return 'conflict'
+    }
     if (changed) await keepPending(job)
-    const result = await sendMaps(job.name, job.maps, job.target)
+    const result = await sendMaps(job.name, job.maps, job.target, start)
     if (result.status === 409 && !changed) return retryUpload(job, true, io, prompt, destination, report)
-    return finish(job, result.success ? 'saved' : result.status === 409 ? 'changed' : 'failed')
+    return finish(job, result.success ? 'saved' : result.status === 409 ? 'changed' : result.status === 412 ? 'conflict' : 'failed')
   }
   if (job.committed) {
     const r = await sendParts(io, job.path, job.packet!, report)

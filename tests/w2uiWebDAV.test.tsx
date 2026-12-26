@@ -2,6 +2,13 @@ import { act } from 'react'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../src/i18n'
+import { useConfirmation } from '@/lib/confirmAction'
+
+async function acceptQueueAction() {
+  const pending = useConfirmation.getState().pending
+  expect(pending).not.toBeNull()
+  await act(async () => pending!.respond(true))
+}
 import { mount, click, findButton, flush, pressKey, typeInto, waitFor, stubDomForRadix, selectOption, type Mounted } from './uiTestUtils'
 
 // 网络边界：webdavService / cloudCacheService / 批量引擎 / toast
@@ -15,7 +22,7 @@ const dav = vi.hoisted(() => ({
 }))
 const { fetchStatus, engine, toastFn } = vi.hoisted(() => ({
   fetchStatus: vi.fn(),
-  engine: { processItem: vi.fn(), stop: vi.fn(), pause: vi.fn(), resume: vi.fn(), resetStopFlag: vi.fn() },
+  engine: { setCallbacks: vi.fn(), processItem: vi.fn(), stop: vi.fn(), pause: vi.fn(), resume: vi.fn(), resetStopFlag: vi.fn() },
   toastFn: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
 }))
 vi.mock('../src/services/webdavService', () => ({ webdavService: dav }))
@@ -383,9 +390,10 @@ describe('BatchProcessingDialog', () => {
     }
     await waitFor(() => expect(useBatchQueueStore.getState().stats).toMatchObject({ total: 5, completed: 0, partial: 5 }))
     expect(useBatchQueueStore.getState().queue.map((i) => i.fileName)).toEqual(['a.epub', '1.epub', '2.epub', '3.epub', '4.epub'])
-    expect(fetchStatus).not.toHaveBeenCalled()
+    // 即使关闭跳过，也需为旧结果的来源核对读取一次目录。
+    expect(fetchStatus).toHaveBeenCalledOnce()
     expect(engine.processItem).toHaveBeenNthCalledWith(1, expect.objectContaining({ filePath: '/books/a.epub' }),
-      expect.objectContaining({ maxFiles: 5, order: 'random', skipProcessed: false }), undefined)
+      expect.objectContaining({ maxFiles: 5, order: 'random', skipProcessed: false }), new Set(['a-完整摘要.md']))
     expect(document.body.textContent).toContain(t('batch.failedChapters', { count: 1 }))
 
     engine.processItem.mockResolvedValueOnce({ success: true, fileName: 'a.epub' })
@@ -450,8 +458,10 @@ describe('BatchProcessingDialog', () => {
     click(findButton(t('batch.resume')))
     expect(engine.resume).toHaveBeenCalled()
     click(findButton(t('batch.stop')))
+    await acceptQueueAction()
     expect(engine.stop).toHaveBeenCalled()
     click(findButton(t('batch.clearQueue')))
+    await acceptQueueAction()
     expect(useBatchQueueStore.getState().queue).toHaveLength(0)
     expect(document.body.textContent).toContain(t('batch.queueEmpty'))
   })
@@ -496,8 +506,10 @@ describe('BatchQueuePanel 控制', () => {
     click(findButton(t('batch.pause')))
     click(findButton(t('batch.resume')))
     click(findButton(t('batch.stop')))
+    await acceptQueueAction()
     expect(toastFn).toHaveBeenCalledWith(t('batch.toast.stopped'), expect.anything())
     click(document.querySelector(`[aria-label="${t('batch.clearQueue')}"]`))
+    await acceptQueueAction()
     expect(useBatchQueueStore.getState().queue).toHaveLength(0)
   })
 })

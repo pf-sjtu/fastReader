@@ -2,7 +2,7 @@
  * 批量单本处理的辅助步骤：跳过判定、解析、本地缓存、结果上云
  */
 import type { ChapterData, EpubProcessor } from '@/services/epubProcessor'
-import type { PdfProcessor } from '@/services/pdfProcessor'
+import type { PdfProcessor, PdfReadReport } from '@/services/pdfProcessor'
 import { cloudCacheService } from '@/services/cloudCacheService'
 import { metadataFormatter } from '@/services/metadataFormatter'
 import { webdavService } from '@/services/webdavService'
@@ -55,48 +55,13 @@ export async function downloadBookData(
   }
 }
 
-export type SkipDecision = 'skip' | 'process' | 'unknown' | 'changed'
-
-/**
- * skipProcessed 判定：
- * - summary：文件名命中（列表或三态复核）后读取 MD 元数据，isPartial=true 不跳过；
- *   读不到元数据按已处理跳过（宁可不覆盖）。webdavService 无 Range，只对命中的书整文件读取
- * - 导图：读 manifest，缺失 / isPartial / 模式不符则处理；状态未知为致命
- */
-export async function resolveBatchSkip(
-  fileName: string,
-  mode: ProcessingMode,
-  cachedFileNames?: Set<string>, target?: string
-): Promise<SkipDecision> {
-  if (mode !== 'summary') {
-    const res = await cloudCacheService.readMindMapManifest(fileName, target ? await webdavTargetToken(target) : undefined, target)
-    if (res.status === 'changed') return 'changed'
-    if (res.status === 'unknown') return 'unknown'
-    if (res.status === 'missing') return 'process'
-    // combined-mindmap 产物包含章节导图，可满足 mindmap 模式
-    const modeOk = mode === 'mindmap' || res.manifest.mode === mode
-    return modeOk && res.manifest.isPartial !== true ? 'skip' : 'process'
-  }
-  const listed = !!cachedFileNames && cloudCacheService.isCachedByFileName(fileName, cachedFileNames)
-  if (!listed) {
-    const status = await cloudCacheService.checkCacheStatus(fileName)
-    if (status === 'missing') return 'process'
-    if (status === 'unknown') return 'unknown'
-  }
-  const meta = await cloudCacheService.readCacheMetadata(fileName)
-  if (meta.status === 'unknown') {
-    logger.warn(`[batch] 读取缓存元数据失败，按已处理跳过: ${fileName}`, meta.error)
-    return 'skip'
-  }
-  return meta.metadata?.isPartial === true ? 'process' : 'skip'
-}
-
 /** 解析器按格式动态加载，用完即释放；不支持的格式按纯文本处理 */
 export async function extractChaptersFromData(
   fileName: string,
   data: ArrayBuffer,
   options: ExtractionOptions,
-  run?: RunConfig
+  run?: RunConfig,
+  onReport?: (report: PdfReadReport) => void
 ): Promise<ChapterData[]> {
   const file = new File([data], fileName, { type: getMimeType(fileName) })
   const format = detectBookFormat(file)
@@ -119,7 +84,19 @@ export async function extractChaptersFromData(
       return (await epub.extractBookData(file, ...args)).chapters
     }
     const pdf = processor as PdfProcessor
-    return await pdf.extractChapters(file, ...args, undefined, { extractionVersion: options.extractionVersion })
+    let scanned = false
+    try {
+      return await pdf.extractChapters(file, ...args, undefined, {
+        extractionVersion: options.extractionVersion,
+        onReport: report => {
+          scanned = report.totalPages > 0 && report.emptyPages.length === report.totalPages
+          onReport?.(report)
+        },
+      })
+    } catch (error) {
+      if (scanned && onReport && error instanceof Error && error.message.includes('PDF 没有可提取的文本')) return []
+      throw error
+    }
   } finally {
     await processor.destroy()
   }
@@ -145,6 +122,7 @@ export type BatchMetadata = ReturnType<typeof metadataFormatter.generate>
 
 /** 云端 MD 元数据：输入 / 输出取服务商上报的真实值（只有总数的调用不拆分，也就不进这里） */
 export function buildBatchMetadata(input: {
+  source?: string
   fileName: string
   bookTitle: string
   model: string
@@ -159,6 +137,7 @@ export function buildBatchMetadata(input: {
 }): BatchMetadata {
   const { result, usage } = input
   return metadataFormatter.generate({
+    source: input.source,
     fileName: input.fileName,
     bookTitle: input.bookTitle,
     model: input.model,
@@ -214,13 +193,14 @@ export async function saveBatchMindMaps(
   title: string,
   mode: ProcessingMode,
   result: BookPipelineResult,
-  info: { chapterCount: number; model: string; target?: string; id: string; cost: BatchProcessingResult['metadata'] }
-): Promise<{ outputPath: string; outcome?: Outcome }> {
+  info: { chapterCount: number; model: string; source: string; start: Start; target?: string; id: string; cost: BatchProcessingResult['metadata'] }
+): Promise<{ outputPath: string; outcome?: Outcome; error?: string }> {
   const up = await uploadMindMapBundle(
     { title, author: '', chapters: result.chapters, combinedMindMap: result.combinedMindMap ?? null },
     fileName,
     {
       mode,
+      source: info.source,
       fileName,
       processedAt: new Date().toISOString(),
       model: info.model,
@@ -228,9 +208,9 @@ export async function saveBatchMindMaps(
       processedChapters: result.stats.usable,
       failedChapters: result.stats.failed,
       isPartial: result.isPartial,
-    }, info.target, { id: pendingKey(info.id), batch: info.cost }
+    }, info.target, { id: pendingKey(info.id), batch: info.cost }, info.start
   )
   if (up.status === 409) return { outputPath: '', outcome: 'changed' }
-  if (!up.success) throw new Error(up.error || '上传导图失败')
+  if (!up.success) return { outputPath: '', outcome: up.status === 412 ? 'conflict' : 'failed', error: up.error }
   return { outputPath: cloudCacheService.getMindMapManifestPath(fileName, info.target) }
 }

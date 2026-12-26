@@ -1,5 +1,5 @@
 import { createRef } from 'react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { flush, mount as mountReact } from '../uiTestUtils'
 import { PdfNoteLayer } from '@/components/pdf/PdfNoteLayer'
 import { readLayerSelection } from '@/notes/pdfSelection'
@@ -114,6 +114,10 @@ describe('PdfNoteLayer', () => {
     const ref = createRef<HTMLElement>() as { current: HTMLElement | null }
     ref.current = wrap
     const view = mountReact(<PdfNoteLayer wrapRef={ref} chapter={{ id: 'chapter-1', title: '章' }} pageIndex={0} page={page} />)
+    onTestFinished(() => {
+      view.unmount()
+      wrap.remove()
+    })
     return { layer, ...view }
   }
 

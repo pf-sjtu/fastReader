@@ -19,6 +19,6 @@
 
 ## 4. 收尾
 
-- [ ] 4.1 `pnpm test` 与 `pnpm build` 通过
-- [ ] 4.2 批量对话框在 390px 下检查：提示文字不撑出对话框（`scrollWidth === clientWidth`）
+- [x] 4.1 `pnpm test` 与 `pnpm build` 通过
+- [x] 4.2 批量对话框在 390px 下检查：提示文字不撑出对话框（`scrollWidth === clientWidth`）
 - [x] 4.3 更新项目 `AGENTS.md` 的 Overview（「批量只支持 epub/pdf」类描述如有则删除，注明批量与单书同一套纯文本规则）

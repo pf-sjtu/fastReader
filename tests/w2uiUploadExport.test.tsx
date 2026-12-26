@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import { createHash } from 'node:crypto'
 import { CloudWriteDialog } from '@/components/CloudWriteDialog'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../src/i18n'
@@ -19,7 +20,8 @@ vi.mock('../src/services/webdavService', () => ({
       expect(opts.target).toHaveLength(64)
       if (!path.endsWith('.md')) return { success: false, status: 404 }
       const state = await existsStatus(path)
-      return state === 'exists' ? { success: true, etag: '"one"', data: uploadFile.mock.calls.at(-1)?.[1] ?? '# Book' } : { success: false, status: state === 'missing' ? 404 : 500 }
+      const legacy = '<!--\nsource: WebDAV\nfileName: Book.epub\n-->\n# Book'
+      return state === 'exists' ? { success: true, etag: '"one"', data: uploadFile.mock.calls.at(-1)?.[1] ?? legacy } : { success: false, status: state === 'missing' ? 404 : 500 }
     }, putFileContents: async (path: string, text: string, overwrite: boolean, tag: string, target: string) => {
       expect(target).toHaveLength(64)
       if (path.endsWith('.md')) return uploadFile(path, text, overwrite, tag)
@@ -97,18 +99,23 @@ describe('UploadToWebDAVButton', () => {
     expect(existsStatus).not.toHaveBeenCalled()
   })
 
-  it('挂载时探测云端文件：已存在则提示覆盖，确认后强制上传', async () => {
+  it('同名旧书只有 WebDAV 标记，确认来源后才按原 ETag 写入文件摘要', async () => {
     existsStatus.mockResolvedValue('exists')
     uploadFile.mockResolvedValue({ success: true })
     m = mount(<><CloudWriteDialog /><UploadToWebDAVButton bookSummary={summary()} file={file} /></>)
     await waitFor(() => expect(findButton(t('upload.exists'))).toBeTruthy())
     expect(existsStatus).toHaveBeenCalledWith('/sync/Book-完整摘要.md')
     click(findButton(t('upload.exists')))
-    await waitFor(() => expect(document.body.textContent).toContain(t('cloudWrite.conflict')))
-    expect(document.body.textContent).toContain('/sync/Book-完整摘要.md')
-    click(findButton(t('cloudWrite.conflictYes')))
+    await waitFor(() => expect(document.body.textContent).toContain(t('cloudWrite.source')))
+    expect(document.body.textContent).toContain(t('cloudWrite.selectedFile') + file.name)
+    expect(document.body.textContent).toContain(t('cloudWrite.savedFile') + file.name)
+    expect(document.body.textContent).toContain(t('cloudWrite.rename'))
+    expect(uploadFile).not.toHaveBeenCalled()
+    click(findButton(t('cloudWrite.sourceYes')))
     await waitFor(() => expect(toastFn.success).toHaveBeenCalledWith(t('upload.success', { fileName: 'Book-完整摘要.md', note: '' })))
     expect(uploadFile).toHaveBeenCalledWith('/sync/Book-完整摘要.md', expect.stringContaining('摘要'), true, '"one"')
+    expect(parseUnifiedMarkdown(uploadFile.mock.calls[0][1]).metadata?.source)
+      .toBe('sha256-' + createHash('sha256').update('x').digest('hex'))
     expect(findButton(t('upload.uploaded'))).toBeTruthy()
   })
 

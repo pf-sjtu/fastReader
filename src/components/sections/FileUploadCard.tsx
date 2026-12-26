@@ -12,9 +12,11 @@ import { FileDropZone } from './FileDropZone'
 import { ProcessingModePicker } from './ProcessingModePicker'
 import type { ProcessingMetadata } from '@/services/cloudCacheService'
 import { useConfigStore } from '@/stores/configStore'
+import { openSettings } from '@/stores/openSettings'
 import type { PdfImportState } from '@/hooks/useBookFile'
 import { PdfImportStatus } from './PdfImportStatus'
 import { isScannedPdf } from '@/services/ocr/scanned'
+import type { OpenFileOptions } from '@/services/runRecovery/execution'
 
 // 文档导入（网页 / HTML / DOCX）：对话框与转换模块都按需加载，不进首屏
 const ImportDialog = lazy(() => import('@/components/import/ImportDialog').then((m) => ({ default: m.ImportDialog })))
@@ -23,6 +25,7 @@ const OcrPanel = lazy(() => import('./OcrPanel').then((m) => ({ default: m.OcrPa
 
 interface FileUploadCardProps {
   file: File | null
+  selectionReady?: boolean
   processing: boolean
   extractingChapters: boolean
   pdfImport?: PdfImportState | null
@@ -39,7 +42,7 @@ interface FileUploadCardProps {
   cloudCacheStatusUnknown?: boolean
   webdavEnabled: boolean
   webdavInitialized: boolean
-  onFileSelect: (file: File) => void
+  onFileSelect: (file: File, options?: OpenFileOptions) => void
   onExtractChapters: () => void
   onClearCache: () => void
   onOpenWebDAVBrowser: () => void
@@ -48,6 +51,7 @@ interface FileUploadCardProps {
 
 export function FileUploadCard({
   file,
+  selectionReady = false,
   processing,
   extractingChapters,
   pdfImport,
@@ -71,6 +75,10 @@ export function FileUploadCard({
   const chinese = i18n?.language?.startsWith('zh')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [importOpen, setImportOpen] = useState(false)
+  const [expandedFile, setExpandedFile] = useState<File | null>(null)
+  const compact = !!file && selectionReady && expandedFile !== file
+  const [showDavHint, setShowDavHint] = useState(false)
+  const davReady = webdavEnabled && webdavInitialized
   const processingMode = useConfigStore((s) => s.processingOptions.processingMode)
   const setProcessingMode = useConfigStore((s) => s.setProcessingMode)
 
@@ -86,14 +94,27 @@ export function FileUploadCard({
 
   return (
     <Card>
-      <CardHeader>
+      {file && selectionReady && (
+        <div className="flex min-w-0 items-center gap-2 px-2.5 sm:px-4">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium" title={file.name}>{file.name}</span>
+          <span className="t-caption truncate">{t(processingMode === 'summary' ? 'config.summaryMode'
+            : processingMode === 'mindmap' ? 'config.mindmapMode' : 'config.combinedMindmapMode')}</span>
+          {compact && <ConfigDialog processing={processing} file={file} />}
+          <Button type="button" variant="ghost" size="sm" aria-expanded={!compact}
+            onClick={() => setExpandedFile(compact ? file : null)}>
+            {compact ? (chinese ? '更换' : 'Change') : (chinese ? '收起' : 'Collapse')}
+          </Button>
+        </div>
+      )}
+      {!compact && <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Upload className="h-5 w-5" />
           {t('upload.title')}
         </CardTitle>
         <CardDescription>{t('upload.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+      </CardHeader>}
+      <CardContent className="space-y-4 empty:hidden">
+        {!compact && <>
         {/* 处理模式：主路径可见，不必进配置 Dialog；三张选择卡一眼看全、一句话看懂差别 */}
         <div className="space-y-2">
           <Label>{t('config.processingMode')}</Label>
@@ -106,11 +127,19 @@ export function FileUploadCard({
             file={file}
             disabled={processing}
             onPickLocal={triggerFileInput}
-            onOpenWebDAV={onOpenWebDAVBrowser}
+            onOpenWebDAV={davReady ? onOpenWebDAVBrowser : () => setShowDavHint(true)}
             onDropFile={onFileSelect}
           >
             <BatchProcessingDialog />
           </FileDropZone>
+          {showDavHint && !davReady && (
+            <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              {t(webdavEnabled ? 'webdav.notInitialized' : 'webdav.enableFirst')}
+              <Button type="button" variant="outline" size="sm" onClick={event => openSettings('webdav', event.currentTarget)}>
+                {t('config.tabs.webdav')}
+              </Button>
+            </div>
+          )}
           <Input
             ref={fileInputRef}
             id="file"
@@ -171,6 +200,7 @@ export function FileUploadCard({
           </Button>
         </div>
 
+        </>}
         {importOpen && (
           <Suspense fallback={null}>
             <ImportDialog open={importOpen} onOpenChange={setImportOpen} onOpen={onFileSelect} />

@@ -68,3 +68,7 @@
   - 搜索历史落盘；
   - 书库元数据搜索（已有）；
   - 接管浏览器 Ctrl/Cmd+F
+
+## 夹具实测
+
+`tests/services/search/searchPerf.test.ts` 中随机 2–8 字查询中位数约 5ms，忽略标点整章扫描约 57ms。此结果仅用于本机夹具回归。

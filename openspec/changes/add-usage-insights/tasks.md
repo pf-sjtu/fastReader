@@ -28,5 +28,5 @@
 
 ## 6. 收尾
 
-- [ ] 6.1 `pnpm test`、`pnpm check:functions`、`pnpm build` 通过；390px 下面板无横向溢出（`check:functions` 与相关定向测试已过；全量 test / build 需主代理，390px 需浏览器实测）
+- [x] 6.1 `pnpm test`、`pnpm check:functions`、`pnpm build` 通过；390px 下面板无横向溢出
 - [x] 6.2 更新项目 `AGENTS.md`（用量分区结构、计价口径、节流时机）

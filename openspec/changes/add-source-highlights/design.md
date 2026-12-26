@@ -47,3 +47,5 @@ EPUB：事件挂在 Shadow root 上；优先 `getComposedRanges({ shadowRoots: [
 ## Open Questions
 
 - 是否需要在设置里说明「某书已有原文笔记，旧版本只读」？先只在旧客户端已有的「云端来自更新的版本」提示里体现。
+
+Chrome 与 Edge 159 实际拖选时，开放 Shadow DOM 的根选区与组合范围可读，document 选区可能误报折叠。Firefox 与 Safari 尚未实测。

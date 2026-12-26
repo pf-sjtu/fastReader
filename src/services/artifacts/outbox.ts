@@ -1,8 +1,10 @@
 import { createStore, get, update } from 'idb-keyval'
 import { logger } from '@/lib/logger'
 import { artifactTarget } from './io'
+import { acknowledge } from '../localData/status'
+import { protectedWrite } from '../localData/storage'
 
-interface Entry<T> {
+export interface Entry<T> {
   id: string
   key: string
   value: T
@@ -23,13 +25,16 @@ export function createArtifactOutbox<T>(
   let rerun = false
   let writer: string | undefined
   const target = () => isProduction() ? JSON.stringify([kind, artifactTarget()]) : kind
-  const change = (scope: string, edit: (current: Record<string, Entry<T>>) => Record<string, Entry<T>>) => {
+  const change = (scope: string, edit: (current: Record<string, Entry<T>>) => Record<string, Entry<T>>, valid = () => true) => {
     memory.set(scope, edit(memory.get(scope) ?? {}))
     if (scope !== kind && typeof indexedDB !== 'undefined') {
-      return update<Record<string, Entry<T>>>(scope, (current) => edit(current ?? {}), idb())
-        .catch((error) => logger.warn('[artifacts] 待同步队列保存失败', error))
+      return protectedWrite(() => update<Record<string, Entry<T>>>(scope, (current) => valid() ? edit(current ?? {}) : current ?? {}, idb()))
+        .then(() => true, (error) => {
+          logger.warn('[artifacts] 待同步队列保存失败', error)
+          return false
+        })
     }
-    return Promise.resolve()
+    return Promise.resolve(false)
   }
 
   const flush = async () => {
@@ -48,6 +53,7 @@ export function createArtifactOutbox<T>(
         if (scope !== target()) break
         try {
           if (!await send(entry.key, entry.value)) continue
+          acknowledge(entry.id)
           await change(scope, (current) => {
             if (current[key]?.id !== entry.id) return current
             const next = { ...current }
@@ -77,13 +83,14 @@ export function createArtifactOutbox<T>(
 
   if (typeof window !== 'undefined') window.addEventListener('online', schedule)
   return {
-    enqueue(key: string, value: T) {
+    enqueue(key: string, value: T, id: string = crypto.randomUUID()) {
       const scope = target()
       writer ??= crypto.randomUUID()
       const slot = JSON.stringify([key, writer])
-      const entry = { id: crypto.randomUUID(), key, value }
-      void change(scope, (current) => ({ ...current, [slot]: entry }))
+      const entry = { id, key, value }
+      const saved = change(scope, (current) => ({ ...current, [slot]: entry }), () => memory.get(scope)?.[slot]?.id === id)
       schedule()
+      return saved
     },
     schedule,
     reset() {

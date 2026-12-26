@@ -34,11 +34,21 @@ class Boundary extends Component<{ code: string; lang: string; children: ReactNo
   }
 }
 
+function mermaidDescription(code: string, svg: string, intro?: string) {
+  const kind = code.match(/^(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|timeline|journey|gitGraph|quadrantChart)\b/im)?.[1] ?? 'Mermaid'
+  const root = new DOMParser().parseFromString(svg, 'image/svg+xml')
+  const title = code.match(/^\s*(?:title|accTitle)\s*:?\s+(.+)$/im)?.[1] ?? root.querySelector('title')?.textContent
+  const labels = Array.from(root.querySelectorAll('text, .nodeLabel, foreignObject')).map(node => node.textContent?.trim()).filter(Boolean)
+  const summary = title || intro || Array.from(new Set(labels)).slice(0, 6).join(' → ') || code.split('\n').slice(1, 4).join(' ')
+  return `${kind} · ${summary.slice(0, 140)}`
+}
+
 function MermaidView({ code }: { code: string }) {
   const dark = useIsDarkMode()
   // 字号写在 SVG 里（图片文档继承不到宿主 CSS），所以它变了要重渲
   const { textPx } = useFigureType()
   const boxRef = useRef<HTMLDivElement>(null)
+  const [intro, setIntro] = useState('')
   const [boxW, setBoxW] = useState(0)
   const [res, setRes] = useState<{ svg: string } | { error: string } | null>(null)
 
@@ -56,6 +66,8 @@ function MermaidView({ code }: { code: string }) {
   useEffect(() => {
     const el = boxRef.current
     if (!el) return
+    const previous = el.previousElementSibling
+    setIntro(previous?.matches('p,h1,h2,h3,h4,h5,h6') ? previous.textContent?.trim() ?? '' : '')
     const measure = () => {
       const cs = getComputedStyle(el)
       const px = (v: string) => Number.parseFloat(v) || 0
@@ -73,6 +85,7 @@ function MermaidView({ code }: { code: string }) {
     return () => ro.disconnect()
   }, [res])
 
+  const description = useMemo(() => res && 'svg' in res ? mermaidDescription(code, res.svg, intro) : '', [code, res, intro])
   if (!res) return <Skeleton variant="block" className="not-prose my-3 h-24" />
   if ('error' in res) return <Fallback code={code} lang="mermaid" reason={res.error} />
 
@@ -83,7 +96,7 @@ function MermaidView({ code }: { code: string }) {
 
   return (
     <div ref={boxRef} className="not-prose my-3 overflow-x-auto rounded-lg border bg-card p-3" data-slot="mermaid">
-      <img src={svgToDataUri(res.svg)} alt="图示" className="mx-auto block" style={dims} />
+      <img src={svgToDataUri(res.svg)} alt={description} className="mx-auto block" style={dims} />
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import type { ComponentProps, Dispatch, ReactNode, SetStateAction } from 'react'
+import { useLayoutEffect, useState, type ComponentProps, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import type { TFunction } from 'i18next'
 import { ChevronsLeft, ChevronUp, Layers, List, Minimize2, PanelRightOpen, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -92,6 +92,33 @@ export function WorkspaceLayout({
     />
   )
 
+  const [sheet, setSheet] = useState<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport
+    if (!compact || !dockSheetOpen || !viewport || !sheet) return
+    const adjust = () => {
+      sheet.style.bottom = `${Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)}px`
+      sheet.style.maxHeight = `${viewport.height}px`
+      const field = sheet.querySelector('textarea:focus, input:focus, [contenteditable="true"]:focus')
+      if (!field) return
+      // 问书的发送按钮与输入框同排。笔记编辑框的父节点包含整条笔记，只滚入编辑框。
+      const row = field.parentElement
+      const target = row?.querySelector(':scope > button') ? row : field
+      target.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    }
+    adjust()
+    sheet.addEventListener('focusin', adjust)
+    viewport.addEventListener('resize', adjust)
+    viewport.addEventListener('scroll', adjust)
+    return () => {
+      sheet.removeEventListener('focusin', adjust)
+      viewport.removeEventListener('resize', adjust)
+      viewport.removeEventListener('scroll', adjust)
+      sheet.style.removeProperty('bottom')
+      sheet.style.removeProperty('max-height')
+    }
+  }, [compact, dockSheetOpen, sheet])
+
   if (compact) {
     return (
       <div className="flex h-full min-h-0 flex-col gap-2">
@@ -119,17 +146,17 @@ export function WorkspaceLayout({
               <SheetTitle>{t('mobile.chapters')}</SheetTitle>
               <SheetDescription>{t('mobile.chaptersDescription')}</SheetDescription>
             </SheetHeader>
-            <div className="h-full pt-2">{nav('sheet')}</div>
+            <div className="h-full pt-10">{nav('sheet')}</div>
           </SheetContent>
         </Sheet>
 
         <Sheet open={dockSheetOpen} onOpenChange={setDockSheetOpen}>
-          <SheetContent side="bottom" className="h-[80dvh] gap-0 rounded-t-lg p-3">
+          <SheetContent ref={setSheet} side="bottom" className="h-[80dvh] gap-0 rounded-t-lg p-3">
             <SheetHeader className="sr-only">
               <SheetTitle>{t('workspace.mobile.dock')}</SheetTitle>
               <SheetDescription>{t('workspace.mobile.dockDescription')}</SheetDescription>
             </SheetHeader>
-            <CompanionDock tabs={tabs} active={companionTab} onActiveChange={setCompanionTab} className="pt-4" />
+            <CompanionDock tabs={tabs} active={companionTab} onActiveChange={setCompanionTab} className="pt-8" />
           </SheetContent>
         </Sheet>
       </div>

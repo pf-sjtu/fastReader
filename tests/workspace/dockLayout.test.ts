@@ -33,28 +33,26 @@ describe('planDockLayout：按顺序退让，尽量少折叠', () => {
     expect(modes(p)).toEqual({ graph: 'full', study: 'full', ask: 'full', timeline: 'icon', people: 'icon', quiz: 'icon' })
   })
 
-  it('更窄：主要页签也只剩图标（全部 6 个图标 = 6×36 + 10 = 226）', () => {
-    const p = plan(300)
-    expect(p.more).toBeNull()
-    expect(p.visible).toHaveLength(6)
-    expect(p.visible.every((v) => v.mode === 'icon')).toBe(true)
+  it('更窄时仅当前页签保留图文，次要页签从后向前折叠', () => {
+    expect(plan(290).more).toBeNull()
+    expect(modes(plan(290))).toEqual({ graph: 'full', study: 'icon', ask: 'icon', timeline: 'icon', people: 'icon', quiz: 'icon' })
+    expect(plan(289).overflow).toEqual(['people', 'quiz'])
+    expect(plan(252).overflow).toEqual(['people', 'quiz'])
+    expect(plan(251).overflow).toEqual(['timeline', 'people', 'quiz'])
   })
 
-  it('再窄：才折进「…」；次要的先折、靠后的先折，主要页签与当前页签留在外面', () => {
-    const p = plan(200) // 全图标 226 放不下
-    expect(p.more).not.toBeNull()
-    expect(p.overflow).toContain('quiz') // 次要里靠后的最先折
-    // 主要页签不在菜单里（只折一两个次要的就够了）
-    for (const id of ['graph', 'study', 'ask']) expect(p.overflow).not.toContain(id)
-    // 折叠时外面的页签只有图标
-    expect(p.visible.every((v) => v.mode === 'icon')).toBe(true)
-  })
-
-  it('折叠得越少越好：只折 1 个不省空间（「…」与图标页签同宽），所以从折 2 个起；再窄才折 3 个', () => {
-    expect(plan(226).overflow).toEqual([]) // 全图标恰好放得下
-    expect(plan(225).overflow).toHaveLength(2) // 4×36 + 3×2 + 2 + 「…」36 = 188
-    expect(plan(188).overflow).toHaveLength(2)
-    expect(plan(187).overflow).toHaveLength(3)
+  it.each([280, 390, 440, 760])('%ipx 下按最大字号英文模拟宽度预算退让，当前页签始终带文字', width => {
+    const fullWidth = { graph: 232, timeline: 168, people: 142, study: 192, ask: 164, quiz: 134 }
+    for (const active of ids) {
+      const available = width - 50 // 收起按钮、间距、页签条内边距
+      const p = plan(available, { active, iconWidth: 40, moreIconWidth: 40, moreFullWidth: 110, fullWidth })
+      expect(modes(p)[active]).toBe('full')
+      const used = p.visible.reduce((n, tab) => {
+        if (tab.id === active) return n
+        return n + (tab.mode === 'icon' ? 40 : fullWidth[tab.id as keyof typeof fullWidth]) + 2
+      }, p.more === 'full' ? 112 : p.more === 'icon' ? 42 : 0)
+      expect(available - used).toBeGreaterThanOrEqual(128)
+    }
   })
 
   it('当前页签永不折叠：即使它是次要的、本该最先折', () => {
@@ -64,10 +62,10 @@ describe('planDockLayout：按顺序退让，尽量少折叠', () => {
   })
 
   it('「…」按钮：放得下就图标 + 文字，空间不够只剩图标', () => {
-    // 折 2 个后外面 4 个图标 = 150，+ 间距 2 + 「…」：图文 64 → 216，仅图标 36 → 188
-    expect(plan(216).more).toBe('full')
-    expect(plan(215).more).toBe('icon')
-    expect(plan(215).overflow).toHaveLength(2) // 「…」缩成图标并没有多折页签
+    // 当前页签 100 + 3 个图标 108 + 间距 8 + 更多 64 = 280
+    expect(plan(280).more).toBe('full')
+    expect(plan(279).more).toBe('icon')
+    expect(plan(279).overflow).toHaveLength(2) // 「…」缩成图标并没有多折页签
   })
 
   it('极窄：把能折的都折了，只剩当前页签 + 图标版「…」，不会出现负数 / 空外层', () => {

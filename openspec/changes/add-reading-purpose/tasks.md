@@ -14,5 +14,5 @@
 
 ## 3. 收尾
 
-- [ ] 3.1 `pnpm test`、`pnpm build` 通过；选章页 390px 下检查
+- [x] 3.1 `pnpm test`、`pnpm build` 通过；选章页 390px 下检查
 - [x] 3.2 更新项目 `AGENTS.md` 的提示词说明

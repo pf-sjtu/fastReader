@@ -14,6 +14,7 @@ import { isAbortError } from '../utils/runGuard'
 import { logger } from '../lib/logger'
 import type { UsageReport } from '../types/ai'
 import type { Spent } from './batch/costGuard'
+import { serializeByPath, type LegacyApprovals } from './batch/source'
 import type { ExtractionOptions } from './pipeline/extract'
 import { extractChaptersFromData } from './pipeline/batchItem'
 import { assertBatchModeSupported, BATCH_CACHE_STATUS_UNKNOWN_ERROR, processBatchItem } from './batch/processBatchItem'
@@ -118,9 +119,10 @@ export class BatchProcessingEngine {
       )
 
       try {
+        const serialized = serializeByPath()
         await mapPoolOrdered(
           queueItems,
-          async (item, index) => {
+          (item, index) => serialized(item.fileName, async () => {
             while (this.isPaused && !this.shouldStop) {
               await this.sleep(1000)
             }
@@ -131,7 +133,7 @@ export class BatchProcessingEngine {
             if (result.fatal) this.stop()
             else if (result.stopReason) this.pause()
             return result
-          },
+          }),
           {
             concurrency: fileConcurrency,
             signal,
@@ -195,7 +197,8 @@ export class BatchProcessingEngine {
     config: BatchProcessingConfig,
     cachedFileNames?: Set<string>,
     /** 本轮已花费；与 config.costLimit 一起用于开书前的逐书预估 */
-    spent?: Spent
+    spent?: Spent,
+    approvals?: LegacyApprovals
   ): Promise<BatchProcessingResult> {
     return processBatchItem({
       getSignal: () => this.getSignal(),
@@ -206,12 +209,12 @@ export class BatchProcessingEngine {
       extractChapters: (...args) => this.extractChapters(...args),
       getRequestThrottleMs: (options) => this.getRequestThrottleMs(options),
       sleep: (ms) => this.sleep(ms),
-    }, item, config, cachedFileNames, spent)
+    }, item, config, cachedFileNames, spent, approvals)
   }
 
   /** 提取章节（解析器按格式动态加载，用完即释放） */
-  private extractChapters(fileName: string, fileData: ArrayBuffer, options: ExtractionOptions, run: RunConfig): Promise<ChapterData[]> {
-    return extractChaptersFromData(fileName, fileData, options, run)
+  private extractChapters(fileName: string, fileData: ArrayBuffer, options: ExtractionOptions, run: RunConfig, onReport?: Parameters<typeof extractChaptersFromData>[4]): Promise<ChapterData[]> {
+    return extractChaptersFromData(fileName, fileData, options, run, onReport)
   }
 
   private getRequestThrottleMs(config: BatchProcessingConfig): number {

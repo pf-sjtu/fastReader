@@ -59,3 +59,5 @@
 ## Open Questions
 
 - 预览里是否允许用户手动修改标题（即文件名）？倾向允许，因为它决定书的身份。
+
+本地生产构建实测 gzip 体积为 ImportDialog 3.99 kB、importDocument 18.33 kB（Readability 与 turndown 合包）。DOCX 复用已有 ZIP 读取，未引入 mammoth。共享 files 分块为 93.55 kB，不能全部计作导入增量。

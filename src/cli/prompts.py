@@ -10,6 +10,7 @@ Prompt 模板（与前端共享 src/services/prompts/config/v{2,3}-prompts.yaml�
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -261,9 +262,14 @@ class PromptTemplates:
         out = _RICH_GUIDE_PLACEHOLDER.sub(lambda _m: guide, template)
         return _RICH_GUIDE_BRIEF_PLACEHOLDER.sub(lambda _m: brief, out)
 
+    def chapter_digest(self, book_type: str, language: str) -> str:
+        """只比较本书生效的章节模板、展开的指南和系统语言指令，正文由断点旧键覆盖。"""
+        template = self.build_chapter_prompt("{{title}}", "{{content}}", book_type)
+        data = _json([get_language_instruction(language), template.replace("\r\n", "\n")])
+        return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
     def build_chapter_prompt(self, title: str, content: str, book_type: str, hint: Optional[str] = None) -> str:
-        template = self.get_prompt("chapterSummary", book_type)
-        template = self.expand_rich_guide(template)
+        template = self.expand_rich_guide(self.get_prompt("chapterSummary", book_type))
         if hint:
             # 定向重写：上一次输出的问题说明追加在模板之后（与前端 aiService.summarizeChapter 同一文案）
             template = f"{template}\n\n{SHARED_STRINGS['rewriteHeader']}\n{hint}"

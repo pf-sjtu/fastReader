@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import i18n from '../src/i18n'
-import { mount, click, findButton, flush, typeInto, waitFor, stubDomForRadix, selectOption, type Mounted } from './uiTestUtils'
+import { mount, click, findButton, flush, pressKey, typeInto, waitFor, stubDomForRadix, selectOption, type Mounted } from './uiTestUtils'
 
 // 边界 mock：AI 网络调用、章节解析
 const { testConnection, previewChapters, toastFn } = vi.hoisted(() => ({
@@ -28,6 +28,8 @@ vi.mock('../src/services/chapterPreviewService', () => ({ chapterPreviewService:
 vi.mock('sonner', () => ({ toast: toastFn }))
 
 import { ConfigDialog } from '../src/components/project/ConfigDialog'
+import { SettingsHost } from '../src/components/project/SettingsHost'
+import { openSettings, useSettingsStore } from '../src/stores/openSettings'
 import { RateLimitSection } from '../src/components/project/config/RateLimitSection'
 import { ProcessingSection } from '../src/components/project/config/ProcessingSection'
 import { ChapterSection } from '../src/components/project/config/ChapterSection'
@@ -361,6 +363,48 @@ describe('ActiveModelSelect', () => {
 })
 
 describe('ConfigDialog 组合', () => {
+  afterEach(() => {
+    act(() => useSettingsStore.setState({ request: null }))
+  })
+
+  it('弹窗已开时按新请求切换页签，关闭后只归焦到最新入口', async () => {
+    const first = document.createElement('button')
+    const latest = document.createElement('button')
+    document.body.append(first, latest)
+    m = mount(<SettingsHost processing={false} file={null} />)
+    act(() => openSettings('webdav', first))
+    const activeTab = () => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent
+    await waitFor(() => expect(activeTab()).toBe(t('config.tabs.webdav')), 10000)
+    act(() => openSettings('processing', latest))
+    expect(activeTab()).toBe(t('config.tabs.processing'))
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
+    pressKey(findButton(t('config.tabs.webdav')), 'Enter')
+    expect(activeTab()).toBe(t('config.tabs.webdav'))
+    m.rerender(<SettingsHost processing={true} file={null} />)
+    expect(activeTab()).toBe(t('config.tabs.webdav'))
+    click(findButton('Close'))
+    await waitFor(() => expect(document.activeElement).toBe(latest))
+    expect(useSettingsStore.getState().request).toBeNull()
+  })
+
+  it('旧弹窗关闭尚未归焦时，同页签的新请求会重开且不会被旧回调清掉', async () => {
+    const first = document.createElement('button')
+    const latest = document.createElement('button')
+    document.body.append(first, latest)
+    m = mount(<SettingsHost processing={false} file={null} />)
+    act(() => openSettings('webdav', first))
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeTruthy(), 10000)
+    click(findButton('Close'))
+    expect(useSettingsStore.getState().request?.trigger).toBe(first)
+    act(() => openSettings('webdav', latest))
+    await flush()
+    expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeTruthy()
+    expect(useSettingsStore.getState().request?.trigger).toBe(latest)
+    click(findButton('Close'))
+    await waitFor(() => expect(document.activeElement).toBe(latest))
+    expect(useSettingsStore.getState().request).toBeNull()
+  })
+
   it('打开后各页签可见', async () => {
     previewChapters.mockResolvedValue([])
     m = mount(<ConfigDialog processing={false} file={null} />)

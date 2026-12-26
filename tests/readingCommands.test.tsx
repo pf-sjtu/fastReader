@@ -114,6 +114,7 @@ describe('useReadingCommands（快捷键 / 命令面板 / 续读）', () => {
       processing: props.processing ?? false,
       currentChapterId: props.current ?? 'c1',
       navigateChapter: nav,
+      showIndexedChapter: vi.fn(),
       expandChapter: expand,
       tabs,
       activeTab: 'graph',

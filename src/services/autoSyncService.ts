@@ -33,6 +33,7 @@ interface BookSummary {
   /** 生成这份结果的模型；有就写它，而不是同步那一刻的配置 */
   model?: string
   stepsFp?: BookStepsFp
+  stepModels?: Partial<Record<keyof BookStepsFp, string>>
   stopReason?: string
 }
 
@@ -67,7 +68,7 @@ export interface SyncFileInfo {
  * 必须使用全局 webdavService 单例：cloudCacheService 读写也走同一 client。
 
  */
-export type RunMetadata = Pick<ProcessResultInfo, 'pricing' | 'aiResponseInfo' | 'readingPurpose' | 'extractionVersion'
+export type RunMetadata = Pick<ProcessResultInfo, 'source' | 'pricing' | 'aiResponseInfo' | 'readingPurpose' | 'extractionVersion'
   | 'chapterDetectionMode' | 'epubTocDepth' | 'isPartial' | 'selectedChapterCount' | 'skippedChapters'>
 
 export class AutoSyncService {

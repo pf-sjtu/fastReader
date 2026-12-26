@@ -9,6 +9,7 @@ import {
   useRef,
   useState
 } from "react"
+import { useTranslation } from "react-i18next"
 import { useIsDarkMode } from "../useTheme"
 
 interface MindElixirReactProps {
@@ -30,6 +31,7 @@ const LAZY_ROOT_MARGIN = "200px"
 
 const MindElixirReact = forwardRef<MindElixirReactRef, MindElixirReactProps>(
   ({ data, options, plugins, initScale, className, fitPage }, ref) => {
+    const { t } = useTranslation()
     const mindmapEl = useRef<HTMLDivElement>(null)
     const meInstance = useRef<MindElixirInstance | null>(null)
     const isDark = useIsDarkMode()
@@ -134,6 +136,8 @@ const MindElixirReact = forwardRef<MindElixirReactRef, MindElixirReactProps>(
     return (
       <div
         ref={mindmapEl}
+        role="region"
+        aria-label={`${t('statusBar.mode.mindmap')} · ${data.nodeData.topic}`}
         className={className}
       />
     )

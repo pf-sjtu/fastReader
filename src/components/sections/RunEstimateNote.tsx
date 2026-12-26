@@ -117,7 +117,7 @@ export function RunBudgetInput({ pricingKnown, draft, onChange }: {
     <div className="space-y-1 text-xs text-muted-foreground">
       <label className="flex flex-wrap items-center gap-2">
         {zh ? '本轮上限' : 'Run limit'} ({pricingKnown ? '¥' : 'tokens'})
-        <Input className="max-w-40" inputMode={pricingKnown ? 'decimal' : 'numeric'}
+        <Input id="run-limit" className="max-w-40 scroll-mb-24" inputMode={pricingKnown ? 'decimal' : 'numeric'}
           placeholder={zh ? '留空不限' : 'No limit'} aria-invalid={invalid}
           value={draft?.unit === unit ? draft.value : ''} onChange={e => onChange({ unit, value: e.target.value })} />
       </label>

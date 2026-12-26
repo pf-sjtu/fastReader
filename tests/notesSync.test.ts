@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   artifactDirOf,
+  artifactTarget,
   artifactPath,
   buildEnvelope,
   parseEnvelopeText,
@@ -124,7 +125,7 @@ const flushSync = () => vi.advanceTimersByTimeAsync(NOTES_SYNC_DEBOUNCE_MS + 1)
 
 // 整个文件共用一个假时钟：beforeEach 里要能「冲到」上个用例残留的防抖定时器
 beforeAll(() => {
-  vi.useFakeTimers()
+  vi.useFakeTimers({ now: NOW })
 })
 
 afterAll(() => {
@@ -136,6 +137,117 @@ beforeEach(async () => {
   await flushSync()
   useNotesStore.setState({ bookKey: null, notes: [], allNotes: [], editingId: null })
   notesDeps.now = () => NOW
+})
+
+describe('撤销笔记删除', () => {
+  const state = useNotesStore.getState
+  const original = note({ comment: '批注', block: 7, surface: 'source', prefix: '前文', suffix: '后文', color: 3 })
+  const setup = async () => {
+    const be = fakeBackend()
+    notesDeps.backend = be.backend
+    // 与生产 WebDAV 一样，每轮发送前重新读远端，断网时的读取失败不会被当成缺失。
+    const io = new class extends FakeIO {
+      async readVersion(path: string) {
+        const text = await this.read(path)
+        return text === null ? null : { text, etag: '"test"' }
+      }
+    }()
+    notesDeps.artifacts = createNotesArtifacts({ io, syncPath: '/sync', writeText: fakePlainWriter().write })
+    await state().bind(KEY)
+    state().add(original)
+    state().add(note({ id: 'b' }))
+    await flushSync()
+    return { be, io }
+  }
+
+  it.each(['已同步', '离线后重连', '切换书籍'])('%s后撤销只恢复第一条，原锚点与创建时间不变', async scenario => {
+    const { io, be } = await setup()
+    if (scenario === '离线后重连') io.throwOnRead = io.failWrite = true
+    const first = state().remove('a')!
+    state().remove('b')
+    await flushSync()
+    if (scenario === '已同步') {
+      const saved = await notesDeps.artifacts.load(BOOK_KEY)
+      expect(saved.status === 'ok' && saved.env.data.notes.every(n => n.deleted)).toBe(true)
+    }
+    if (scenario === '切换书籍') await state().bind('notes:另一本书|')
+    expect(await state().restoreDeleted(KEY, first, artifactTarget())).toBe(true)
+    if (scenario === '切换书籍') {
+      expect(state().bookKey).toBe('notes:另一本书|')
+      expect(state().notes).toEqual([])
+    }
+    if (scenario === '离线后重连') {
+      await flushSync()
+      io.throwOnRead = io.failWrite = false
+      window.dispatchEvent(new Event('online'))
+    }
+    await flushSync()
+    const restored = visibleNotes(savedFile(be.store, KEY).notes)
+    expect(restored).toEqual([{ ...original, updatedAt: first.updatedAt + 1 }])
+    const cloud = await notesDeps.artifacts.load(BOOK_KEY)
+    expect(cloud.status === 'ok' && visibleNotes(cloud.env.data.notes)).toEqual(restored)
+    expect(await state().restoreDeleted(KEY, first, artifactTarget())).toBe(false)
+  })
+
+  it.each(['已同步', '离线'])('撤销读云端时切回原书，bind 仍在读盘也不能漏掉未同步笔记（%s）', async mode => {
+    const { be } = await setup()
+    const first = state().remove('a')!
+    await flushSync()
+    const pending = note({ id: 'local-only', comment: '尚未同步' })
+    state().add(pending)
+    const load = notesDeps.artifacts.load
+    const remote = mode === '已同步' ? await load(BOOK_KEY) : { status: 'error' as const, error: 'offline' }
+    let resume!: (value: ArtifactLoad<NotesFile>) => void
+    notesDeps.artifacts.load = vi.fn(load).mockImplementationOnce(() => new Promise(resolve => { resume = resolve }))
+    const undo = state().restoreDeleted(KEY, first, artifactTarget())
+    await state().bind('notes:另一本书|')
+    const disk = savedFile(be.store, KEY)
+    let finish!: (value: NotesFile) => void
+    notesDeps.backend.load = vi.fn(be.backend.load).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const binding = state().bind(KEY)
+    expect(state().allNotes).toEqual([])
+    resume(remote)
+    try {
+      expect(await undo).toBe(true)
+      expect(savedFile(be.store, KEY).notes).toContainEqual(pending)
+      expect(state().notes).toContainEqual(pending)
+    } finally {
+      finish(disk)
+      await binding
+    }
+    await flushSync()
+    const synced = await load(BOOK_KEY)
+    expect(synced.status === 'ok' && synced.env.data.notes).toContainEqual(pending)
+  })
+
+  it('主库写入失败后跨书撤销保留只在待传队列的新笔记', async () => {
+    const { be } = await setup()
+    const first = state().remove('a')!
+    await flushSync()
+    const pending = note({ id: 'queue-only', comment: '主库写入失败' })
+    notesDeps.backend.save = vi.fn(be.backend.save).mockRejectedValueOnce(new Error('disk'))
+    state().add(pending)
+    await state().bind('notes:另一本书|')
+    expect(savedFile(be.store, KEY).notes).not.toContainEqual(pending)
+    expect(await state().restoreDeleted(KEY, first, artifactTarget())).toBe(true)
+    expect(state().notes).toEqual([])
+    await flushSync()
+    expect(savedFile(be.store, KEY).notes).toContainEqual(pending)
+    const synced = await notesDeps.artifacts.load(BOOK_KEY)
+    expect(synced.status === 'ok' && synced.env.data.notes).toContainEqual(pending)
+  })
+
+  it('另一设备已修改时保留其更新，旧删除凭据也不能撤销第二次删除', async () => {
+    await setup()
+    const first = state().remove('a')!
+    const newer = { ...original, comment: '新批注', updatedAt: first.updatedAt + 100 }
+    notesDeps.artifacts.load = async () => remoteOk(fileOf(KEY, [newer]))
+    expect(await state().restoreDeleted(KEY, first, artifactTarget())).toBe(false)
+    expect(state().notes.find(n => n.id === 'a')).toEqual(newer)
+    const second = state().remove('a')!
+    expect(await state().restoreDeleted(KEY, first, artifactTarget())).toBe(false)
+    expect(state().allNotes).toContainEqual(second)
+  })
 })
 
 describe('笔记清洗：v1 迁移与墓碑', () => {

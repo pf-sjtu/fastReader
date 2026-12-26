@@ -24,7 +24,8 @@ interface Props {
 export function PdfNoteLayer({ wrapRef, chapter, pageIndex, page }: Props) {
   const bound = useNotesStore((s) => !!s.bookKey)
   const notes = useNotesStore((s) => s.notes)
-  const pageText = useMemo(() => (page.pdfText ? buildPageText(textItemsOf(page.pdfText)).text : ''), [page.pdfText])
+  // 没绑定书时没有选区工具条，免去整页的逐字偏移计算。
+  const pageText = useMemo(() => (bound && page.pdfText ? buildPageText(textItemsOf(page.pdfText)).text : ''), [bound, page.pdfText])
   const mine = useMemo(
     () => visibleNotes(notes).filter((n) => isSourceNote(n) && n.chapterId === chapter.id && n.block === pageIndex),
     [notes, chapter.id, pageIndex]

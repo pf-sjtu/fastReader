@@ -1,9 +1,12 @@
+import { hasDigest } from '@/services/source/identity'
 import { CloudWriteDialog } from './components/CloudWriteDialog'
+import { ActionDialogs } from '@/components/ActionDialogs'
 import { lazy, Suspense } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ChevronUp, List, Eye } from 'lucide-react'
 import { Toaster } from '@/components/ui/sonner'
+import { SettingsHost } from '@/components/project/SettingsHost'
 import { scrollToTop } from '@/utils/index'
 import { ExtractionVersionDialog } from '@/components/sections/ExtractionVersionDialog'
 import { detectBookFormat } from '@/utils/file'
@@ -25,6 +28,9 @@ const WebDAVFileBrowser = lazy(() =>
 )
 const BatchQueuePanel = lazy(() =>
   import('@/components/project/BatchQueuePanel').then((m) => ({ default: m.BatchQueuePanel }))
+)
+const LocalDataWarning = lazy(() =>
+  import('@/components/localData/LocalDataWarning').then(m => ({ default: m.LocalDataWarning }))
 )
 const RunRecoveryEntry = lazy(() =>
   import('@/components/runRecovery/RunRecoveryEntry').then(m => ({ default: m.RunRecoveryEntry }))
@@ -90,6 +96,7 @@ function App() {
     ) : null
 
   const statusBarProps = {
+    processingStartedAt: book.processingStartedAt,
     currentView: (currentStepIndex === 1 ? 'config' : 'processing') as 'config' | 'processing',
     processing,
     progress,
@@ -100,7 +107,6 @@ function App() {
     onCancelProcessing: cancelProcessing,
     onRestartProcessing:
       file && extractedChapters && selectedChapters.size > 0 ? handleRestartProcessing : undefined,
-    onAbortToConfig: handleAbortToConfig,
     configSections: webdavConfig.enabled,
     configSection,
     onSelectConfigSection: setConfigSection,
@@ -121,12 +127,12 @@ function App() {
       configSection={configSection}
       onSelectConfigSection={setConfigSection}
       onToggleView={handleToggleView}
-      onAbortToConfig={handleAbortToConfig}
       className="shrink-0"
     />
   )
   const workspaceTopStatus = (
     <StatusProgress
+      processingStartedAt={book.processingStartedAt}
       currentView={statusBarProps.currentView}
       processing={processing}
       progress={progress}
@@ -148,6 +154,9 @@ function App() {
       )}
     >
       <Toaster />
+      <ActionDialogs />
+      <SettingsHost processing={book.processing} file={book.file} />
+      <Suspense fallback={null}><LocalDataWarning /></Suspense>
       {(hasOpenedWebDAVBrowser || isWebDAVBrowserOpen) && <ErrorBoundary section={t('errorBoundary.webdavBrowser')}>
         <Suspense fallback={<PanelSkeleton />}>
           <WebDAVFileBrowser
@@ -177,6 +186,17 @@ function App() {
           ) : null}
         </AppHeader>
         {!workspaceMode && statusBar}
+        {currentStepIndex === 2 && book.cloudCacheMetadata && !processing &&
+          (book.sourceState.status === 'unavailable' || !hasDigest(book.cloudCacheMetadata.source)) && (
+          <div role="status" className="flex min-w-0 flex-wrap items-center gap-2 text-warning t-note">
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+              {t(book.sourceState.status === 'unavailable' && book.sourceState.reason === 'source-mismatch' ? 'sourceState.reason.sourceMismatch' : 'cloudWrite.unverified')}
+              {book.cloudCacheMetadata.fileName && ' · ' + book.cloudCacheMetadata.fileName}
+            </span>
+            {book.sourceState.status === 'unavailable' && book.sourceState.reason !== 'no-source-path' &&
+              <Button variant="outline" size="sm" onClick={() => book.retrySource()}>{t('cloudWrite.retrySource')}</Button>}
+          </div>
+        )}
         {currentStepIndex === 1 && !processing && !openingPath && !autoOpening && !book.extractingChapters &&
           <Suspense fallback={null}><RunRecoveryEntry onResume={handleResume} /></Suspense>}
 
@@ -218,7 +238,7 @@ function App() {
           model={aiModel}
         />
         {currentStepIndex === 1 ? (
-          <ConfigStep
+          <main><ConfigStep
             book={book}
             webdavEnabled={webdavConfig.enabled}
             onOpenBook={handleOpenBook}
@@ -230,7 +250,7 @@ function App() {
             onStartProcessing={handleStartProcessing}
             onSetSelection={handleSetSelection}
             preview={desktopPreview}
-          />
+          /></main>
         ) : workspaceMode && bookSummary ? (
           // 结果步骤（总结模式）：阅读工作台
           <div className="min-h-0 flex-1">
@@ -260,7 +280,7 @@ function App() {
                   onChapterExpandChange={book.handleChapterExpandChange}
                   onReadChapter={handleReadChapter}
                   onDownloadAllMarkdown={downloadAllMarkdown}
-                  onRegenerateKeyCharts={book.regenerateKeyCharts}
+                  onRegenerateKeyCharts={() => book.regen.requestStep('charts')}
                   onCancelKeyCharts={book.cancelKeyCharts}
                   onRetryStep={book.regen.requestStep}
                   stepRunning={book.stepRunning}
@@ -276,7 +296,7 @@ function App() {
         ) : (
           // 结果步骤（导图模式 / 尚无结果）：经典布局
           <Suspense fallback={<PanelSkeleton />}>
-            <ClassicResults
+            <main><ClassicResults
               book={book}
               isMobile={isMobile}
               currentStepIndex={currentStepIndex}
@@ -287,7 +307,7 @@ function App() {
               onDownloadMindMap={downloadMindMap}
               onBackToConfig={() => setCurrentStepIndex(1)}
               preview={desktopPreview}
-            />
+            /></main>
           </Suspense>
         )}
 
@@ -308,8 +328,8 @@ function App() {
         <CloudWriteDialog />
         {/* 页脚：构建号（YYYYMMDD.bN，提交前自动 bump）；典故已在页头副标题里，这里不重复 */}
         {!workspaceMode && (
-          <footer className="pt-8 pb-2 text-center select-none">
-            <p className="text-xs leading-none text-muted-foreground/40 select-all tabular-nums tracking-wide" title="build version">
+          <footer className="pt-8 pb-2 text-center select-none [body:has([data-testid=run-decision-bar])_&]:pb-[calc(4rem+env(safe-area-inset-bottom))]">
+            <p className="text-xs leading-none text-muted-foreground select-all tabular-nums tracking-wide" title="build version">
               {BUILD_VERSION}
             </p>
           </footer>
@@ -319,7 +339,7 @@ function App() {
         {showBackToTop && !workspaceMode && (
           <Button
             onClick={scrollToTop}
-            className="fixed z-50 rounded-full w-12 h-12 shadow-lg hover:shadow-xl transition-all duration-300 bg-primary hover:bg-primary/90 text-primary-foreground right-[max(1.5rem,env(safe-area-inset-right))] bottom-[max(1.5rem,env(safe-area-inset-bottom))]"
+            className="fixed z-50 rounded-full w-12 h-12 shadow-lg hover:shadow-xl transition-all duration-300 bg-primary hover:bg-primary/90 text-primary-foreground right-[max(1.5rem,env(safe-area-inset-right))] bottom-[max(1.5rem,env(safe-area-inset-bottom))] [body:has([data-testid=run-decision-bar])_&]:bottom-[calc(5rem+env(safe-area-inset-bottom))]"
             size="icon"
             aria-label={t('common.backToTop')}
           >

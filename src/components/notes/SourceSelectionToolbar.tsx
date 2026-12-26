@@ -6,15 +6,12 @@ import { Button } from '@/components/ui/button'
 import { makeNote } from '@/notes/notes'
 import { useNotesStore } from '@/notes/notesStore'
 import { anchorSourceSelection, contextAt } from '@/notes/sourceNote'
-import { readLayerSelection } from '@/notes/pdfSelection'
-import { selectionContext } from '@/services/source/sourceMarks'
 import { dispatchOpenNotes } from '@/notes/sourceNoteEvents'
-import { readShadowSelection } from '@/notes/shadowSelection'
-import { placeCard } from '@/components/workspace/anchor'
-import { SelectionAskButtons, SELECTION_BUTTON_WIDTH } from '@/components/study/SelectionAskButtons'
-
-// 四个按钮：划线、批注、问 AI、解释（add-selection-ask）
-const BAR = { width: 4 * SELECTION_BUTTON_WIDTH + 8, height: 40 }
+import { readReaderSelection } from '@/notes/readerSelection'
+import { bindSelectionToolbar } from './selectionToolbarEvents'
+import { useAnchoredOverlay } from '@/components/workspace/useAnchoredOverlay'
+import type { AnchorRect } from '@/components/workspace/anchor'
+import { SelectionAskButtons } from '@/components/study/SelectionAskButtons'
 
 interface Props {
   /** EPUB 原文内容所在的 Shadow DOM 宿主 */
@@ -39,59 +36,27 @@ export function SourceSelectionToolbar({ hostRef, ready, chapter, pdf }: Props) 
   const pdfMode = !!pdf
   const { t } = useTranslation()
   const add = useNotesStore((s) => s.add)
-  const [pending, setPending] = useState<{ text: string; ctx: { prefix: string; suffix: string } | null; left: number; top: number } | null>(null)
+  const [pending, setPending] = useState<{ chapterId: string; text: string; ctx: { prefix: string; suffix: string } | null; anchor: AnchorRect } | null>(null)
   const warned = useRef(false)
 
   useEffect(() => {
+    setPending(null)
     const host = hostRef.current
     if (!host || !ready) return
-    let timer = 0
     const refresh = () => {
-      window.clearTimeout(timer)
-      // mouseup 时选区还可能在变：等它落定。shadowRoot 在这里才取：内容 effect 可能晚于本 effect 才 attach
-      timer = window.setTimeout(() => {
-        if (pdfMode) {
-          // PDF：文本层在普通 DOM 里。没有文本层的页（图片页）根本没有该元素，也就不会出工具条
-          const layer = host.querySelector<HTMLElement>('[data-pdf-text-layer]')
-          const s = layer && readLayerSelection(layer)
-          if (!layer || !s) return setPending(null)
-          const pos = placeCard(s.rect, BAR, { width: window.innerWidth, height: window.innerHeight })
-          const ctx = selectionContext(layer, s.ends)
-          setPending({ text: s.text, ctx: ctx ? { prefix: ctx.prefix, suffix: ctx.suffix } : null, left: pos.left, top: pos.top })
-          return
+      const s = readReaderSelection({ origin: 'source', host, chapterId: chapter.id, pdf: pdfMode })
+      if (s === 'unsupported') {
+        if (!warned.current) {
+          warned.current = true
+          toast.info(t('notes.source.unsupported'))
         }
-        const root = host.shadowRoot
-        if (!root) return setPending(null)
-        const s = readShadowSelection(root)
-        if (s === 'unsupported') {
-          if (!warned.current) {
-            warned.current = true
-            toast.info(t('notes.source.unsupported'))
-          }
-          return setPending(null)
-        }
-        if (!s) return setPending(null)
-        const pos = placeCard(s.rect, BAR, { width: window.innerWidth, height: window.innerHeight })
-        // 用实际选区端点取前后文：同一句出现多次时靠它区分是第几处
-        const ctx = selectionContext(root, s.ends)
-        setPending({ text: ctx?.text ?? s.text, ctx: ctx ? { prefix: ctx.prefix, suffix: ctx.suffix } : null, left: pos.left, top: pos.top })
-      }, 0)
+        return setPending(null)
+      }
+      if (!s || s.origin !== 'source') return setPending(null)
+      setPending({ chapterId: s.chapterId, text: s.text, ctx: s.ctx, anchor: s.rect })
     }
-    const hide = () => setPending(null)
-    host.addEventListener('mouseup', refresh)
-    host.addEventListener('keyup', refresh)
-    host.addEventListener('touchend', refresh)
-    host.addEventListener('mousedown', hide)
-    window.addEventListener('scroll', hide, true)
-    return () => {
-      window.clearTimeout(timer)
-      host.removeEventListener('mouseup', refresh)
-      host.removeEventListener('keyup', refresh)
-      host.removeEventListener('touchend', refresh)
-      host.removeEventListener('mousedown', hide)
-      window.removeEventListener('scroll', hide, true)
-    }
-  }, [hostRef, ready, t, pdfMode])
+    return bindSelectionToolbar(host, refresh, () => setPending(null))
+  }, [hostRef, ready, t, pdfMode, chapter.id, pdf?.pageIndex])
 
   const commit = useCallback(
     (withComment: boolean) => {
@@ -123,13 +88,15 @@ export function SourceSelectionToolbar({ hostRef, ready, chapter, pdf }: Props) 
     [pending, chapter, add, t, pdf]
   )
 
-  if (!pending) return null
+  const toolbar = useAnchoredOverlay(pending?.anchor)
+  if (!pending || pending.chapterId !== chapter.id) return null
   return (
     <div
       role="toolbar"
       aria-label={t('notes.toolbar')}
-      className="fixed z-50 flex gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
-      style={{ left: pending.left, top: pending.top }}
+      className="fixed z-50 flex w-max flex-wrap gap-1 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+      ref={toolbar}
+      data-slot="selection-toolbar"
       // 点按钮不能让选区丢失
       onPointerDown={(e) => e.preventDefault()}
       onMouseDown={(e) => e.preventDefault()}

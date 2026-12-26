@@ -178,6 +178,8 @@ class TestMainStartup:
             assert main_mod.main() == 0
             bp.return_value.run.return_value = BatchResult(total=1, failed=1)
             assert main_mod.main() == 1
+            bp.return_value.run.return_value = BatchResult(total=1, failed=1, interrupted=True)
+            assert main_mod.main() == 130
             bp.return_value.run.side_effect = KeyboardInterrupt
             assert main_mod.main() == 130
             bp.return_value.run.side_effect = RuntimeError("x")

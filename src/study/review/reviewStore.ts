@@ -2,6 +2,8 @@ import { create } from 'zustand'
 import { createStore, get as idbGet, update } from 'idb-keyval'
 import { artifactTarget, buildEnvelope, loadArtifactResult, syncContextFor, writeArtifact, type ArtifactLoad, type SyncContext } from '@/services/artifacts'
 import { createArtifactOutbox } from '@/services/artifacts/outbox'
+import { protectEdit } from '@/services/localData/status'
+import { readPendingReview } from '@/services/localData/pending'
 import { syncLibraryReviewSummary } from '@/services/library/libraryStore'
 import type { ReviewSummary } from '@/services/library/types'
 import { splitBookKey } from '@/notes/notesStore'
@@ -17,6 +19,7 @@ export const REVIEW_SYNC_DEBOUNCE_MS = 3000
 type SyncStatus = 'idle' | 'pending' | 'synced' | 'offline' | 'newer'
 
 interface ReviewState {
+  scope?: string
   bookKey: string | null
   /** null 表示未开启；空数组仍是已开启的复习记录。 */
   cards: ReviewCard[] | null
@@ -38,7 +41,7 @@ interface ReviewDependencies {
   target?(): string
 }
 
-const scopedStorageKey = (scope: string | undefined, key: string) => (scope ? `${scope}::${key}` : key)
+export const scopedStorageKey = (scope: string | undefined, key: string) => (scope ? `${scope}::${key}` : key)
 
 let db: ReturnType<typeof createStore> | undefined
 const idb = () => (db ??= createStore('juhua-review', 'books'))
@@ -147,8 +150,9 @@ export function createReviewStore(deps: ReviewDependencies = production) {
       if (!bookKey) return
       const scope = boundScope
       set({ cards, sync: sync === 'newer' ? sync : 'pending' })
-      void persist(scope, bookKey, cards)
-      if (deps.target?.() === scope) outbox.enqueue(bookKey, cards)
+      protectEdit({ kind: 'review', key: bookKey, target: scope ?? '', value: cards },
+        () => deps.save(scopedStorageKey(scope, bookKey), { cards }),
+        deps.target?.() === scope ? id => outbox.enqueue(bookKey, cards, id) : undefined)
     }
 
     const editDue = (id: string, edit: (card: ReviewCard, now: number) => ReviewCard, filter: (card: ReviewCard) => boolean) => {
@@ -172,12 +176,16 @@ export function createReviewStore(deps: ReviewDependencies = production) {
         if (get().bookKey === bookKey && boundScope === target) return
         const token = ++binding
         boundScope = target
-        set({ bookKey, cards: null, loading: !!bookKey, sync: 'idle' })
+        set({ bookKey, scope: target, cards: null, loading: !!bookKey, sync: 'idle' })
         if (!bookKey) return
         outbox.schedule()
         const saved = await readLocal(target, bookKey)
+        const previous = saved?.cards ?? null
+        const localCards = deps === production && target !== undefined
+          ? await readPendingReview(bookKey, previous, target) : previous
         if (token !== binding) return
-        if (saved) set({ cards: merge(saved.cards, [], deps.now()) })
+        if (target !== deps.target?.()) return set({ loading: false, sync: 'offline' })
+        if (localCards) set({ cards: merge(localCards, [], deps.now()) })
         const ctx = deps.context(bookKey)
         if (!ctx) {
           set({ loading: false, sync: 'offline' })

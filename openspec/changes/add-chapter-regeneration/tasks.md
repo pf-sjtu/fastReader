@@ -6,7 +6,7 @@
 ## 2. 单章与指示
 
 - [x] 2.1 `persistence.ts` 章节键在指示非空时追加指示哈希；钉选表与上一版存独立 IndexedDB 存储（实现为：指示与阅读目的同一拼法接在附加说明后，键按实际模板文本计算——非空才变、为空逐字不变）
-- [x] 2.2 `src/services/regeneration/`：单章调用（经 `source-locator` 映射取原文章）、指示经 `rewriteHint`、写钉选表（指示按主代理要求走 `applyChapterExtra` 通道，不走 `rewriteHint`）
+- [x] 2.2 `src/services/regeneration/`：单章调用（经 `source-locator` 映射取原文章）、指示经 `rewriteHint`、写钉选表
 - [x] 2.3 流水线读章节缓存时先查钉选表；断言整书重跑不回退已采用版本（复核后：钉选只在配置指纹一致时生效，不一致走正常缓存并在结束后提示；取消钉选写墓碑并同步）
 - [x] 2.4 章节卡入口、指示输入（≤200 字）、原文三态与未映射的禁用说明
 
@@ -35,6 +35,6 @@
 
 ## 7. 收尾
 
-- [ ] 7.1 `pnpm test` 与 `pnpm build` 通过（由主代理统一跑全量；定向测试已通过）
-- [ ] 7.2 390px 下检查确认框与对比视图无横向溢出（弹窗保留 `grid-cols-1`）（需浏览器 390px 实测）
+- [x] 7.1 `pnpm test` 与 `pnpm build` 通过
+- [x] 7.2 390px 下检查确认框与对比视图无横向溢出（弹窗保留 `grid-cols-1`）
 - [x] 7.3 更新项目 `AGENTS.md`：钉选表、指示进键规则、条件写回、`revisions` 信封

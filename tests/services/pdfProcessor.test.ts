@@ -21,6 +21,7 @@ vi.mock('../../src/lib/logger', () => ({
 }))
 
 import { PdfProcessor, PDF_PAGES_PER_GROUP } from '../../src/services/pdfProcessor'
+import { extractTextFromItems } from '../../src/services/pdf/pageContent'
 
 describe('PdfProcessor', () => {
   beforeEach(() => {
@@ -86,12 +87,7 @@ describe('PdfProcessor', () => {
   })
 
   it('文本提取应安全忽略非法 text items', () => {
-    const processor = new PdfProcessor()
-
-    const processorWithInternals = processor as unknown as {
-      extractTextFromItems: (items: unknown[]) => string
-    }
-    const text = processorWithInternals.extractTextFromItems([
+    const text = extractTextFromItems([
       { str: 'Hello' },
       { str: 123 },
       null,
@@ -384,9 +380,9 @@ describe('PdfProcessor 章节识别', () => {
     const chapters = await new PdfProcessor().extractChapters(
       new File(['x'], 'a.pdf'), true, true, 0, 'numbered', 'smart', 1, pdfMock as never
     )
-    expect(chapters.map((c) => c.startPage)).toEqual([2, 4])
+    expect(chapters.map((c) => [c.startPage, c.endPage])).toEqual([[2, 3], [4, 4]])
     expect(chapters[0].title.startsWith('第一章')).toBe(true)
-    expect(chapters[0].content).toContain(body)
+    expect(chapters[0].content).toBe(`第一章 开始\n${body}\n\n${body}`)
   })
 
   it('目录：命名目标、页码目标、嵌套层级、跳过非正文章节', async () => {
@@ -412,17 +408,41 @@ describe('PdfProcessor 章节识别', () => {
     expect(pdfMock.getDestination).toHaveBeenCalledWith('named-a')
   })
 
-  it('getChapterPages 逐页获取文本；无页码返回空', async () => {
-    const pdfDoc = { getPage: vi.fn().mockResolvedValue(page('页文本')) }
-    const processor = new PdfProcessor()
-    const pages = await processor.getChapterPages(pdfDoc as never, { id: '1', title: 't', content: '', startPage: 1, endPage: 2 })
-    expect(pages).toHaveLength(2)
-    expect(pages[0].textContent).toBe('页文本')
-    await expect(processor.getChapterPages(pdfDoc as never, { id: '1', title: 't', content: '' })).resolves.toEqual([])
+  it('取消在途 pdf.js 渲染立即释放位图，渲染结束时清理页面', async () => {
+    const controller = new AbortController()
+    const p = page('页文本')
+    const started = Promise.withResolvers<HTMLCanvasElement>()
+    const task = Promise.withResolvers<void>()
+    const cancel = vi.fn(() => task.reject(controller.signal.reason))
+    p.render.mockImplementation(({ canvas }) => {
+      started.resolve(canvas)
+      return { promise: task.promise, cancel }
+    })
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as CanvasRenderingContext2D)
+    try {
+      const result = new PdfProcessor().getPageContent({ getPage: async () => p } as never, 1, controller.signal)
+      const canvas = await started.promise
+      expect(canvas.width).toBe(10)
+      controller.abort()
+      expect(cancel).toHaveBeenCalledTimes(1)
+      expect([canvas.width, canvas.height]).toEqual([0, 0])
+      await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+      expect(p.cleanup).toHaveBeenCalledTimes(1)
+    } finally {
+      context.mockRestore()
+    }
+  })
 
+  it('只请求指定页，保留文本层所需信息，失败不伪装为空白页', async () => {
+    const processor = new PdfProcessor()
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as CanvasRenderingContext2D)
+    const pdfDoc = { getPage: vi.fn() }
     // 文本层用：保留页面对象 / 文本内容 / viewport，提取出的正文字符串不变（章节缓存键不受影响）
     const p = page('页文本')
-    const one = await processor.getPageContent({ getPage: vi.fn().mockResolvedValue(p) } as never, 1)
+    pdfDoc.getPage.mockResolvedValueOnce(p)
+    const one = await processor.getPageContent(pdfDoc as never, 90)
+    context.mockRestore()
+    expect(pdfDoc.getPage).toHaveBeenCalledExactlyOnceWith(90)
     expect(one.textContent).toBe('页文本')
     expect(one.pdfPage).toBe(p)
     expect(one.pdfText).toEqual({ items: [{ str: '页文本' }] })
@@ -430,6 +450,6 @@ describe('PdfProcessor 章节识别', () => {
     expect(one.viewport).toBeTruthy()
 
     pdfDoc.getPage.mockRejectedValueOnce(new Error('bad'))
-    await expect(processor.getPageContent(pdfDoc as never, 9)).resolves.toEqual({ textContent: '' })
+    await expect(processor.getPageContent(pdfDoc as never, 9)).rejects.toThrow('bad')
   })
 })

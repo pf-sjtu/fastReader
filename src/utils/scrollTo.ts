@@ -5,6 +5,10 @@
  * 未登记时回退到选择器，保持旧布局行为不变。
  */
 
+export function scrollBehavior(): ScrollBehavior {
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+}
+
 export const DEFAULT_SCROLL_SELECTOR = '.scroll-container'
 export const CHAPTER_SUMMARY_ID_PREFIX = 'chapter-summary-'
 
@@ -34,7 +38,7 @@ export interface ScrollToChapterOptions {
 /** 滚动一次：把章节卡上沿对齐到容器上沿（留 offset） */
 export function scrollContainerToChapter(
   chapterId: string,
-  { container, offset = 80, idPrefix = CHAPTER_SUMMARY_ID_PREFIX, behavior = 'smooth' }: ScrollToChapterOptions = {}
+  { container, offset = 80, idPrefix = CHAPTER_SUMMARY_ID_PREFIX, behavior = scrollBehavior() }: ScrollToChapterOptions = {}
 ): boolean {
   const element = document.getElementById(`${idPrefix}${chapterId}`)
   if (!element) return false
@@ -81,13 +85,13 @@ export function scrollInsideChapter(chapterId: string, px: number, { container, 
 }
 
 export function scrollContainerToTop(container?: HTMLElement | null) {
-  resolveScrollContainer(container)?.scrollTo({ top: 0, behavior: 'smooth' })
+  resolveScrollContainer(container)?.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 
 /** 把任意元素滚到容器上沿下方 offset 处（实体标注这类没有固定 id 的目标） */
 export function scrollContainerToElement(
   el: HTMLElement,
-  { container, offset = 120, behavior = 'smooth' }: { container?: HTMLElement | null; offset?: number; behavior?: ScrollBehavior } = {}
+  { container, offset = 120, behavior = scrollBehavior() }: { container?: HTMLElement | null; offset?: number; behavior?: ScrollBehavior } = {}
 ): void {
   const box = resolveScrollContainer(container)
   if (!box) {

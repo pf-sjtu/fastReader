@@ -1,6 +1,6 @@
 ## 1. 实测与夹具
 
-- [ ] 1.1 在真实 WebDAV 上量：已精读书数、`-完整摘要.md` / `.meta.json` / `notes.json.gz` 的平均体积、单请求耗时、列表项是否带强 ETag；回填 proposal 的估算（本轮仅授权离线夹具验证）
+- [x] 1.1 在真实 WebDAV 上量：已精读书数、`-完整摘要.md` / `.meta.json` / `notes.json.gz` 的平均体积、单请求耗时、列表项是否带强 ETag；回填 proposal 的估算。实测范围与缺样项见提案。
 - [x] 1.2 脚本生成合成书库夹具（`tests/fixtures/cross-book-search/`：书数可配，默认 646 本、平均 80KB 总结、含旁路实体与笔记，含改名书与墓碑），不使用真书
 - [x] 1.3 复用书内检索匹配夹具 `tests/fixtures/in-book-search/match-cases.json`，另验证实体别名与同章跨段匹配
 

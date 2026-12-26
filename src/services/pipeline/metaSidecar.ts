@@ -36,6 +36,7 @@ export interface MetaSidecar {
   chapters: MetaSidecarEntry[]
   /** 书级产物生成时的章节总结指纹（可选；缺失 = 不判过期） */
   steps?: BookStepsFp
+  stepModels?: Partial<Record<keyof BookStepsFp, string>>
 }
 
 type SidecarChapter = Pick<Chapter, 'title'> &
@@ -55,7 +56,7 @@ function sourceOf(c: SidecarChapter): SourceRef | undefined {
  * 序号与章节总数按「写入云端 MD 的章」计——与 `formatUnifiedMarkdown` 同一过滤（包括未处理和安全的失败占位），
  * 否则中间有一章失败时后面的序号整体错位，source 会以最高可信的哈希级指到错的原文章
  */
-export function buildMetaSidecar(chapters: ReadonlyArray<SidecarChapter>, steps?: BookStepsFp): MetaSidecar | null {
+export function buildMetaSidecar(chapters: ReadonlyArray<SidecarChapter>, steps?: BookStepsFp, stepModels?: MetaSidecar['stepModels']): MetaSidecar | null {
   const written = chapters.filter((c) => writtenChapter(c.summary))
   const entries = written.flatMap((c, index): MetaSidecarEntry[] => {
     const source = sourceOf(c)
@@ -68,8 +69,8 @@ export function buildMetaSidecar(chapters: ReadonlyArray<SidecarChapter>, steps?
       ...(c.provenance ? { provenance: c.provenance } : {}),
     }]
   })
-  if (!entries.length && !steps) return null
-  return { version: META_SIDECAR_VERSION, count: written.length, chapters: entries, ...(steps ? { steps } : {}) }
+  if (!entries.length && !steps && !stepModels) return null
+  return { version: META_SIDECAR_VERSION, count: written.length, chapters: entries, ...(steps ? { steps } : {}), ...(stepModels ? { stepModels } : {}) }
 }
 
 /** 旁路里的来源：模型与时间必须合法，其余宽容 */
@@ -114,7 +115,12 @@ export function parseMetaSidecar(text: string | null | undefined): MetaSidecar |
         : []
     })
     const steps = coerceStepsFp(raw.steps)
-    return { version: META_SIDECAR_VERSION, count: Number.isInteger(raw.count) ? (raw.count as number) : -1, chapters, ...(steps ? { steps } : {}) }
+    const stepModels: NonNullable<MetaSidecar['stepModels']> = {}
+    for (const key of ['connections', 'overall', 'charts'] as const) {
+      const model = raw.stepModels?.[key]
+      if (typeof model === 'string' && model.trim()) stepModels[key] = model
+    }
+    return { version: META_SIDECAR_VERSION, count: Number.isInteger(raw.count) ? (raw.count as number) : -1, chapters, ...(steps ? { steps } : {}), ...(Object.keys(stepModels).length ? { stepModels } : {}) }
   } catch {
     return null
   }

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { nextOccurrence, type EntityLinking } from '@/charts/linking/entityLinking'
 import { useReadingFocusStore } from '@/stores/readingFocus'
 import {
+  scrollBehavior,
   flashElement,
   scrollContainerToChapter,
   scrollContainerToElement,
@@ -123,7 +124,7 @@ export function useArtifactNavigation({ linking, bodyEl, currentChapterId, navig
   const back = useCallback(() => {
     const prev = history.current.pop()
     setHistoryLen(history.current.length)
-    if (prev && bodyEl) bodyEl.scrollTo({ top: prev.scrollTop, behavior: 'smooth' })
+    if (prev && bodyEl) bodyEl.scrollTo({ top: prev.scrollTop, behavior: scrollBehavior() })
   }, [bodyEl])
 
   const flash = useCallback((el: Element) => {

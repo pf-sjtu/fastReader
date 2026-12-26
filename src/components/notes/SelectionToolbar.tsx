@@ -4,18 +4,16 @@ import { Highlighter, MessageSquarePlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { makeNote } from '@/notes/notes'
 import { useNotesStore } from '@/notes/notesStore'
-import { placeCard } from '@/components/workspace/anchor'
-import { SelectionAskButtons, SELECTION_BUTTON_WIDTH } from '@/components/study/SelectionAskButtons'
-
-const CARD_PREFIX = 'chapter-summary-'
-// 四个按钮：划线、批注、问 AI、解释（宽度按按钮数估算，placeCard 据此把整条夹在视口内）
-const BAR = { width: 4 * SELECTION_BUTTON_WIDTH + 8, height: 40 }
+import { useAnchoredOverlay } from '@/components/workspace/useAnchoredOverlay'
+import type { AnchorRect } from '@/components/workspace/anchor'
+import { SelectionAskButtons } from '@/components/study/SelectionAskButtons'
+import { readReaderSelection } from '@/notes/readerSelection'
+import { bindSelectionToolbar } from './selectionToolbarEvents'
 
 interface Pending {
   text: string
   chapterId: string
-  left: number
-  top: number
+  anchor: AnchorRect
 }
 
 interface Props {
@@ -26,22 +24,6 @@ interface Props {
   onOpenNotes: () => void
 }
 
-/** 读当前选区：必须落在某一章的摘要卡片内；返回选中文字、所在章节与屏幕位置 */
-function readSelection(bodyEl: HTMLElement): Pending | null {
-  const sel = window.getSelection()
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null
-  const range = sel.getRangeAt(0)
-  const anchorEl = range.commonAncestorContainer instanceof Element ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement
-  if (!anchorEl || !bodyEl.contains(anchorEl)) return null
-  const card = anchorEl.closest(`[id^="${CARD_PREFIX}"]`)
-  if (!card) return null
-  const text = sel.toString().replace(/\s+/g, ' ').trim()
-  if (!text) return null
-  const r = range.getBoundingClientRect()
-  const pos = placeCard({ x: r.x, y: r.y, width: r.width, height: r.height }, BAR, { width: window.innerWidth, height: window.innerHeight })
-  return { text, chapterId: card.id.slice(CARD_PREFIX.length), left: pos.left, top: pos.top }
-}
-
 /** 选中正文后浮出的「划线 / 批注」小工具条 */
 export function SelectionToolbar({ bodyEl, chapters, onOpenNotes }: Props) {
   const { t } = useTranslation()
@@ -50,25 +32,12 @@ export function SelectionToolbar({ bodyEl, chapters, onOpenNotes }: Props) {
 
   useEffect(() => {
     if (!bodyEl) return
-    const refresh = () => setPending(readSelection(bodyEl))
-    // mouseup / keyup / touchend 之后选区才稳定
-    const onUp = () => window.setTimeout(refresh, 0)
-    const clear = () => setPending(null)
-    const onSelectionChange = () => {
-      if (window.getSelection()?.isCollapsed) clear()
+    const refresh = () => {
+      const hit = readReaderSelection({ origin: 'summary', host: bodyEl })
+      if (!hit || hit === 'unsupported') return setPending(null)
+      setPending({ text: hit.text, chapterId: hit.chapterId, anchor: hit.rect })
     }
-    bodyEl.addEventListener('mouseup', onUp)
-    bodyEl.addEventListener('keyup', onUp)
-    bodyEl.addEventListener('touchend', onUp)
-    bodyEl.addEventListener('scroll', clear, { passive: true })
-    document.addEventListener('selectionchange', onSelectionChange)
-    return () => {
-      bodyEl.removeEventListener('mouseup', onUp)
-      bodyEl.removeEventListener('keyup', onUp)
-      bodyEl.removeEventListener('touchend', onUp)
-      bodyEl.removeEventListener('scroll', clear)
-      document.removeEventListener('selectionchange', onSelectionChange)
-    }
+    return bindSelectionToolbar(bodyEl, refresh, () => setPending(null))
   }, [bodyEl])
 
   const commit = useCallback(
@@ -92,13 +61,15 @@ export function SelectionToolbar({ bodyEl, chapters, onOpenNotes }: Props) {
     [pending, chapters, add, onOpenNotes]
   )
 
+  const toolbar = useAnchoredOverlay(pending?.anchor)
   if (!pending) return null
   return (
     <div
       role="toolbar"
       aria-label={t('notes.toolbar')}
-      className="fixed z-50 flex gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
-      style={{ left: pending.left, top: pending.top }}
+      className="fixed z-50 flex w-max flex-wrap gap-1 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+      ref={toolbar}
+      data-slot="selection-toolbar"
       // 点按钮不能让选区丢失（同时拦截 pointerdown 兼容触摸/移动端）
       onMouseDown={(e) => e.preventDefault()}
       onPointerDown={(e) => e.preventDefault()}

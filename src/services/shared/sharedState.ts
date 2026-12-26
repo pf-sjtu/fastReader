@@ -18,6 +18,8 @@ interface SectionBinding<T = unknown> {
   getData: () => T
   /** 把服务端数据写进 store（hydrate / 冲突合并后用） */
   setData: (data: T) => void
+  /** 仅首次加载成功且服务端没有该分区时调用，读取失败和轮询不触发。 */
+  onMissing?: () => void
   /** 防抖毫秒；0 表示只允许显式 flush（如批量队列） */
   debounceMs: number
   /** 写入成功后回调（如清掉内存里的待提交明文密钥） */
@@ -214,10 +216,7 @@ async function resolveConflict(
   }
 }
 
-export interface LoadResult {
-  initialized: boolean
-}
-
+export interface LoadResult { initialized: boolean }
 /** 拉全量并写入所有已绑定的 store */
 export async function loadAll(): Promise<LoadResult> {
   useSyncStatusStore.getState().setStatus('loading')
@@ -233,6 +232,7 @@ export async function loadAll(): Promise<LoadResult> {
       binding?.setData(snapshot.data)
     } else {
       revs.set(section, 0)
+      if (state.missing?.includes(section)) binding?.onMissing?.()
       remoteBase.set(section, binding?.getData() ?? {})
     }
   }

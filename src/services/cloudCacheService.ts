@@ -31,6 +31,7 @@ export interface CloudCacheFile {
  */
 export interface CacheReadResult {
   success: boolean
+  status?: number
   content?: string
   /** 同名 .json 原文（若存在） */
   chartsJson?: string | null
@@ -215,7 +216,7 @@ export class CloudCacheService {
       logger.debug(`[CloudCache] 读取缓存: ${cachePath}`)
 
       // 串行：先 MD 后 JSON（WebDAV 代理用共享 header 传路径，并发会竞态）
-      const downloadResult = await this.webdavService.getFileContents(cachePath, 'text')
+      const downloadResult = await this.webdavService.getFileContents(cachePath, 'text', { versioned: true })
       const chartsResult = await this.readChartsJson(fileName)
 
       logger.debug(
@@ -226,6 +227,7 @@ export class CloudCacheService {
       if (!downloadResult.success || !downloadResult.data) {
         return {
           success: false,
+          status: downloadResult.status,
           error: downloadResult.error || '下载缓存文件失败',
           chartsJson: chartsResult.content,
           chartsFileFound: chartsResult.found,

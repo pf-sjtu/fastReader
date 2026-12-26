@@ -9,6 +9,7 @@
  * 另外序列化体积超过 MAX_DOC_BYTES 的变更会被拒绝并提示，而不是等服务端 413 后丢掉。
  */
 import { create } from 'zustand'
+import { acknowledge, protectEdit } from '@/services/localData/status'
 import { markDirty, registerSection } from '../../services/shared/sharedState'
 import {
   addTagToBook,
@@ -44,6 +45,7 @@ export interface CollectionsState {
   deleteList: (listId: string) => CollectionsError | null
   addToList: (listId: string, bookId: string, title: string) => CollectionsError | null
   removeFromList: (listId: string, bookId: string) => CollectionsError | null
+  restoreListItem: (listId: string, bookId: string, item: { title: string; pos: number }) => CollectionsError | null
   moveInList: (listId: string, bookId: string, toIndex: number) => CollectionsError | null
   /** 一次性移除这些书的全部引用（清理失效引用） */
   purgeBooks: (bookIds: ReadonlySet<string>) => CollectionsError | null
@@ -73,21 +75,37 @@ function writePending(doc: CollectionsDoc | null): void {
 
 /** 变更序号：flush 读数据时记下，写成功后只有「期间没有新变更」才清待写槽 */
 let seq = 0
+let pendingId: string | undefined
+function stage(doc: CollectionsDoc) {
+  const version = ++seq
+  pendingId = protectEdit({ kind: 'collections', target: 'shared', key: COLLECTIONS_SECTION, value: doc }, async () => {
+    if (version === seq) localStorage.setItem(PENDING_KEY, JSON.stringify(doc))
+  })
+  useCollectionsStore.setState({ doc })
+  markDirty(COLLECTIONS_SECTION)
+}
+
+/** 恢复先确认待写副本已落盘，失败不更改页面和共享状态。 */
+export function restoreCollections(doc: CollectionsDoc) {
+  if (docBytes(doc) > MAX_DOC_BYTES || isReadOnlyData(doc)) throw new Error('标签与书单不可写')
+  localStorage.setItem(PENDING_KEY, JSON.stringify(doc))
+  seq++
+  if (pendingId) acknowledge(pendingId)
+  useCollectionsStore.setState({ doc })
+  markDirty(COLLECTIONS_SECTION)
+}
 let flushedSeq = -1
 /** 启动恢复只在首次拿到服务端数据时做一次；之后的 setData（resync / 冲突合并）已经带着本机改动合并过 */
 let restored = false
 const startupPending = readPending()
 
-export const useCollectionsStore = create<CollectionsState>()((set, get) => {
+export const useCollectionsStore = create<CollectionsState>()((_set, get) => {
   /** 应用一次变更：成功才落 store 并标脏；文档没变（引用相等）不写；过大的拒绝 */
   const apply = (r: Result): CollectionsError | null => {
     if (!r.ok) return r.error
     if (r.doc === get().doc) return null
     if (docBytes(r.doc) > MAX_DOC_BYTES) return 'too-large'
-    seq++
-    set({ doc: r.doc })
-    writePending(r.doc)
-    markDirty(COLLECTIONS_SECTION)
+    stage(r.doc)
     return null
   }
   return {
@@ -105,6 +123,12 @@ export const useCollectionsStore = create<CollectionsState>()((set, get) => {
     deleteList: (listId) => apply(deleteList(get().doc, listId)),
     addToList: (listId, bookId, title) => apply(addToList(get().doc, listId, bookId, title)),
     removeFromList: (listId, bookId) => apply(removeFromList(get().doc, listId, bookId)),
+    restoreListItem: (listId, bookId, item) => {
+      // 复用只读、重名和容量检查，原位置与标题一起写回。不回滚期间其他书的改动。
+      const result = addToList(get().doc, listId, bookId, item.title)
+      if (result.ok) result.doc.lists[listId].items[bookId] = item
+      return apply(result)
+    },
     moveInList: (listId, bookId, toIndex) => apply(moveInList(get().doc, listId, bookId, toIndex)),
     purgeBooks: (bookIds) => apply(removeBooks(get().doc, bookIds)),
   }
@@ -134,7 +158,10 @@ registerSection<CollectionsDoc>(COLLECTIONS_SECTION, {
   debounceMs: 800,
   // 写入成功：期间没有新变更才清待写槽（有新变更时槽里已是更新的那份，留着）
   afterFlush: () => {
-    if (flushedSeq === seq) writePending(null)
+    if (flushedSeq === seq) {
+      if (pendingId) acknowledge(pendingId)
+      writePending(null)
+    }
   },
   isReadOnlyData,
 })

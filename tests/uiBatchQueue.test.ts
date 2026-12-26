@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../src/i18n'
+import { useQuestions } from '@/services/cloudWrite/decision'
+import { startSummary } from '@/services/cloudWrite/io'
 
 // 只 mock 网络/引擎边界；store 用真实实现
 const { processItem, fetchStatus, engineStop, toastFn } = vi.hoisted(() => {
@@ -18,11 +20,16 @@ const { processItem, fetchStatus, engineStop, toastFn } = vi.hoisted(() => {
 })
 
 vi.mock('sonner', () => ({ toast: toastFn }))
+vi.mock('../src/services/cloudWrite/io', () => ({
+  startSummary: vi.fn(async () => ({ base: { status: 'missing' } })),
+  strong: (tag: string) => !!tag,
+  startMaps: async () => ({ base: { status: 'missing' } }),
+}))
 vi.mock('../src/services/batchProcessingEngine', () => ({
   batchProcessingEngine: { processItem, stop: engineStop },
 }))
 vi.mock('../src/services/cloudCacheService', () => ({
-  cloudCacheService: { fetchCacheFileNamesStatus: fetchStatus },
+  cloudCacheService: { fetchCacheFileNamesStatus: fetchStatus, getCacheFileName: (name: string) => name.replace(/\.epub$/, '-完整摘要.md') },
 }))
 
 import { restoreBatchQueue, useBatchQueueStore, type BatchProcessingConfig } from '../src/stores/batchQueueStore'
@@ -131,17 +138,41 @@ describe('批量队列执行（batchQueueRunner）', () => {
     expect(useBatchQueueStore.getState().isProcessing).toBe(false)
   })
 
-  it('已获取的缓存集合会复用并传给引擎；「已跳过」标为 skipped', async () => {
+  it('同一轮只列一次目录并传给引擎；「已跳过」标为 skipped', async () => {
     enqueue('a.epub')
     const names = new Set(['a-完整摘要.md'])
     processItem.mockResolvedValueOnce({ success: true, skipped: true, fileName: 'a.epub', error: '已跳过（已有缓存）' })
     useBatchQueueStore.getState().startProcessing()
 
-    await runBatchQueue({ current: names, sourceTarget: useBatchQueueStore.getState().queue[0].sourceTarget })
+    fetchStatus.mockResolvedValueOnce({ status: 'ok', names })
+    await runBatchQueue({ current: null })
 
-    expect(fetchStatus).not.toHaveBeenCalled()
+    expect(fetchStatus).toHaveBeenCalledOnce()
     expect(processItem.mock.calls[0][2]).toBe(names)
     expect(useBatchQueueStore.getState().queue[0].status).toBe('skipped')
+  })
+
+  it('同一目录第二轮重新列出新增的旧结果，确认前不启动处理', async () => {
+    const cache: CachedNamesRef = { current: null }
+    enqueue('a.epub')
+    processItem.mockResolvedValueOnce(ok('a.epub'))
+    useBatchQueueStore.getState().startProcessing()
+    await runBatchQueue(cache)
+    expect(cache.current?.size).toBe(0)
+    enqueue('b.epub')
+    fetchStatus.mockResolvedValueOnce({ status: 'ok', names: new Set(['b-完整摘要.md']) })
+    vi.mocked(startSummary).mockResolvedValueOnce({
+      path: '/b.md', io: { target: 'dav', read: vi.fn(), write: vi.fn() },
+      base: { status: 'ok', text: '<!--\nsource: WebDAV\nfileName: b.epub\nisPartial: true\n-->', etag: '"2"' },
+    })
+    useBatchQueueStore.getState().startProcessing()
+    const run = runBatchQueue(cache)
+    await vi.waitFor(() => expect(useQuestions.getState().queue[0]).toMatchObject({ kind: 'legacyBatch', detail: 'b.epub' }))
+    useQuestions.getState().queue[0].answer(false)
+    await run
+    expect(fetchStatus).toHaveBeenCalledTimes(2)
+    expect(processItem).toHaveBeenCalledOnce()
+    expect(useBatchQueueStore.getState().isPaused).toBe(true)
   })
 
   it('接管时缓存集合来自另一个目录，按本项目标重新查询', async () => {

@@ -1,6 +1,9 @@
 import { loadCloudResume, withCloudResume } from '../pipeline/cloudResume'
 import { webdavTargetKey } from '../webdavProxyUtils'
-import { startSummary } from '../cloudWrite/io'
+import { startMaps, startSummary, strong } from '../cloudWrite/io'
+import { batchDecision, SOURCE_CONFLICT, type LegacyApprovals } from './source'
+import { compareSource, sourceDigest } from '../source/identity'
+import type { PdfReadReport } from '../pdf/types'
 import { pendingResult, retryBatch } from '../cloudWrite/batch'
 import { asExtractionVersion } from '../extraction/version'
 import { parseMetadataFromContent } from '../metadataHeader'
@@ -20,7 +23,7 @@ import { bookContextFrom } from '../pipeline/bookContext'
 import { bookIdentity, canHash } from '../pipeline/cacheKeys'
 import { estimatePipelineRun } from '../runEstimate'
 import { BATCH_CONFIG_MISMATCH, captureRunConfig, compareBatchConfig, type RunConfig } from '../runConfig'
-import { calculateCost } from '../metadataFormatter'
+import { failedAttemptSpend } from './failedSpend'
 import { beginBookRunWith, endBookRun, recordUsageReport } from '../usage/recorder'
 import type { RunEstimateInput } from '../../stores/usage'
 import type { UsageReport } from '../../types/ai'
@@ -38,7 +41,6 @@ import {
   downloadBookData,
   phaseMessage,
   createBatchCache,
-  resolveBatchSkip,
   saveBatchMindMaps,
   saveBatchSummary,
 } from '../pipeline/batchItem'
@@ -48,20 +50,6 @@ const SUPPORTED_MODES: readonly string[] = ['summary', 'mindmap', 'combined-mind
 /** 批量书名：epub / pdf 保持原正则；其余（纯文本等）与单书同一规则：去掉任意扩展名 */
 const bookTitleOf = (fileName: string) =>
   /\.(epub|pdf)$/i.test(fileName) ? fileName.replace(/\.(epub|pdf)$/i, '') : plainBookTitle(fileName)
-
-/**
- * 失败尝试的花费：按服务商上报的真实输入 / 输出算价；只有总数的那部分不拆分、不计价（价格未知时金额记 0）。
- * 在失败分支里调用，自身绝不能抛：算价出错只记 token
- */
-function failedAttemptSpend(run: RunConfig, tokens: number, split: { input: number; output: number }): { rmb: number; tokens: number } {
-  try {
-    const model = run.aiConfig.model
-    if (!model) return { rmb: 0, tokens }
-    return { rmb: calculateCost(model, split.input, split.output, run.pricing).costRMB, tokens }
-  } catch {
-    return { rmb: 0, tokens }
-  }
-}
 
 export const BATCH_UNSUPPORTED_MODE_ERROR = '批量处理不支持该处理模式'
 
@@ -92,7 +80,7 @@ interface BatchItemControls {
   isStopped: () => boolean
   callbacks: () => BatchProcessingCallbacks
   createAIService: (run: RunConfig, onTokenUsage?: (tokens: number) => void, onUsage?: (usage: UsageReport) => void) => AIService
-  extractChapters: (fileName: string, fileData: ArrayBuffer, options: ExtractionOptions, run: RunConfig) => Promise<ChapterData[]>
+  extractChapters: (fileName: string, fileData: ArrayBuffer, options: ExtractionOptions, run: RunConfig, onReport?: (r: PdfReadReport) => void) => Promise<ChapterData[]>
   getRequestThrottleMs: (config: BatchProcessingConfig) => number
   sleep: (ms: number) => Promise<void>
 }
@@ -101,8 +89,9 @@ export async function processBatchItem(
   controls: BatchItemControls,
   item: BatchQueueItem,
   requested: BatchProcessingConfig,
-  cachedFileNames?: Set<string>,
-  spent?: Spent
+  _cachedFileNames?: Set<string>,
+  spent?: Spent,
+  approvals?: LegacyApprovals
 ): Promise<BatchProcessingResult> {
   const startTime = new Date().toISOString()
   const state = useConfigStore.getState()
@@ -142,20 +131,21 @@ export async function processBatchItem(
     }
     const start = await startSummary(item.fileName)
     if (start.base.status === 'changed' || target !== configTarget()) return changed()
-    if (summaryMode && start.base.status === 'error') return { success: false, fileName: item.fileName, error: BATCH_CACHE_STATUS_UNKNOWN_ERROR, fatal: true }
+    const output = summaryMode ? start : await startMaps(item.fileName, start.io)
+    if (output.base.status === 'changed' || target !== configTarget()) return changed()
+    if (output.base.status === 'error') return { success: false, fileName: item.fileName, error: BATCH_CACHE_STATUS_UNKNOWN_ERROR, fatal: true }
     const meta = start.base.status === 'ok' ? parseMetadataFromContent(start.base.text) : null
-    if (config.skipProcessed) {
-      const decision = summaryMode ? (start.base.status === 'ok' && !meta?.isPartial ? 'skip' : 'process') : await resolveBatchSkip(item.fileName, mode, cachedFileNames, target)
-      if (decision === 'changed' || target !== configTarget()) return changed()
-      if (decision === 'skip') {
-        logger.info(`[BatchEngine] 文件已有缓存，跳过: ${item.fileName}`)
-        controls.callbacks().onItemSkip?.(item, '已有缓存')
-        return { success: true, skipped: true, fileName: item.fileName, error: SKIPPED_ERROR }
-      }
-      if (decision === 'unknown') {
-        return { success: false, fileName: item.fileName, error: BATCH_CACHE_STATUS_UNKNOWN_ERROR, fatal: true }
-      }
+    const decision = await batchDecision(output, item, config, approvals)
+    if (!summaryMode && !decision.skip && output.base.status === 'ok' && !strong(output.base.etag)) {
+      return { success: false, fileName: item.fileName, error: '导图清单缺少强 ETag，无法安全覆盖' }
     }
+    const conflict = { success: false, fileName: item.fileName, error: SOURCE_CONFLICT }
+    const skipped = () => {
+      controls.callbacks().onItemSkip?.(item, '已有缓存')
+      return { success: true, skipped: true, fileName: item.fileName, error: SKIPPED_ERROR }
+    }
+    if (decision.conflict) return conflict
+    if (decision.legacy && decision.skip) return skipped()
     controls.throwIfStopped(signal)
 
     progress(5, msg('batch.progress.downloading', '下载文件中...'))
@@ -165,13 +155,19 @@ export async function processBatchItem(
       throw new Error(download.error || '下载文件失败')
     }
 
+    const source = await sourceDigest(download.data)
+    if (compareSource({ fileName: item.fileName, source }, decision.meta) === 'different') return conflict
+    if (decision.skip) return skipped()
+    if (decision.legacy) output.confirmedSource = source
+    controls.throwIfStopped(signal)
     progress(10, msg('batch.progress.extracting', '解析章节中...'))
+    const reports = new Map<number, PdfReadReport>()
     // 提取版本按记录决定（批量不升级旧书，已处理的章节照样命中缓存）
     // 没有标记却有本机章节缓存时，两版各算章节键按本机缓存命中数复核（不调模型）
     const extraction = await extractForBatch(
       item.fileName,
       download.data,
-      (v) => controls.extractChapters(item.fileName, download.data!, { ...extractionOptions, extractionVersion: v ?? undefined }, run),
+      (v) => controls.extractChapters(item.fileName, download.data!, { ...extractionOptions, extractionVersion: v ?? undefined }, run, r => reports.set(v ?? 0, r)),
       {
         cacheCtx: {
           modelId: pipelineModelId(aiConfig),
@@ -184,11 +180,11 @@ export async function processBatchItem(
       }
     )
     const { chapters } = extraction
-    if (chapters.length === 0) throw new Error('未能提取到任何章节')
-    logger.info(`[BatchEngine] 提取到 ${chapters.length} 个章节`)
+    const report = reports.get(extraction.version ?? 0)
 
     // 提取预检（不弹窗、不改文本）：整书阻断 → 跳过并记原因；空章 / 乱码章从默认选章去掉
     const plan = planBatchPreflight({
+      pdf: report && { totalPages: report.totalPages, textPages: report.textPages.length, emptyPages: report.emptyPages.length },
       chapters,
       fileName: item.fileName,
       explicitSelection: item.selectedChapters,
@@ -200,6 +196,7 @@ export async function processBatchItem(
       controls.callbacks().onItemSkip?.(item, plan.skipReason)
       return { success: true, skipped: true, fileName: item.fileName, skipReason: plan.skipReason }
     }
+    if (!chapters.length) throw new Error('未能提取到任何章节')
     const selectedChapters = plan.selection
     // 书级上下文快照（默认关闭）：批量没有作者信息；目录用整本书、章 id 与下面 selected 同一拼法
     const bookContextOn = mode === 'summary' && config.bookContextSnapshot === true
@@ -315,6 +312,7 @@ export async function processBatchItem(
     }
 
     const metadata = buildBatchMetadata({
+      source,
       fileName: item.fileName,
       bookTitle,
       model: aiConfig.model,
@@ -344,13 +342,15 @@ export async function processBatchItem(
     }
     // 全部停止也保留部分完成状态，禁止用空书覆盖已有的云端结果。
     if (!stats.usable) return { success: true, fileName: item.fileName, metadata: cost, stopReason: result.stopReason }
-    const saved: { outputPath: string; content?: string; outcome?: import('../cloudWrite/commit').Outcome } =
+    const saved: { outputPath: string; content?: string; outcome?: import('../cloudWrite/commit').Outcome; error?: string } =
       mode === 'summary'
         ? await saveBatchSummary(item.fileName, bookTitle, result, metadata, extractionOptions.chapterNamingMode, cache?.configFp, start, item.id, cost)
-        : await saveBatchMindMaps(item.fileName, bookTitle, mode, result, { chapterCount: chapters.length, model: aiConfig.model, target, id: item.id, cost })
+        : await saveBatchMindMaps(item.fileName, bookTitle, mode, result, { source, start: output, chapterCount: chapters.length, model: aiConfig.model, target, id: item.id, cost })
 
     if (saved.outcome && saved.outcome !== 'saved' && saved.outcome !== 'superseded') {
-      return { ...pendingResult(item.fileName, saved.outcome), stopReason: result.stopReason, spentOnFailure: spentOnFailure() }
+      const pending = pendingResult(item.fileName, saved.outcome)
+      if (saved.error) pending.error += ' ' + saved.error
+      return { ...pending, stopReason: result.stopReason, spentOnFailure: spentOnFailure() }
     }
     if (mode === 'summary') {
       void updateIndexedSummary(

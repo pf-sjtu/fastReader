@@ -39,19 +39,27 @@ function page3() {
   return ops.join('\n')
 }
 
-export function makePdf() {
-  const contents = [page1(), page2(), page3()]
-  // 对象 1 目录、2 页树、3 字体、4-6 页面、7-9 内容流
+export function makePdf(count = 3) {
+  if (!Number.isSafeInteger(count) || count < 1) throw new RangeError('页数须为正整数')
+  const first = [page1, page2, page3]
+  const contents = Array.from({ length: count }, (_, i) =>
+    first[i]?.() ?? `BT /F1 14 Tf 72 720 Td (Fixture page ${i + 1}) Tj ET`)
+  // 对象 1 目录、2 页树、3 字体，随后依次是页面和内容流
   const objs = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 >>',
+    `<< /Type /Pages /Kids [${contents.map((_, i) => `${4 + i} 0 R`).join(' ')}] /Count ${count} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    ...[7, 8, 9].map(
-      (c) =>
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${c} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`
+    ...contents.map(
+      (_, i) =>
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${4 + count + i} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`
     ),
     ...contents.map((c) => `<< /Length ${c.length} >>\nstream\n${c}\nendstream`),
   ]
+  return pdfBytes(objs)
+}
+
+/** 仅接受 ASCII 对象体，跨语言字符串以十六进制写入。 */
+export function pdfBytes(objs) {
   let out = '%PDF-1.4\n'
   const offsets = []
   objs.forEach((body, i) => {

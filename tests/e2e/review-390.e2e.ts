@@ -146,7 +146,7 @@ test('复习入口、复习会话与书库今日待复习行在 390px 下无横�
     if (await directStudyTab.isVisible()) {
       await directStudyTab.click()
     } else {
-      await page.getByRole('button', { name: '更多', exact: true }).click()
+      await page.locator('[data-slot="dock-list"]').getByRole('button', { name: '更多', exact: true }).click()
       await page.getByRole('menuitem', { name: /速读/ }).click()
     }
     const reviewEntry = page.locator('section[aria-label="复习本书"]')

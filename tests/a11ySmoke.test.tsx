@@ -94,7 +94,10 @@ function workspaceView() {
 const VIEWS: { id: string; view: () => ReactNode; ready?: string; text?: string }[] = [
   { id: 'login', view: () => <LoginPage onSuccess={noop} />, ready: '#fr-password' },
   { id: 'library', view: libraryView, ready: '[aria-label="我的书库"]', text: '示例书' },
-  { id: 'config', view: configView, ready: '#file' },
+  { id: 'config', view: configView, ready: '#chapter-list' },
+  { id: 'config-upload', view: () => <ConfigStep book={{ ...book, file: null, extractedChapters: null, bookData: null }}
+    webdavEnabled={false} onOpenBook={noop} openingPath={null} onLoadFromCloudCache={noop}
+    onStartProcessing={noop} onSetSelection={noop} preview={null} />, ready: '#file' },
   { id: 'workspace', view: workspaceView, text: '示例章节摘要。' },
 ]
 

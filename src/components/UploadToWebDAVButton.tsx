@@ -1,12 +1,14 @@
 import React, { useState } from 'react'
 import { Upload, Cloud, Check } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { DropdownMenuItem } from './ui/dropdown-menu'
 import { Button } from './ui/button'
 import { useWebDAVConfig, useAIConfig, useProcessingOptions } from '../stores/configStore'
 
 import { cloudCacheService } from '../services/cloudCacheService'
 import { startSummary, fixedIO } from '../services/cloudWrite/io'
 import { prepareSummary } from '../services/cloudWrite/commit'
+import { sourceDigest } from '@/services/source/identity'
 import { summaryReport } from '@/services/failure/sync'
 import { showSyncFailure } from '@/services/failure/syncNotice'
 import { PendingStorageError } from '@/services/cloudWrite/pending'
@@ -21,6 +23,7 @@ import type { BookSummary } from '../hooks/useBookProcessing'
 interface UploadToWebDAVButtonProps {
   bookSummary: BookSummary
   file: File | null
+  menuHint?: string
   className?: string
   chapterNamingMode?: 'auto' | 'numbered'
 }
@@ -28,6 +31,7 @@ interface UploadToWebDAVButtonProps {
 export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
   bookSummary,
   file,
+  menuHint,
   className = "",
   chapterNamingMode = 'auto'
 }) => {
@@ -41,7 +45,7 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
 
 
   // 生成处理元数据
-  const generateMetadata = () => {
+  const generateMetadata = (source: string) => {
     if (!bookSummary || !file) return null
 
     // 计算原始内容字符数
@@ -62,6 +66,7 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
       .filter((_: unknown, index: number) => bookSummary.chapters[index]?.summary)
 
     return metadataFormatter.generate({
+      source,
       fileName: file.name,
       bookTitle: bookSummary.title,
       model: bookSummary.model || aiConfig.model,
@@ -79,7 +84,7 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
   }
 
   // 生成markdown内容 - 使用统一格式
-  const generateMarkdownContent = () => {
+  const generateMarkdownContent = (source: string) => {
     if (!bookSummary || !file) return ''
 
     const chapters = bookSummary.chapters.map((chapter) => ({
@@ -99,7 +104,7 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
         : null,
     }
 
-    const metadata = generateMetadata()
+    const metadata = generateMetadata(source)
     return metadataFormatter.formatUnified(bookData, metadata || undefined, chapterNamingMode)
   }
 
@@ -125,7 +130,7 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
     try {
       const start = await startSummary(file.name)
       const fileName = generateFileName()
-      const p = await prepareSummary(generateMarkdownContent(), bookSummary)
+      const p = await prepareSummary(generateMarkdownContent(await sourceDigest(file)), bookSummary)
       let verifyUpload = () => start.io.read(start.path)
       const r = await saveWhole(start, file.name, p, {
         manual: true, report, destination: (io, path) => { verifyUpload = () => io.read(path) }
@@ -179,7 +184,26 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
   // WebDAV 未启用，或没有本地源文件（书是从云缓存/历史/书库打开的：云端文件名与元数据都以源文件为准，
   // 且内容本就来自云端）时不显示按钮，免得点了只得到一句「暂无内容可上传」
   if (!webdavConfig.enabled || !file) {
-    return null
+    // 工作台导出菜单保留入口并解释不可用原因，经典布局仍隐藏独立按钮。
+    return menuHint ? (
+      <DropdownMenuItem disabled>
+        <Upload className="size-4" />
+        <span>{t('upload.uploadToWebDAV')}
+          <span className="t-caption block text-muted-foreground">{t(webdavConfig.enabled ? 'upload.noFileSelected' : 'webdav.notEnabled')}</span>
+        </span>
+      </DropdownMenuItem>
+    ) : null
+  }
+
+  if (menuHint) {
+    const label = isUploading ? t('upload.uploading') : uploadStatus === 'exists' ? t('upload.exists')
+      : uploadStatus === 'uploaded' ? t('upload.reupload') : t('upload.uploadToWebDAV')
+    return (
+      <DropdownMenuItem disabled={isUploading} onSelect={() => void uploadToWebDAV()}>
+        <Upload className="size-4" />
+        <span>{label}<span className="t-caption block text-muted-foreground">{menuHint}</span></span>
+      </DropdownMenuItem>
+    )
   }
 
   // 根据状态显示不同的按钮

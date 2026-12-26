@@ -8,6 +8,7 @@
  */
 import { createStore, del, delMany, get, keys, set, type UseStore } from 'idb-keyval'
 import { logger } from '@/lib/logger'
+import { isQuotaError, reclaimSpace, requestPersistence } from './localData/storage'
 
 export const CACHE_KEY_PREFIX = 'frc1:'
 export const CACHE_MAX_BYTES = 50 * 1024 * 1024
@@ -36,11 +37,6 @@ export function approxBytes(value: unknown): number {
   } catch {
     return 0
   }
-}
-
-function isQuotaError(err: unknown): boolean {
-  const name = (err as { name?: string } | null)?.name
-  return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED'
 }
 
 /** 清理旧版 localStorage 整份缓存（不迁移：旧键无版本信息，迁移可能命中错误结果） */
@@ -172,6 +168,7 @@ export class CacheService {
 
   /** 写入；返回是否成功（失败不抛，缓存是可选能力） */
   async set(key: string, value: unknown): Promise<boolean> {
+    requestPersistence()
     const index = await this.loadIndex()
     const size = approxBytes(value)
     if (size > this.maxBytes) {
@@ -188,13 +185,12 @@ export class CacheService {
         logger.warn('[cache] 写入失败:', e)
         return false
       }
-      // 配额错误：淘汰约四分之一（至少腾出本条大小）后重试一次
-      const total = await this.totalBytes()
-      await this.evictUntil(Math.min(total * 0.75, total - size))
+      // 浏览器配额耗尽时先清可再生库。章节淘汰只由上面的缓存容量预算决定。
+      await reclaimSpace()
       try {
         await set(key, value, this.store)
       } catch (retryErr) {
-        logger.warn('[cache] 淘汰后重试仍失败:', retryErr)
+        logger.warn('[cache] 清理索引后重试仍失败:', retryErr)
         if (previous) index.set(key, previous)
         else index.delete(key)
         await this.persistIndex()
@@ -251,25 +247,19 @@ export class CacheService {
     }
   }
 
-  /** 删除某前缀下的全部条目（整书 / 某类 / 某章），返回删除条数 */
+  /** 清理前核对真实键，不触碰 LRU，也不将过期索引当成已缓存的章节。 */
+  async storedKeys(): Promise<string[]> {
+    return (await keys(this.store)).filter((k): k is string => typeof k === 'string' && k !== INDEX_KEY)
+  }
+
+  /** 删除失败向上抛出，不能把未执行的删除报告为成功。 */
   async deleteByPrefix(prefix: string): Promise<number> {
     const index = await this.loadIndex()
     const targets = new Set([...index.keys()].filter((k) => k.startsWith(prefix)))
-    try {
-      // 索引可能落后于实际存储（如索引写入失败），再扫一遍真实键
-      for (const k of await keys(this.store)) {
-        if (typeof k === 'string' && k.startsWith(prefix)) targets.add(k)
-      }
-    } catch (e) {
-      logger.warn('[cache] 枚举键失败:', e)
-    }
+    for (const k of await this.storedKeys()) if (k.startsWith(prefix)) targets.add(k)
     if (!targets.size) return 0
+    await delMany([...targets], this.store)
     targets.forEach((k) => index.delete(k))
-    try {
-      await delMany([...targets], this.store)
-    } catch (e) {
-      logger.warn('[cache] 批量删除失败:', e)
-    }
     await this.persistIndex()
     return targets.size
   }

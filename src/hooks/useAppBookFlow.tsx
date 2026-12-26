@@ -1,5 +1,5 @@
 import { toast } from 'sonner'
-import { useState, useCallback, useEffect, useMemo, lazy, Suspense } from 'react'
+import { useState, useCallback, useEffect, useMemo, useRef, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { useConfigStore } from '@/stores/configStore'
@@ -10,8 +10,11 @@ import type { RunRecoveryDialogProps } from '@/components/runRecovery/RunRecover
 import type { RunInspection } from '@/services/runRecovery/inspect'
 import type { ProcessingMode } from '@/types/book'
 import { currentDavTarget } from '@/services/runRecovery/open'
+import type { OpenFileOptions } from '@/services/runRecovery/execution'
 import { useExtractionChoice } from '@/hooks/useExtractionChoice'
 import { useLibraryOpen } from '@/hooks/useLibraryOpen'
+import { locateBook, useBookNavigation } from './useBookNavigation'
+import { useDrawerHistory } from './useDrawerHistory'
 import { useSourceReader } from '@/hooks/useSourceReader'
 import type { EpubChapterData } from '@/types/chapter'
 import type { PreviewSourceProps } from '@/components/sections/PreviewPanel'
@@ -38,36 +41,62 @@ export function useAppBookFlow() {
   const aiModel = useConfigStore((s) => s.aiConfig.model)
   const isMobile = useIsMobile()
 
-  // 页面步骤状态 (1: 配置, 2: 结果)
-  const [currentStepIndex, setCurrentStepIndex] = useState(1)
   const [indexedOpen, setIndexedOpen] = useState<{ target: CrossBookTarget | null } | null>(null)
   const [readOnlyOpen, setReadOnlyOpen] = useState(false)
-  useEffect(() => {
-    if (currentStepIndex === 1) {
-      setIndexedOpen(null)
-      setReadOnlyOpen(false)
-    }
-  }, [currentStepIndex])
-  // 配置页内的两段：书库 / 处理。选中书后自动切到「处理」，顶栏分段可随时回书库
-  const [configSection, setConfigSection] = useState<'library' | 'process'>('library')
-  const [navSheetOpen, setNavSheetOpen] = useState(false)
-  const [previewSheetOpen, setPreviewSheetOpen] = useState(false)
+  const [navSheetOpen, setNavSheetOpen] = useDrawerHistory('mindmap')
+  const [previewSheetOpen, setPreviewSheetOpen] = useDrawerHistory('preview')
   // 首次打开再加载，关闭后保留浏览器内的目录和筛选状态。
   const [hasOpenedWebDAVBrowser, setHasOpenedWebDAVBrowser] = useState(false)
 
-  const processingBook = useBookProcessing()
+  const rawBook = useBookProcessing()
   const [resumed, setResumed] = useState<{ file: File; mode: ProcessingMode } | null>(null)
-  // 恢复的模式只作用于这次结果，不写入其他标签页的共享偏好。
-  const book = useMemo(() => resumed && resumed.file === processingBook.file && currentStepIndex === 2
-    ? { ...processingBook, processingMode: resumed.mode } : processingBook, [resumed, processingBook, currentStepIndex])
+  const { currentStepIndex, setCurrentStepIndex, configSection, setConfigSection,
+    begin, confirmSwitch, open, startRun, forget, setup, restoring, restoredView } = useBookNavigation({
+    book: rawBook,
+    onRestore: () => {
+      setResumed(null)
+      setIndexedOpen(null)
+      setReadOnlyOpen(true)
+    },
+  })
+  const select = useCallback((handler: (file: File, opts?: OpenFileOptions) => Promise<void>): typeof handler =>
+    async (file, opts) => {
+      const current = begin()
+      if (!await confirmSwitch() || !current()) return
+      setReadOnlyOpen(false)
+      setIndexedOpen(null)
+      forget()
+      setup()
+      await handler(file, opts)
+    }, [begin, confirmSwitch, forget, setup])
+  const processingBook = useMemo(() => ({
+    ...rawBook,
+    handleFileSelect: select(rawBook.handleFileSelect),
+    handleWebDAVFileSelect: select(rawBook.handleWebDAVFileSelect),
+  }), [rawBook, select])
+  useEffect(() => {
+    const pick = (event: Event) => { void select(rawBook.handleFileSelect)((event as CustomEvent<File>).detail) }
+    window.addEventListener('juhua:pick-local', pick)
+    return () => window.removeEventListener('juhua:pick-local', pick)
+  }, [select, rawBook.handleFileSelect])
+  // 云端摘要按实际产物进入工作台。旧配置可能偏好导图，仍保留它供下一次处理使用。
+  const book = useMemo(() => {
+    if (currentStepIndex !== 2) return processingBook
+    if (processingBook.bookSummary && !processingBook.bookMindMap)
+      return { ...processingBook, processingMode: 'summary' as const }
+    return resumed && resumed.file === processingBook.file
+      ? { ...processingBook, processingMode: resumed.mode } : processingBook
+  }, [resumed, processingBook, currentStepIndex])
   const { resumeBook } = processingBook
   const handleResume = useCallback<RunRecoveryDialogProps<RunInspection>['onResume']>(
     (record, prepared, inspection) => resumeBook(record, prepared, inspection, () => {
       setResumed({ file: prepared.file, mode: record.mode })
       setIndexedOpen(null)
       setReadOnlyOpen(true)
-      setCurrentStepIndex(2)
-    }), [resumeBook])
+      begin()
+      open({ ...locateBook(prepared.file.name, record.source.kind === 'webdav' ? record.source.path : null,
+        webdavConfig.enabled ? currentDavTarget() : null), local: record.source.kind !== 'webdav' })
+    }), [resumeBook, begin, open, webdavConfig.enabled])
   useRunPageStatus(book.processing, book.progress, !!(book.regen.running || book.stepRunning || book.chartsGenerating))
   const { file, processing, extractedChapters, bookSummary, bookMindMap, rightPanelContent, processingMode, isWebDAVBrowserOpen } = book
 
@@ -81,13 +110,15 @@ export function useAppBookFlow() {
   const { downloadAllMarkdown, downloadMindMap } = useAppExports(bookSummary, file?.name)
 
   // 开始处理并切换到结果页
-  const { processBook, cancelProcessing, restartProcessing, loadFromCloudCache, loadFromHistoryWithSource } = book
+  const { processBook, cancelProcessing, restartProcessing, loadFromCloudCache } = book
   const proceedProcessing = useCallback(async () => {
     setResumed(null)
+    setIndexedOpen(null)
+    setReadOnlyOpen(false)
     if (useConfigStore.getState().processingOptions.enableNotification) void notificationService.requestPermission()
-    setCurrentStepIndex(2)
+    startRun()
     await processBook()
-  }, [processBook])
+  }, [processBook, startRun])
   // 旧规则提取的书（有处理记录）开始前先确认：默认沿用，不让已处理的章节重新计费
   const extractionChoice = useExtractionChoice({
     file,
@@ -101,12 +132,12 @@ export function useAppBookFlow() {
   const handleAbortToConfig = useCallback(() => {
     cancelProcessing()
     setCurrentStepIndex(1)
-  }, [cancelProcessing])
+  }, [cancelProcessing, setCurrentStepIndex])
 
-  // 处理中「返回配置」的二次确认在 UnifiedStatusBar 内完成，这里只负责切换视图
+  // 切换视图本身不取消任务。
   const handleToggleView = useCallback(() => {
-    setCurrentStepIndex((step) => (step === 1 ? 2 : 1))
-  }, [])
+    setCurrentStepIndex(currentStepIndex === 1 ? 2 : 1)
+  }, [currentStepIndex, setCurrentStepIndex])
 
   const { setSelectedChapters, handleViewChapterContent, handleChapterNavigation, setIsWebDAVBrowserOpen } = book
   const handleSetSelection = useCallback(
@@ -142,33 +173,37 @@ export function useAppBookFlow() {
 
   const handleLoadFromCloudCache = useCallback(() => {
     void (async () => {
+      const current = begin()
       const ok = await loadFromCloudCache()
-      if (ok) setCurrentStepIndex(2)
+      if (ok && current()) open()
     })()
-  }, [loadFromCloudCache])
+  }, [loadFromCloudCache, begin, open])
 
   /**
    * 已精读的书：先从云端缓存直接进结果（不等 epub 下载），epub 在后台补上。
    * 「最近阅读」点开就能看到总结与图表；「原文」页签稍后自己可用。
    */
   const openCachedResults = useCallback(
-    async (fileName: string, opts: { sourcePath: string; target: string; title?: string; readOnly?: boolean }): Promise<boolean> => {
+    async (fileName: string, opts: { sourcePath: string; target: string; title?: string; catalogId?: string; readOnly?: boolean; isCurrent: () => boolean }): Promise<'loaded' | 'unavailable' | 'cancelled'> => {
+      // 只有读取或解析失败才允许回退下载，取消来源确认与过时的请求均停止。
+      let unavailable = false
       const ok = await book.loadCloudCacheByFileName(fileName, {
         idPrefix: 'cloud',
+        isCurrent: opts.isCurrent,
         fallbackTitle: opts.title,
-        onError: () => {
-          /* 没有缓存不是错误：静默落回常规流程，不弹「缓存未找到」 */
-        },
+        onError: () => { unavailable = true },
       })
-      if (!ok) return false
+      if (!opts.isCurrent() || opts.target !== currentDavTarget()) return 'cancelled'
+      if (!ok) return unavailable ? 'unavailable' : 'cancelled'
+      setIndexedOpen(null)
       setReadOnlyOpen(Boolean(opts.readOnly))
-      setCurrentStepIndex(2)
+      open(locateBook(fileName, opts.sourcePath, opts.target, opts.catalogId))
       // 后台补 epub：失败不影响已经显示的结果，原因落到 sourceState（原文页签据此显示）
       // 只读打开（如复习入口）只复用已有目录层级缓存，不触发新的模型调用
       void book.fetchSource(opts.sourcePath, Boolean(opts.readOnly), false, opts.target)
-      return true
+      return 'loaded'
     },
-    [book]
+    [book, open]
   )
 
   // 书库：打开一本书 = 下载 + 走选文件流程；已精读的自动进入工作台
@@ -176,41 +211,43 @@ export function useAppBookFlow() {
     file,
     cloudCacheContent: book.cloudCacheContent,
     isCheckingCloudCache: book.isCheckingCloudCache,
-    handleWebDAVFileSelect: book.handleWebDAVFileSelect,
+    handleWebDAVFileSelect: async (file, opts) => {
+      forget()
+      setIndexedOpen(null)
+      setup()
+      await rawBook.handleWebDAVFileSelect(file, opts)
+    },
     handleLoadFromCloudCache,
     openCachedResults,
   })
 
-  // 打开书就切到「处理」段，免得用户以为还在书库里
+  // 缓存直达工作台时不能在书库和结果之间插入一条设置页历史。
   const handleOpenBook = useCallback(
-    (entry: Parameters<typeof openBook>[0], opts?: { readOnly?: boolean }) => {
+    async (entry: Parameters<typeof openBook>[0], opts?: { readOnly?: boolean }) => {
+      const isCurrent = begin()
+      if (!await confirmSwitch() || !isCurrent()) return
       setReadOnlyOpen(Boolean(opts?.readOnly))
-      setConfigSection('process')
-      return openBook(entry, opts)
+      return openBook(entry, { ...opts, isCurrent })
     },
-    [openBook]
+    [openBook, begin, confirmSwitch]
   )
 
   const { loadCloudCacheByFileName, fetchSource } = book
   const handleOpenIndexedBook = useCallback<OpenIndexedBook>(async (indexed, target, options) => {
+    const isCurrent = begin()
+    if (!await confirmSwitch() || !isCurrent()) return false
     const dav = currentDavTarget()
     const cacheKey = cloudCacheService.getCacheFileName(indexed.fileName) === indexed.id
       ? indexed.fileName : indexed.id.replace(/-完整摘要\.md$/, '.md')
-    const opened = await loadCloudCacheByFileName(cacheKey, { idPrefix: 'cloud', fallbackTitle: indexed.title })
-    if (!opened) return false
+    const opened = await loadCloudCacheByFileName(cacheKey, { idPrefix: 'cloud', fallbackTitle: indexed.title, isCurrent })
+    if (!opened || !isCurrent() || dav !== currentDavTarget()) return false
     setIndexedOpen({ target })
-    setCurrentStepIndex(2)
     const path = findPathByFileName(useLibraryStore.getState().index, indexed.fileName)
+    open(locateBook(cacheKey, path, dav))
     void fetchSource(path, true, options?.deferSource, dav)
     return true
-  }, [loadCloudCacheByFileName, fetchSource])
+  }, [loadCloudCacheByFileName, fetchSource, begin, confirmSwitch, open])
   const clearIndexedJump = useCallback(() => setIndexedOpen((open) => open && { target: null }), [])
-
-  // 文件就位（本地上传 / WebDAV / 书库打开）后自动切到「处理」段；清空后回书库。
-  // 只在 file 变化时跑，所以用户手动点分段不会被抢回去。
-  useEffect(() => {
-    setConfigSection(file ? 'process' : 'library')
-  }, [file])
 
   // 按当前配置重新处理（可先在配置页改设置再点）
   const handleRestartProcessing = useCallback(async () => {
@@ -222,55 +259,60 @@ export function useAppBookFlow() {
       return
     }
     setResumed(null)
+    setIndexedOpen(null)
+    setReadOnlyOpen(false)
     if (useConfigStore.getState().processingOptions.enableNotification) void notificationService.requestPermission()
-    setCurrentStepIndex(2)
+    startRun()
     await restartProcessing(() => {
       setConfigSection('process')
       setCurrentStepIndex(1)
     })
-  }, [restartProcessing, resumed, file, processing, cancelProcessing])
+  }, [restartProcessing, resumed, file, processing, cancelProcessing, setCurrentStepIndex, setConfigSection, startRun])
 
   // 从历史记录加载：先进结果（云端缓存），epub 随后在后台补上，「原文」页签晚一点可用
   const handleLoadFromHistory = useCallback(
     async (record: ProcessingHistoryRecord): Promise<boolean> => {
       // 历史记录只有文件名，要补 epub 得先在书库索引里找回它在 WebDAV 上的路径
       const path = findPathByFileName(useLibraryStore.getState().index, record.fileName)
-      const success = await loadFromHistoryWithSource(record.fileName, { sourcePath: path })
-      if (success) {
-        setIndexedOpen(null)
-        setCurrentStepIndex(2)
-      }
-      return success
+      const isCurrent = begin()
+      if (!await confirmSwitch() || !isCurrent()) return false
+      const dav = currentDavTarget()
+      const success = await loadCloudCacheByFileName(record.fileName, {
+        idPrefix: 'history', isCurrent, onError: key => toast.error(t(key)),
+      })
+      if (!success || !isCurrent() || dav !== currentDavTarget()) return false
+      setIndexedOpen(null)
+      setReadOnlyOpen(false)
+      open(locateBook(record.fileName, path, dav))
+      void fetchSource(path, false, false, dav)
+      return true
     },
-    [loadFromHistoryWithSource]
+    [loadCloudCacheByFileName, fetchSource, begin, confirmSwitch, open, t]
   )
 
   // 移动端：打开原文预览时自动弹出预览 Sheet
+  const hadPreview = useRef(false)
   useEffect(() => {
     if (isMobile && rightPanelContent) {
       setPreviewSheetOpen(true)
-    } else if (!rightPanelContent) {
+    } else if (hadPreview.current) {
       setPreviewSheetOpen(false)
     }
-  }, [isMobile, rightPanelContent])
-
-  // 切换步骤时关闭移动端抽屉
-  useEffect(() => {
-    setNavSheetOpen(false)
-  }, [currentStepIndex])
+    hadPreview.current = isMobile && !!rightPanelContent
+  }, [isMobile, rightPanelContent, setPreviewSheetOpen])
 
   const handleMobileChapterNavClick = useCallback(
     (chapterId: string) => {
       handleChapterNavigation(chapterId)
       setNavSheetOpen(false)
     },
-    [handleChapterNavigation]
+    [handleChapterNavigation, setNavSheetOpen]
   )
 
   const mindmapNavChapters = useMemo(() => bookMindMap?.chapters || [], [bookMindMap])
   // 总结模式一旦有结果就进入阅读工作台（目录、scroll spy、对照栏都在工作台内部）；
   // 导图模式与"尚无结果"仍用经典布局
-  const workspaceMode = currentStepIndex === 2 && (processingMode === 'summary' || !!indexedOpen) && !!bookSummary
+  const workspaceMode = currentStepIndex === 2 && processingMode === 'summary' && !!bookSummary
   const showMindmapNav =
     currentStepIndex === 2 && processingMode !== 'summary' && (processing || mindmapNavChapters.length > 0)
   const showMobileNavTrigger = isMobile && showMindmapNav
@@ -324,10 +366,10 @@ export function useAppBookFlow() {
   return {
     t, webdavConfig, aiModel, isMobile, book, handleResume,
     currentStepIndex, setCurrentStepIndex, configSection, setConfigSection,
-    indexedOpen, readOnlyOpen, clearIndexedJump, hasOpenedWebDAVBrowser, showBackToTop,
+    indexedOpen, readOnlyOpen: readOnlyOpen || restoredView, clearIndexedJump, hasOpenedWebDAVBrowser, showBackToTop,
     extractionChoice, handleStartProcessing, handleAbortToConfig, handleToggleView,
     handleSetSelection, handleReadChapter, traceSource, sourceReader, handleCloseWebDAVBrowser,
-    handleLoadFromCloudCache, handleOpenBook, handleOpenIndexedBook, openingPath, autoOpening,
+    handleLoadFromCloudCache, handleOpenBook, handleOpenIndexedBook, openingPath, autoOpening: autoOpening || restoring,
     handleRestartProcessing, handleLoadFromHistory, cancelProcessing, handleChapterNavigation,
     downloadAllMarkdown, downloadMindMap,
     navSheetOpen, setNavSheetOpen, previewSheetOpen, setPreviewSheetOpen, handleMobileChapterNavClick,

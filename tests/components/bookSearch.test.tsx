@@ -1,7 +1,7 @@
 import i18n from '../../src/i18n'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
-import { click, flush, mount, stubDomForRadix, typeInto, type Mounted } from '../uiTestUtils'
+import { click, flush, mount, stubDomForRadix, typeInto, waitFor, type Mounted } from '../uiTestUtils'
 
 vi.mock('../../src/services/library/libraryStore', () => ({
   syncLibraryProgress: vi.fn(),
@@ -41,6 +41,7 @@ function readyIndex() {
 describe('书内搜索入口与对话框', () => {
   let m: Mounted | null = null
   const nav = vi.fn()
+  const showIndexedChapter = vi.fn()
   const expand = vi.fn()
   const jumpToSource = vi.fn()
   const openTab = vi.fn()
@@ -52,6 +53,7 @@ describe('书内搜索入口与对话框', () => {
       processing: true, // 不触发断点续读
       currentChapterId: 'c1',
       navigateChapter: nav,
+      showIndexedChapter,
       expandChapter: expand,
       tabs: [{ id: 'notes' as CompanionTab, label: '笔记' }],
       activeTab: 'notes',
@@ -204,15 +206,14 @@ describe('书内搜索入口与对话框', () => {
     expect(document.querySelector('[data-testid="search-results"]')?.textContent).not.toContain('地动仪')
   })
 
-  it('点总结命中：展开并跳到该章', async () => {
+  it('点总结命中时走章内定位，避免目录延迟对齐把命中段落滚走', async () => {
     m = mount(<Harness />)
     key('/')
     typeInto(searchInput()!, '东汉')
-    await wait()
-    const hit = document.querySelector<HTMLButtonElement>('[data-testid="search-results"] section button')!
-    click(hit)
-    await wait(20)
-    expect(expand).toHaveBeenCalledWith('c1')
-    expect(nav).toHaveBeenCalledWith('c1')
+    const hit = () => document.querySelector<HTMLButtonElement>('[data-testid="search-results"] section button')
+    await waitFor(() => expect(hit()?.textContent).toContain('东汉'))
+    click(hit())
+    await waitFor(() => expect(showIndexedChapter).toHaveBeenCalledWith('c1'))
+    expect(nav).not.toHaveBeenCalled()
   })
 })

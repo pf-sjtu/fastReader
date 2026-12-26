@@ -52,6 +52,51 @@ function render(opts: { preflight: Parameters<typeof ChapterSelectionSection>[0]
 }
 
 describe('提取预检：选章界面', () => {
+  it('只看异常、只看已选和展开全部均不修改勾选，常驻栏保留全书计数', () => {
+    const report = runPreflight({ format: 'epub', chapters })
+    const view = render({ preflight: { report, failed: false }, selected: ['a', 'c'] })
+    const list = view.container.querySelector('#chapter-list')!
+    const filters = view.container.querySelectorAll('button[aria-pressed]')
+    const selection = () => Array.from(list.querySelectorAll('[role="checkbox"]')).map(el => el.getAttribute('aria-checked'))
+    click(filters[0])
+    expect(selection()).toEqual(['false'])
+    expect(list.textContent).toContain('第二章')
+    click(filters[1])
+    expect(selection()).toEqual(['true', 'true'])
+    click(filters[1])
+    click(view.container.querySelector('button[aria-controls="chapter-list"]'))
+    expect(list.className).not.toContain('overflow-y-auto')
+    expect(selection()).toEqual(['true', 'false', 'true'])
+    expect(view.container.querySelector('[data-testid="run-decision-bar"]')?.textContent).toContain('2/3')
+  })
+
+  it('当前服务商有凭据但唯一模型已停用时仍引导配置，不能启动', () => {
+    const { ai, aiConfig } = useConfigStore.getState()
+    useConfigStore.setState({
+      aiConfig: { ...aiConfig, providerId: 'disabled' },
+      ai: { ...ai, providers: [{ id: 'disabled', name: 'disabled', type: 'openai', baseUrl: '',
+        models: [{ id: 'test-model', enabled: false, source: 'manual' }] }] },
+    })
+    const view = render({ preflight: null, selected: ['a'] })
+    const bar = view.container.querySelector('[data-testid="run-decision-bar"]')!
+    expect(bar.textContent).toContain(i18n.t('aiProvider.add'))
+    expect(bar.textContent).not.toContain(i18n.t('progress.startProcessing'))
+    view.unmount()
+    m = null
+    useConfigStore.setState({ ai, aiConfig })
+  })
+
+  it('没有勾选时可从底栏返回完整章节列表，不擅自选中预检排除章', () => {
+    const report = runPreflight({ format: 'epub', chapters })
+    const view = render({ preflight: { report, failed: false }, selected: [] })
+    const list = view.container.querySelector<HTMLElement>('#chapter-list')!
+    list.scrollIntoView = vi.fn()
+    click(view.container.querySelectorAll('button[aria-pressed]')[1])
+    expect(list.querySelectorAll('[role="checkbox"]')).toHaveLength(0)
+    click(view.container.querySelector('[data-testid="run-decision-bar"] button'))
+    expect(document.activeElement).toBe(list)
+    expect(list.querySelectorAll('[role="checkbox"][aria-checked="false"]')).toHaveLength(3)
+  })
   it('干净的书没有任何预检元素（界面与旧版一致）', () => {
     const report = runPreflight({
       format: 'epub',
@@ -100,6 +145,7 @@ describe('提取预检：选章界面', () => {
     expect(report.blocked).toBe(true)
     const view = render({ preflight: { report, failed: false }, selected: ['a'], onStart, chapterList: [chapters[0]] })
     expect(view.container.querySelector('[data-testid="preflight-summary"]')?.textContent).toContain('73%')
+    expect(view.container.querySelector('[data-testid="run-decision-bar"]')?.textContent).toContain(i18n.t('preflight.rule.scanned'))
 
     click(Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent?.includes(i18n.t('progress.startProcessing'))))
     await flush()

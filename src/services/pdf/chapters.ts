@@ -137,6 +137,7 @@ export function chaptersByHeadings(pages: readonly BodyPage[]): PdfChapterV2[] {
         title: s.title || `第 ${k + 1} 章`,
         content: text,
         startPage: s.index + 1,
+        endPage: endIndex,
         paragraphPages,
       })
     }

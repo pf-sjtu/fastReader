@@ -6,6 +6,7 @@ import { webdavService } from '@/services/webdavService'
 import { isPartialCache } from '@/utils/chapterResults'
 import type { GenerationCounter } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
+import { compareSource, confirmSource, sourceDigest } from '@/services/source/identity'
 import { asExtractionVersion, setActiveExtractionVersion, type CloudRecord } from '@/services/extraction/version'
 
 export interface CloudCacheState {
@@ -57,7 +58,8 @@ export function useBookFileCloudCache(
   const cloudCacheKeyRef = useRef<string | null>(null)
   // 检查云端缓存（MD + 同名 JSON）；三态，unknown 不当作「无缓存」
   const checkCloudCache = useCallback(
-    async (fileName: string): Promise<boolean> => {
+    async (file: File): Promise<boolean | 'cancelled'> => {
+      const fileName = file.name
       const generation = generationRef.current.current
       const isStale = () => !generationRef.current.isCurrent(generation)
       setCloud(EMPTY_CLOUD)
@@ -85,6 +87,10 @@ export function useBookFileCloudCache(
         const result = await cloudCacheService.readCache(fileName)
         if (isStale()) return false
         if (result.success && result.content) {
+          const match = compareSource({ fileName, source: await sourceDigest(file) }, result.metadata)
+          if (isStale()) return false
+          if ((match === 'different' || match === 'suspect') &&
+              (!await confirmSource(fileName, result.metadata) || isStale())) return 'cancelled'
           const parsed = cloudCacheService.parseUnifiedContent(result.content)
           setCloud({
             metadata: result.metadata || null,

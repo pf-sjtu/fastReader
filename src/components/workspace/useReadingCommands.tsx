@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import type { EntityLinking } from '@/charts/linking/entityLinking'
 import type { CompanionTab } from '@/stores/readingFocus'
 import { useReadingFocusStore } from '@/stores/readingFocus'
+import { addressChapter } from '@/lib/appLocation'
 import { adjacentChapter, cycleTab, libraryResumePoint, loadResume, resolveResume, resumeKeyOf, saveResume, type Command } from '@/reading/commands'
 import { CommandPalette } from './CommandPalette'
 import { useBookSearch, type BookSearchSource } from './useBookSearch'
@@ -21,6 +22,7 @@ interface Params {
   currentChapterId: string
   navigateChapter: (id: string) => void
   expandChapter: (id: string) => void
+  showIndexedChapter: (id: string) => void
   tabs: readonly { id: CompanionTab; label: string }[]
   activeTab: CompanionTab
   openTab: (tab: CompanionTab) => void
@@ -41,7 +43,7 @@ function isTyping(t: EventTarget | null): boolean {
 
 const PROGRESS_SYNC_MS = 5000
 
-export function useReadingCommands(p: Params): { overlay: ReactNode; openPalette: () => void } {
+export function useReadingCommands(p: Params): { overlay: ReactNode; openPalette: () => void; openSearch: () => void; openHelp: () => void } {
   const { t } = useTranslation()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
@@ -59,7 +61,8 @@ export function useReadingCommands(p: Params): { overlay: ReactNode; openPalette
     live.current.navigateChapter(id)
   }, [])
 
-  const { dialog: searchDialog, openSearch } = useBookSearch({ bookKey: `${p.book.title ?? ''}|${p.book.author ?? ''}`, chapters: p.chapters, source: p.search, goChapter, openTab: p.openTab })
+  // 搜索自己定位到段落。目录导航的三次延迟对齐会覆盖命中位置、收起刚打开的选区工具条。
+  const { dialog: searchDialog, openSearch } = useBookSearch({ bookKey: `${p.book.title ?? ''}|${p.book.author ?? ''}`, chapters: p.chapters, source: p.search, goChapter: p.showIndexedChapter, openTab: p.openTab })
   const openSearchRef = useRef(openSearch)
   openSearchRef.current = openSearch
 
@@ -107,6 +110,11 @@ export function useReadingCommands(p: Params): { overlay: ReactNode; openPalette
   useEffect(() => {
     if (p.processing || usableCount === 0 || restoredFor.current === resumeKey) return
     restoredFor.current = resumeKey
+    const chapter = addressChapter(p.chapters)
+    if (chapter) {
+      goChapter(chapter)
+      return
+    }
     // 本机续读点优先；没有（换设备 / 清了数据）时用书库索引里随 WebDAV 同步的阅读章节
     const name = live.current.fileName
     const entry = name ? Object.values(useLibraryStore.getState().index.entries).find((e) => e.path.split('/').pop() === name) : undefined
@@ -225,5 +233,5 @@ export function useReadingCommands(p: Params): { overlay: ReactNode; openPalette
       </Dialog>
     </>
   )
-  return { overlay, openPalette: () => setPaletteOpen(true) }
+  return { overlay, openPalette: () => setPaletteOpen(true), openSearch, openHelp: () => setHelpOpen(true) }
 }

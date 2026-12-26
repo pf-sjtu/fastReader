@@ -9,6 +9,8 @@ import { isReadOnly, missingBookIds, sortedItems } from '@/services/library/coll
 import { describeRemoval } from '@/services/library/collectionsSafety'
 import type { LibraryEntry } from '@/services/library/types'
 import { useCollectionsStore } from '@/stores/collections'
+import { confirmAction } from '@/lib/confirmAction'
+import { removeListItem } from './removeListItem'
 
 /** 清理确认里最多列出几本 */
 const CONFIRM_LIST_MAX = 10
@@ -35,7 +37,7 @@ interface Props {
 export function ListView({ listId, shelfById, shelfIds, catalogReady, cleanupAllowed, onBack, onOpenBook, disabled }: Props) {
   const { t } = useTranslation()
   const doc = useCollectionsStore((s) => s.doc)
-  const { renameList, deleteList, removeFromList, moveInList, purgeBooks } = useCollectionsStore.getState()
+  const { renameList, deleteList, moveInList, purgeBooks } = useCollectionsStore.getState()
   const [renaming, setRenaming] = useState<string | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
   const list = doc.lists[listId]
@@ -96,8 +98,12 @@ export function ListView({ listId, shelfById, shelfIds, catalogReady, cleanupAll
               className="text-destructive"
               aria-label={t('collections.deleteList')}
               title={t('collections.deleteList')}
-              onClick={() => {
-                if (window.confirm(t('collections.deleteListConfirm', { name: list.name })) && fail(deleteList(listId))) onBack()
+              onClick={async () => {
+                const action = t('collections.deleteList')
+                const description = t('collections.deleteListConfirm', { name: list.name }) + ' ' + t('collections.listCount', { count: items.length })
+                if (!await confirmAction({ title: action, description, action })) return
+                if (list !== useCollectionsStore.getState().doc.lists[listId]) return toast.info(t('actions.changed'))
+                if (fail(deleteList(listId))) onBack()
               }}
             >
               <Trash2 className="size-4" />
@@ -109,14 +115,17 @@ export function ListView({ listId, shelfById, shelfIds, catalogReady, cleanupAll
             variant="outline"
             size="xs"
             className="ml-auto"
-            onClick={() => {
+            onClick={async () => {
               // 范围是全部书单与标签，不只当前书单：确认前把将移除的条目列出来
               const { titles, tagOnly } = describeRemoval(doc, missing)
               const shown = titles.slice(0, CONFIRM_LIST_MAX).map((n) => `· ${n}`)
               const more = titles.length > CONFIRM_LIST_MAX ? [t('collections.cleanMore', { count: titles.length - CONFIRM_LIST_MAX })] : []
               const tags = tagOnly > 0 ? [t('collections.cleanTagOnly', { count: tagOnly })] : []
               const text = [t('collections.cleanMissingConfirm', { count: missingCount }), ...shown, ...more, ...tags].join('\n')
-              if (window.confirm(text)) fail(purgeBooks(missing))
+              const action = t('actions.clean')
+              if (!await confirmAction({ title: action, description: text, action })) return
+              if (doc !== useCollectionsStore.getState().doc) return toast.info(t('actions.changed'))
+              fail(purgeBooks(missing))
             }}
           >
             {t('collections.cleanMissing', { count: missingCount })}
@@ -169,7 +178,7 @@ export function ListView({ listId, shelfById, shelfIds, catalogReady, cleanupAll
                     <Button variant="ghost" size="icon-sm" disabled={i === items.length - 1} aria-label={`${t('collections.moveDown')}: ${it.title}`} title={t('collections.moveDown')} onClick={() => moveInList(listId, it.bookId, i + 1)}>
                       <ArrowDown className="size-4" />
                     </Button>
-                    <Button variant="ghost" size="icon-sm" aria-label={`${t('collections.remove')}: ${it.title}`} title={t('collections.remove')} onClick={() => removeFromList(listId, it.bookId)}>
+                    <Button variant="ghost" size="icon-sm" aria-label={`${t('collections.remove')}: ${it.title}`} title={t('collections.remove')} onClick={() => removeListItem(listId, it.bookId)}>
                       <X className="size-4" />
                     </Button>
                   </div>

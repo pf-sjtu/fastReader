@@ -6,6 +6,7 @@
 import { DispatchStopped, fatalReason, type RunControl } from '../failure/run'
 import { estimateRequest } from '../runEstimate'
 import { failureFrom, httpEvidence } from '../failure/classify'
+import { rejectsImageInput } from '../ocr/visionError'
 import type {
   AICallOptions,
   AIGenerateResult,
@@ -239,7 +240,8 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
     return Object.assign(new AIRequestError(
       `${label} API请求失败: ${failureFrom(evidence).message}`,
       { status: response.status, retryAfterMs }
-    ), evidence)
+    ), evidence, evidence.source === 'upstream' && failure.kind === 'unknown' && rejectsImageInput(response.status, body)
+      ? { imageInputUnsupported: true } : {})
   }
 
   protected isRunFailure(response: Response, body: string) {

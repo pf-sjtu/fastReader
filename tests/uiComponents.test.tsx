@@ -291,6 +291,11 @@ describe('CloudCacheSection 云缓存状态提示', () => {
       />
     )
 
+  it('旧摘要也显示实际来源文件名', () => {
+    m = found({ source: 'WebDAV', fileName: '旧文件.txt' })
+    expect(m.container.textContent).toContain('旧文件.txt')
+  })
+
   it('费用为 0 时不会把数字 0 渲染到页面上（`costUSD && …` 的老坑）', () => {
     m = found({ costUSD: 0, costRMB: 0 })
     const dl = m.container.querySelector('dl')!

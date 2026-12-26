@@ -19,6 +19,7 @@ from .model_quirks import QuirkStore
 from .prompts import PromptTemplates, resolve_prompts_dir
 from .retry import RetryPolicy
 from .checkpoint import ChapterCheckpoint
+from .run_usage import RunUsage
 from .formatter import ResultFormatter, build_metadata
 from .logger import Logger
 from .chapter_extractor import ChapterExtractorFactory, Chapter
@@ -35,11 +36,13 @@ __all__ = ["BatchProcessor", "ChapterOutcome", "FAILED_CHAPTER_RATIO_LIMIT"]
 class BatchProcessor:
     """批量处理器"""
 
-    def __init__(self, config: Config, logger: Logger, auto_confirm: bool = False):
+    def __init__(self, config: Config, logger: Logger, auto_confirm: bool = False,
+                 checkpoint_policy: Optional[str] = None):
         self.config = config
         self.logger = logger
         # 无人值守（计划任务 / 后台）运行时跳过「按 Enter 开始」
         self.auto_confirm = auto_confirm
+        self.checkpoint_policy = checkpoint_policy
         self.webdav = WebDAVClientWrapper(config.webdav, logger)
 
         # Prompt 模板：配置 promptVersionConfig > 共享 YAML
@@ -162,7 +165,7 @@ class BatchProcessor:
 
         except KeyboardInterrupt:
             print("\n⚠️  用户中断处理")
-            return BatchResult()
+            return BatchResult(interrupted=True)
         except Exception as e:
             self.logger.error(f"批量处理异常: {e}", exc_info=True)
             return BatchResult(
@@ -249,11 +252,14 @@ class BatchProcessor:
             print(f"[{i + 1:02d}/{len(books)}] 📖 开始处理: {book.name}")
             print(f"{'=' * 60}")
 
+            usage = RunUsage()
             try:
-                book_result = self._process_single_book(book, cached_files)
+                book_result = self._process_single_book(book, cached_files, usage)
             except KeyboardInterrupt:
-                print("\n⚠️  用户中断处理")
-                break
+                # 章节线程池已退出，在途响应都已计量。先结算当前书，再停止队列。
+                result.interrupted = True
+                book_result = ProcessingResult(success=False, book_name=book.name, error="用户中断处理",
+                                               **usage.totals(self.ai_client))
             except Exception as e:
                 book_result = ProcessingResult(success=False, book_name=book.name, error=f"处理异常: {e}")
 
@@ -263,18 +269,14 @@ class BatchProcessor:
                 result.skipped += 1
                 result.skipped_books.append({"name": book.name, "reason": preflight_skip})
                 self._log_progress(log_file, f"跳过 {tag}: {book.name} - 提取预检未通过：{preflight_skip}")
-            elif book_result.success:
+                continue
+
+            result.add_usage(book_result)
+            if book_result.success:
                 result.success += 1
-                result.total_cost_usd += book_result.cost_usd
-                result.total_cost_cny += book_result.cost_cny
 
                 print(f"\n✅ 处理完成: {book.name}")
                 print(f"   ⏱️  耗时: {self._format_time(book_time)}")
-                print(f"   💰 费用: ${book_result.cost_usd:.5f} / ¥{book_result.cost_cny:.5f}")
-                if book_result.input_tokens > 0:
-                    print(
-                        f"   📊 Token: 输入 {book_result.input_tokens:,} | 输出 {book_result.output_tokens:,}"
-                    )
                 self._log_progress(
                     log_file,
                     f"完成 {tag}: {book.name} - 成功 - 耗时 {book_time:.1f}s - 费用 ${book_result.cost_usd:.5f}",
@@ -286,6 +288,10 @@ class BatchProcessor:
                 print(f"   错误: {book_result.error}")
                 self._log_progress(log_file, f"失败 {tag}: {book.name} - {book_result.error}")
                 self.logger.write_error(book.name, str(book_result.error))
+            print(f"   📊 {batch_report.usage_line(book_result)}")
+            print(f"   💰 本轮费用: ${book_result.cost_usd:.5f} / ¥{book_result.cost_cny:.5f}")
+            if result.interrupted:
+                break
 
         result.processing_time = time.time() - (self._start_time or 0)
         return result
@@ -299,29 +305,35 @@ class BatchProcessor:
             model=self.model_name, prompt_version=self.prompt_templates.version,
             book_type=self.config.processing.bookType,
             language=self.config.processing.outputLanguage,
+            restart=self.checkpoint_policy == "restart",
         )
 
     def _summarize_chapters(
-        self, book: BookFile, chapters: list[Chapter], checkpoint: Optional[ChapterCheckpoint] = None
+        self, book: BookFile, chapters: list[Chapter], checkpoint: Optional[ChapterCheckpoint] = None,
+        usage: Optional[RunUsage] = None,
     ) -> tuple[list[ChapterOutcome], ChapterCheckpoint]:
         """章节级并发总结"""
         assert self.ai_client is not None
-        checkpoint = checkpoint or self._checkpoint_for(book)
+        if checkpoint is None:
+            checkpoint = self._checkpoint_for(book)
         outcomes = summarize_chapters(
             self.ai_client, checkpoint, chapters,
             self.config.processing.bookType, self.config.processing.outputLanguage,
-            self.config.batch.concurrency,
+            self.config.batch.concurrency, usage=usage, prompts=self.prompt_templates,
+            policy=self.checkpoint_policy, warn=self.logger.warning,
         )
         return outcomes, checkpoint
 
     def _process_single_book(
-        self, book: BookFile, cached_files: set[str]
+        self, book: BookFile, cached_files: set[str], usage: Optional[RunUsage] = None,
     ) -> ProcessingResult:
         """处理单本书"""
         start_time = time.time()
+        usage = usage or RunUsage()
 
         def fail(error: str) -> ProcessingResult:
             return ProcessingResult(success=False, book_name=book.name, error=error,
+                                    **usage.totals(self.ai_client),
                                     processing_time=time.time() - start_time)
 
         # 1. 下载
@@ -378,9 +390,7 @@ class BatchProcessor:
 
             # 4. 章节摘要
             print(f"\n🤖 正在调用 AI 处理（并发 {self.config.batch.concurrency}）...")
-            outcomes, checkpoint = self._summarize_chapters(book, chapters, checkpoint)
-            in_tok = sum(o.input_tokens for o in outcomes)
-            out_tok = sum(o.output_tokens for o in outcomes)
+            outcomes, checkpoint = self._summarize_chapters(book, chapters, checkpoint, usage)
             failed = sum(1 for o in outcomes if o.status == "failed")
             skipped = sum(1 for o in outcomes if o.status == "skipped")
 
@@ -393,13 +403,11 @@ class BatchProcessor:
             # 5. 后处理只喂成功章节
             assert self.ai_client is not None
             post = post_process(self.ai_client, outcomes, book_content.title,
-                                self.config.processing.outputLanguage)
-            in_tok += post.input_tokens
-            out_tok += post.output_tokens
+                                self.config.processing.outputLanguage, usage)
             connections, overall = post.connections, post.overall
 
             # 6. 费用（含关联/全书 token）
-            cost_usd, cost_cny = self.ai_client.calculate_cost(in_tok, out_tok)
+            totals = usage.totals(self.ai_client)
 
             # 7. 生成产物（与前端统一格式一致）
             chapter_rows = [(o.title, o.summary) for o in outcomes]
@@ -414,10 +422,10 @@ class BatchProcessor:
                 chapter_count=len(chapters),
                 original_char_count=total_chars,
                 processed_char_count=sum(len(s) for _, s in chapter_rows) + len(connections) + len(overall),
-                input_tokens=in_tok,
-                output_tokens=out_tok,
-                cost_usd=cost_usd,
-                cost_cny=cost_cny,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                cost_usd=totals["cost_usd"],
+                cost_cny=totals["cost_cny"],
                 skipped_chapters=skipped,
                 is_partial=(failed + skipped) > 0,
             )
@@ -450,12 +458,11 @@ class BatchProcessor:
                 book_name=book.name,
                 metadata=metadata,
                 content=content,
-                cost_usd=cost_usd,
-                cost_cny=cost_cny,
-                input_tokens=in_tok,
-                output_tokens=out_tok,
+                **totals,
                 processing_time=time.time() - start_time,
             )
+        except Exception as e:
+            return fail(f"处理异常: {e}")
         finally:
             try:
                 os.remove(local_path)

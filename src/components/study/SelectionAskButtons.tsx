@@ -3,9 +3,6 @@ import { CircleHelp, MessageCircleQuestion } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { dispatchSelectionAsk, type SelectionAskDetail } from '@/study/selectionAskEvents'
 
-/** 工具条上每个按钮的估算宽度（布局用：工具条宽度 = 按钮数 × 它 + 内边距） */
-export const SELECTION_BUTTON_WIDTH = 72
-
 interface Props extends Omit<SelectionAskDetail, 'explain'> {
   /** 点完之后（收起工具条、清掉选区） */
   onDone?: () => void

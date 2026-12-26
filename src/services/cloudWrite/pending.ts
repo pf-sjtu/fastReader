@@ -1,4 +1,5 @@
 import { createStore, set, setMany, get, del, entries, keys } from 'idb-keyval'
+import { protectedWrite } from '../localData/storage'
 import i18n from '@/i18n'
 import type { BatchProcessingResult } from '@/types/batch'
 import type { Packet } from './parts'
@@ -60,9 +61,9 @@ export async function keepPending(job: Pending, previous?: Pending) {
   try {
     if (previous) {
       // 同一事务把旧目标交给后台补传，避免断电后两个目标都关联同一队列项。
-      await setMany([[previous.id, previous], [job.id, job]], db())
+      await protectedWrite(() => setMany([[previous.id, previous], [job.id, job]], db()))
       volatile.delete(previous.id)
-    } else await set(job.id, job, db())
+    } else await protectedWrite(() => set(job.id, job, db()))
     volatile.delete(job.id)
   } catch {
     if (previous) volatile.set(previous.id, previous)

@@ -11,6 +11,8 @@ import type { TraceSourceProps } from '@/components/workspace/useSummaryTracebac
 import { createNoteResolver, type NoteResolver } from '@/notes/anchor'
 import { noteSearchText } from '@/notes/noteText'
 import { useNotesStore } from '@/notes/notesStore'
+import { artifactTarget } from '@/services/artifacts'
+import { offerUndo } from '@/lib/undo'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -27,7 +29,16 @@ const BAR = ['border-l-primary', 'border-l-info', 'border-l-success', 'border-l-
 /** 笔记页签：按章节顺序列出划线与批注，可编辑批注、跳回章节、导出 Markdown */
 export function NotesPanel({ bookTitle, chapters, onJumpChapter, trace }: Props) {
   const { t } = useTranslation()
-  const { notes, editingId, update, remove, setEditing, sync } = useNotesStore()
+  const { notes, editingId, update, remove, setEditing, sync, bookKey } = useNotesStore()
+  const deleteNote = (id: string) => {
+    if (!bookKey || bookKey !== useNotesStore.getState().bookKey) return
+    const target = artifactTarget()
+    const deleted = remove(id)
+    if (!deleted) return
+    offerUndo(t('actions.noteDeleted', { text: (deleted.comment || deleted.quote).slice(0, 36) }), async () => {
+      if (!await useNotesStore.getState().restoreDeleted(bookKey, deleted, target)) toast.info(t('actions.changed'))
+    })
+  }
   const src = useSourceNotes(notes, chapters, trace)
   const groups = useMemo(() => groupNotes(notes, chapters, src.sourceChapterIndex), [notes, chapters, src.sourceChapterIndex])
 
@@ -138,6 +149,7 @@ export function NotesPanel({ bookTitle, chapters, onJumpChapter, trace }: Props)
                   rows={3}
                   maxLength={MAX_COMMENT}
                   defaultValue={n.comment}
+                  aria-label={t('notes.commentPlaceholder')}
                   placeholder={t('notes.commentPlaceholder')}
                   onBlur={(e) => {
                     update(n.id, { comment: e.target.value })
@@ -156,7 +168,7 @@ export function NotesPanel({ bookTitle, chapters, onJumpChapter, trace }: Props)
                     {t('notes.source.jump')}
                   </Button>
                 )}
-                <Button size="icon-xs" variant="ghost" aria-label={t('notes.delete')} title={t('notes.delete')} onClick={() => remove(n.id)}>
+                <Button size="icon-xs" variant="ghost" aria-label={t('notes.delete')} title={t('notes.delete')} onClick={() => deleteNote(n.id)}>
                   <Trash2 className="size-3.5" />
                 </Button>
               </div>

@@ -5,6 +5,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { StatusBadge } from '@/components/ui/status-badge'
+import { Elapsed, ProgressAnnouncement } from '@/components/ProgressFeedback'
+import { batchProcessingEngine } from '@/services/batchProcessingEngine'
 import { Progress } from '@/components/ui/progress'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ChevronDown, ChevronUp, Play, Pause, Square, Trash2, Loader2, CheckCircle, XCircle, DollarSign, FolderOpen, X, RotateCcw } from 'lucide-react'
@@ -22,6 +24,16 @@ export function BatchQueuePanel() {
   )
   const { isProcessing: isStoreProcessing, isPaused: isStorePaused, currentItem } = useBatchProcessingStatus()
   const stats = useBatchStats()
+  const since = useBatchQueueStore(s => s.runner?.startedAt)
+  // 只在本机呈现阶段，不把逐章变化写进共享队列。
+  const [detail, setDetail] = useState<{ id: string; percent: number; step: string }>()
+  useEffect(() => {
+    batchProcessingEngine.setCallbacks({
+      onItemProgress: (id, percent, step) => setDetail({ id, percent, step }),
+    })
+    return () => batchProcessingEngine.setCallbacks({ onItemProgress: undefined })
+  }, [])
+  const active = currentItem?.status === 'processing' && currentItem.id === detail?.id ? detail : undefined
   const controls = useBatchQueueControls()
   const [isOpen, setIsOpen] = useState(false)
 
@@ -64,6 +76,11 @@ export function BatchQueuePanel() {
   const settled = stats.completed + stats.partial + stats.failed + stats.skipped
   const progressPercent = stats.total > 0 ? Math.round((settled / stats.total) * 100) : 0
 
+  const step = isStorePaused ? t('batch.paused')
+    : isStoreProcessing ? active?.step ?? t('batch.status.processing')
+    : settled === stats.total ? t('batch.toast.finishedDesc', { ...stats })
+    : stats.failed ? t('batch.statLine.failed', { count: stats.failed }) : t('batch.status.pending')
+
   // No queue items - don't render
   if (queue.length === 0) {
     return null
@@ -72,12 +89,14 @@ export function BatchQueuePanel() {
   return (
 
     <Collapsible open={isOpen} onOpenChange={setIsOpen} className="w-full">
+      <ProgressAnnouncement step={step} chapterStage={t('progress.generatingSummaries')}
+        progress={progressPercent} running={isStoreProcessing && !isStorePaused} />
       <CollapsibleTrigger asChild>
         <button
           type="button"
-          className="w-full text-left flex items-center justify-between p-3 bg-muted rounded-lg cursor-pointer hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="w-full text-left flex flex-wrap items-center justify-between gap-1 p-3 bg-muted rounded-lg cursor-pointer hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <FolderOpen className="h-4 w-4" />
             <span className="font-medium text-sm">{t('batch.panelTitle')}</span>
             <Badge variant="secondary">{queue.length}</Badge>
@@ -95,6 +114,12 @@ export function BatchQueuePanel() {
               <ChevronDown className="h-4 w-4" />
             )}
           </div>
+          {(isStoreProcessing || isStorePaused) && (
+            <span className="flex min-w-0 basis-full items-center gap-2 text-xs text-muted-foreground">
+              <span className="truncate" title={step}>{step}</span>
+              {!isStorePaused && <Elapsed since={since} />}
+            </span>
+          )}
         </button>
       </CollapsibleTrigger>
       <BatchConfigBanner onConfirm={controls.confirmConfig} />
@@ -102,7 +127,7 @@ export function BatchQueuePanel() {
       <CollapsibleContent>
         <div className="mt-2 space-y-3">
           {/* Progress bar */}
-          <Progress value={progressPercent} className="h-1.5" />
+          <Progress aria-label={t('batch.panelTitle')} value={progressPercent} className="h-1.5" />
 
           {/* Current item */}
           {currentItem && (
@@ -112,8 +137,8 @@ export function BatchQueuePanel() {
                 <span className="font-medium truncate flex-1">{currentItem.fileName}</span>
                 <BatchStatusBadge status={currentItem.status} className="text-xs" />
               </div>
-              {currentItem.progress > 0 && currentItem.progress < 100 && (
-                <Progress value={currentItem.progress} className="h-1 mt-1" />
+              {currentItem.status === 'processing' && (
+                <Progress aria-label={currentItem.fileName} value={active?.percent ?? currentItem.progress} className="h-1 mt-1" />
               )}
             </div>
           )}

@@ -1,6 +1,7 @@
 import i18n from '../../src/i18n'
 import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from 'vitest'
 import { act } from 'react'
+import { toast } from 'sonner'
 import { mount, flush, click } from '../uiTestUtils'
 import { MarkdownCard } from '@/components/MarkdownCard'
 
@@ -47,6 +48,27 @@ const menuItems = () => Array.from(document.querySelectorAll<HTMLElement>('[role
  * 收起时也能看到有哪些操作，标题行更紧凑（原先「复制 / 阅读原文 / …」把正文往下挤了一整行）。
  */
 describe('MarkdownCard：标题行右侧就是工具区', () => {
+  it('剪贴板拒绝写入时只提示失败', async () => {
+    const success = vi.spyOn(toast, 'success').mockReturnValue(1)
+    const error = vi.spyOn(toast, 'error').mockReturnValue(2)
+    const writeText = vi.fn().mockRejectedValue(new DOMException('Denied', 'NotAllowedError'))
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    try {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+      m = mount(card())
+      click(toolbar()!.querySelector('button[aria-label="复制"]'))
+      await flush()
+      expect(writeText).toHaveBeenCalledWith('## 摘要')
+      expect(error).toHaveBeenCalledWith('复制失败')
+      expect(success).not.toHaveBeenCalled()
+    } finally {
+      if (original) Object.defineProperty(navigator, 'clipboard', original)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+      success.mockRestore()
+      error.mockRestore()
+    }
+  })
+
   it('收起时工具区已经在标题行里（不必展开才看得到操作）', () => {
     m = mount(card())
     expect(toolbar()).not.toBeNull()
@@ -68,7 +90,8 @@ describe('MarkdownCard：标题行右侧就是工具区', () => {
   it('标题完整、带序号；点整行切换展开（受控模式回调带章节 id）；读屏名称含标题', () => {
     m = mount(card())
     expect(toggle().textContent).toContain('第一章 从标牌到纳贝斯克')
-    expect(toggle().textContent).toContain('01')
+    expect(root().querySelector('[data-slot="chapter-number"]')?.textContent).toBe('01')
+    expect(toggle().textContent).toBe(toggle().getAttribute('aria-label'))
     click(toggle())
     expect(onExpandChange).toHaveBeenCalledWith(true, 'c1')
     expect(toggle().getAttribute('aria-label')).toContain('第一章 从标牌到纳贝斯克')
@@ -84,7 +107,7 @@ describe('MarkdownCard：标题行右侧就是工具区', () => {
 
   it('showIndex=false（全书关联/总结这类单张卡）不显示序号', () => {
     m = mount(card({ showIndex: false }))
-    expect(toggle().textContent).not.toContain('01')
+    expect(root().querySelector('[data-slot="chapter-number"]')).toBeNull()
   })
 })
 

@@ -1,5 +1,6 @@
 // 状态栏里的「当前模型 + 思考强度」切换器：点开即可换模型、调思考强度，不必进设置页
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { openSettings } from '@/stores/openSettings'
 import { useTranslation } from 'react-i18next'
 import { Brain, Check, ChevronDown, KeyRound, Search } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -29,6 +30,8 @@ export interface ModelSwitcherProps {
 
 export function ModelSwitcher({ disabled, tokenUsage = 0, className }: ModelSwitcherProps) {
   const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   const providers = useAIConfigStore((s) => s.ai.providers)
   const active = useAIConfigStore((s) => s.ai.active)
   const effort = useAIConfigStore((s) => s.ai.reasoningEffort ?? 'auto')
@@ -52,25 +55,30 @@ export function ModelSwitcher({ disabled, tokenUsage = 0, className }: ModelSwit
   const activeProvider = providers.find((p) => p.id === active.providerId)
   const activeModel = activeProvider?.models.find((m) => m.id === active.modelId)
   const label = activeModel?.label || activeModel?.id || runtime.model || t('modelSwitcher.none')
-  const missingKey = runtime.hasCredentials !== true
+  const missingKey = runtime.hasCredentials !== true || !runtime.model || !providers.some(p =>
+    p.id === runtime.providerId && p.models.some(m => m.id === runtime.model && m.enabled))
+  const triggerLabel = missingKey ? t('statusBar.noApiKey') : label
+  const effortLabel = effort !== 'auto' && !missingKey ? t(`modelSwitcher.effort.${effort}`) : ''
+  const usageLabel = tokenUsage > 0 ? formatTokens(tokenUsage) : ''
 
   return (
-    <DropdownMenu onOpenChange={(open) => !open && setQuery('')}>
+    <DropdownMenu open={open} onOpenChange={(next) => { setOpen(next); if (!next) setQuery('') }}>
       <DropdownMenuTrigger asChild disabled={disabled}>
         <Button
+          ref={trigger}
           variant="outline"
           size="sm"
           title={label}
           className={cn('max-w-[18rem] gap-1.5 px-2.5 font-normal', missingKey && 'border-destructive-border text-destructive', className)}
-          aria-label={t('modelSwitcher.trigger', { model: label })}
+          aria-label={t('modelSwitcher.trigger', { model: [triggerLabel, effortLabel, usageLabel].filter(Boolean).join(' ') })}
         >
           {missingKey ? <KeyRound className="h-3.5 w-3.5 shrink-0" /> : <Brain className="h-3.5 w-3.5 shrink-0" />}
           {/* 窄容器（顶栏 <992px）只留图标：模型名是顶栏第一大头，先于其它控件退让 */}
-          <span className="hidden min-w-0 truncate text-xs @[992px]:block">{missingKey ? t('statusBar.noApiKey') : label}</span>
-          {effort !== 'auto' && !missingKey && (
-            <span className="hidden shrink-0 rounded-md bg-primary-muted px-1 text-xs text-primary @[1080px]:inline-flex">{t(`modelSwitcher.effort.${effort}`)}</span>
+          <span className="hidden min-w-0 truncate text-xs @[992px]:block">{triggerLabel}</span>
+          {effortLabel && (
+            <span className="hidden shrink-0 rounded-md bg-primary-muted px-1 text-xs text-primary @[1080px]:inline-flex">{effortLabel}</span>
           )}
-          {tokenUsage > 0 && <span className="hidden shrink-0 text-xs text-muted-foreground @[1180px]:inline-flex">{formatTokens(tokenUsage)}</span>}
+          {usageLabel && <span className="hidden shrink-0 text-xs text-muted-foreground @[1180px]:inline-flex">{usageLabel}</span>}
           <ChevronDown className="hidden h-3.5 w-3.5 shrink-0 opacity-60 @[992px]:block" />
         </Button>
       </DropdownMenuTrigger>
@@ -116,8 +124,17 @@ export function ModelSwitcher({ disabled, tokenUsage = 0, className }: ModelSwit
             />
           </div>
         </div>
+        {groups.length === 0 && (
+          <div className="space-y-2 px-3 pb-3 text-center text-xs text-muted-foreground">
+            <p>{t('aiProvider.noEnabledModels')}</p>
+            <Button size="sm" onClick={() => {
+              setQuery('')
+              setOpen(false)
+              openSettings('ai-providers', trigger.current)
+            }}>{t('aiProvider.add')}</Button>
+          </div>
+        )}
         <div className="max-h-72 overflow-y-auto px-1 pb-1" role="listbox" aria-label={t('modelSwitcher.models')}>
-          {groups.length === 0 && <p className="px-3 py-4 text-center text-xs text-muted-foreground">{t('aiProvider.noEnabledModels')}</p>}
           {groups.map(({ provider, models }) => (
             <div key={provider.id} className="py-1">
               <div className="flex items-center justify-between px-2 py-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">

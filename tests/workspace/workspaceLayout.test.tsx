@@ -1,7 +1,8 @@
+import 'fake-indexeddb/auto'
 import i18n from '../../src/i18n'
 import { describe, it, expect, vi, afterEach, beforeAll, afterAll, beforeEach } from 'vitest'
 import { act } from 'react'
-import { mount, flush, click } from '../uiTestUtils'
+import { mount, flush, click, findButton, waitFor } from '../uiTestUtils'
 import { SourceSelectionToolbar } from '@/components/notes/SourceSelectionToolbar'
 import { ReaderWorkspace } from '@/components/workspace/ReaderWorkspace'
 import { BODY_MIN_WIDTH, COMPACT_BELOW, containerWidth, fitColumns, isCompactWidth, wideBonus } from '@/components/workspace/columns'
@@ -101,6 +102,7 @@ const book = {
 
 const props = {
   bookSummary: book,
+  skipAutoStudy: true,
   file: null,
   processing: false,
   isMobile: false,
@@ -129,10 +131,43 @@ beforeEach(() => {
 afterEach(() => {
   mounted?.unmount()
   mounted = null
+  // 抽屉由 history.state 持有，卸载组件不会自动回退当前记录。
+  history.replaceState(null, '')
   setViewport(realWidth)
 })
 
 describe('紧凑布局对照抽屉', () => {
+  it('软键盘缩小视口时送入整行问书操作，关闭后清理定位和监听', async () => {
+    setViewport(390)
+    const viewport = Object.assign(new EventTarget(), { height: 440, offsetTop: 12, width: 390, offsetLeft: 0 })
+    vi.stubGlobal('visualViewport', viewport)
+    try {
+      useReadingFocusStore.setState({ companionTab: 'ask' })
+      mounted = mount(<ReaderWorkspace {...props} isMobile skipAutoStudy />)
+      await flush()
+      click(findButton('对照'))
+      await waitFor(() => expect(document.querySelector('[role="dialog"] textarea')).toBeTruthy())
+      const drawer = document.querySelector<HTMLElement>('[role="dialog"]')!
+      const input = drawer.querySelector('textarea')!
+      const row = input.parentElement!
+      expect(row.querySelector('button')).toBeTruthy()
+      row.scrollIntoView = vi.fn()
+      act(() => input.focus())
+      viewport.height = 335
+      viewport.dispatchEvent(new Event('resize'))
+      expect(row.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'instant' })
+      expect(drawer.style.maxHeight).toBe('335px')
+      expect(drawer.style.bottom).toBe(`${window.innerHeight - 347}px`)
+      click(drawer.querySelector('[data-slot="sheet-close"]'))
+      await flush()
+      viewport.dispatchEvent(new Event('scroll'))
+      expect(drawer.style.bottom).toBe('')
+      expect(drawer.style.maxHeight).toBe('')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([
     [390, '图谱', 'graph'], [390, '时间线', 'timeline'], [390, '事件', 'timeline'],
     [800, '图谱', 'graph'], [800, '时间线', 'timeline'], [800, '事件', 'timeline'],

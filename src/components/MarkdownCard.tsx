@@ -138,9 +138,14 @@ export const MarkdownCard = memo(function MarkdownCard({
   const hasMenu = showViewContent || canClear
   const hasToolbar = showCopyButton || canRead || hasMenu
 
-  const copy = () => {
+  const copy = async () => {
     if (!markdownContent) return
-    void navigator.clipboard.writeText(markdownContent)
+    try {
+      await navigator.clipboard.writeText(markdownContent)
+    } catch {
+      toast.error(t('notes.copyFailed'))
+      return
+    }
     toast.success(t('common.copiedToClipboard'), { duration: 2000, position: 'top-center' })
   }
 
@@ -157,7 +162,8 @@ export const MarkdownCard = memo(function MarkdownCard({
         收起状态下也能直接看到有哪些操作。
         标题与折叠箭头各自是按钮（点击折叠），工具区 stopPropagation，避免点工具时误折叠。
       */}
-      <div className="flex w-full items-start gap-3 px-3 py-3 sm:px-4">
+      <div data-slot="chapter-heading" className="flex w-full items-start gap-3 px-3 py-3 sm:px-4">
+        {showIndex && <span data-slot="chapter-number" aria-hidden="true" className="mt-[0.3em] w-5 shrink-0 text-xs tabular-nums text-muted-foreground">{String(index + 1).padStart(2, '0')}</span>}
         <button
           type="button"
           onClick={handleToggleCollapse}
@@ -168,7 +174,6 @@ export const MarkdownCard = memo(function MarkdownCard({
           title={toggleLabel}
           className="flex min-w-0 flex-1 items-start gap-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
-          {showIndex && <span className="mt-[0.3em] w-5 shrink-0 text-xs tabular-nums text-muted-foreground">{String(index + 1).padStart(2, '0')}</span>}
           <span className="t-title min-w-0 flex-1">{title}</span>
         </button>
         {hasToolbar && (

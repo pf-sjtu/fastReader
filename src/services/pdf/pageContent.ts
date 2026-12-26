@@ -62,34 +62,51 @@ export async function readPageLayout(pdf: PDFDocumentProxy, pageNum: number, sig
   }
 }
 
+/** 显式释放位图，避免等 GC 才回收大页。 */
+export function releasePage(page: RenderedPage) {
+  if (page.canvas) {
+    page.canvas.width = 0
+    page.canvas.height = 0
+  }
+  page.pdfPage?.cleanup()
+}
+
 /** 获取阅读器显示用的页面内容 */
 export async function renderPageContent(
   pdfDocument: PDFDocumentProxy,
   pageNumber: number,
-  readText: typeof extractTextFromItems
+  signal?: AbortSignal
 ): Promise<RenderedPage> {
+  signal?.throwIfAborted()
+  const page = await pdfDocument.getPage(pageNumber)
+  let canvas: HTMLCanvasElement | undefined
   try {
-    const page = await pdfDocument.getPage(pageNumber)
-
-    // 获取文本内容
+    signal?.throwIfAborted()
     const textContent = await page.getTextContent()
-    const pageText = readText(textContent.items as unknown[])
+    signal?.throwIfAborted()
+    const pageText = extractTextFromItems(textContent.items)
 
     // 创建canvas用于渲染PDF页面
     const viewport = page.getViewport({ scale: PAGE_RENDER_SCALE })
-    const canvas = document.createElement('canvas')
+    canvas = document.createElement('canvas')
     const context = canvas.getContext('2d')
+    if (!context) throw new Error('PDF 画布不可用')
 
     canvas.height = viewport.height
     canvas.width = viewport.width
 
-    if (context) {
-      const renderContext = {
-        canvasContext: context,
-        viewport: viewport,
-        canvas: canvas
-      }
-      await page.render(renderContext).promise
+    const task = page.render({ canvasContext: context, viewport, canvas })
+    const cancel = () => {
+      task.cancel()
+      // 翻页可能立即申请新画布，不能等旧 promise 结算才释放。
+      canvas!.width = canvas!.height = 0
+    }
+    signal?.addEventListener('abort', cancel, { once: true })
+    try {
+      await task.promise
+      signal?.throwIfAborted()
+    } finally {
+      signal?.removeEventListener('abort', cancel)
     }
 
     return {
@@ -101,7 +118,7 @@ export async function renderPageContent(
       viewport
     }
   } catch (error) {
-    logger.warn(`❌ [DEBUG] 获取页面内容失败 (页面 ${pageNumber}):`, error)
-    return { textContent: '' }
+    releasePage({ textContent: '', pdfPage: page, canvas })
+    throw error
   }
 }

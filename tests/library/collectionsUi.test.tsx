@@ -4,7 +4,9 @@
 import i18n from '../../src/i18n'
 import { describe, it, expect, vi, afterEach, beforeAll, afterAll, beforeEach } from 'vitest'
 import { act } from 'react'
-import { mount, click, findButton, typeInto } from '../uiTestUtils'
+import { mount, click, findButton, flush, typeInto } from '../uiTestUtils'
+import { ActionDialogs } from '@/components/ActionDialogs'
+import { useUndoItems } from '@/lib/undo'
 
 vi.mock('@/services/webdavService', () => ({
   webdavService: { downloadFileAsFile: vi.fn(), existsStatus: vi.fn(), isInitialized: () => false, onInitialized: () => () => {} },
@@ -34,6 +36,7 @@ let mounted: ReturnType<typeof mount> | null = null
 afterEach(() => {
   mounted?.unmount()
   mounted = null
+  useUndoItems.setState({ items: [] })
   document.body.innerHTML = ''
   vi.clearAllMocks()
 })
@@ -130,30 +133,46 @@ describe('书单视图', () => {
     useLibraryStore.setState({ index, fresh: true, scannedAt: 1 })
   }
 
-  it('云端书目就绪且 WebDAV 本轮扫描成功后：失效成员标注，清理前列出将移除的条目，确认后移除', () => {
+  it('从书单连续移出后分别撤销，恢复原位置和标题', () => {
+    const id = setup()
+    const original = store().doc.lists[id].items
+    mounted = mount(<><LibraryView onOpenBook={() => {}} /><ActionDialogs /></>)
+    click(pressed('明清史'))
+    for (const name of ['乙书', '甲书']) click(mounted.container.querySelector(`button[aria-label="移除: ${name}"]`))
+    expect(rowTitles()).toEqual(['丙书'])
+    click(findButton('撤销'))
+    expect(rowTitles()).toEqual(['乙书', '丙书'])
+    click(findButton('撤销'))
+    expect(store().doc.lists[id].items).toEqual(original)
+  })
+
+  it('云端书目就绪且 WebDAV 本轮扫描成功后：失效成员标注，清理前列出将移除的条目，确认后移除', async () => {
     const id = setup()
     store().addToList(id, 'bk_gone', '旧书')
     scanned()
-    mounted = mount(<LibraryView onOpenBook={() => {}} />)
+    mounted = mount(<><LibraryView onOpenBook={() => {}} /><ActionDialogs /></>)
     click(pressed('明清史'))
     expect(mounted.container.textContent).toContain('已不在书库')
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     click(findButton(/清理全部书单与标签里的失效引用/))
-    const text = String(confirm.mock.calls[0][0])
+    const text = document.querySelector('[role="alertdialog"]')?.textContent
     expect(text).toContain('所有书单与所有标签')
     expect(text).toContain('· 旧书')
+    expect(Object.keys(store().doc.lists[id].items)).toContain('bk_gone')
+    click(findButton('清理失效引用'))
+    await flush()
     expect(Object.keys(store().doc.lists[id].items)).not.toContain('bk_gone')
     expect(Object.keys(store().doc.lists[id].items)).toHaveLength(3)
   })
 
-  it('用户取消确认：什么都不删', () => {
+  it('用户取消确认：什么都不删', async () => {
     const id = setup()
     store().addToList(id, 'bk_gone', '旧书')
     scanned()
-    mounted = mount(<LibraryView onOpenBook={() => {}} />)
+    mounted = mount(<><LibraryView onOpenBook={() => {}} /><ActionDialogs /></>)
     click(pressed('明清史'))
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
     click(findButton(/清理全部书单与标签里的失效引用/))
+    click(findButton('取消'))
+    await flush()
     expect(Object.keys(store().doc.lists[id].items)).toContain('bk_gone')
   })
 

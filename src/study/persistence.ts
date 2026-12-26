@@ -16,6 +16,8 @@ export interface AnsweredQuestion {
 }
 
 export interface StudyData {
+  /** 本机旧键只有总结指纹，不能从它反推云端书名。 */
+  artifactBookKey?: string
   kit: StudyKit | null
   quiz: Quiz | null
   answers: Record<string, AnsweredQuestion>

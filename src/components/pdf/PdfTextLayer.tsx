@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PageViewport } from 'pdfjs-dist'
-import { findOnPage, textItemsOf, type HighlightQuery, type PageHit, type PageTextItem } from './pageText'
+import { findOnPage, type HighlightQuery, type PageHit, type PageTextItem } from './pageText'
 import { loadTextLayer } from './loadTextLayer'
 
 export interface PageHighlight extends HighlightQuery {
@@ -24,25 +24,74 @@ interface Rendered {
   items: PageTextItem[]
 }
 
-/** 清除上一次的高亮：把拆开的 span 还原成纯文本 */
-function clearMarks(r: Rendered | null, touched: number[]) {
-  if (!r) return
-  for (const i of touched) if (r.divs[i]) r.divs[i].textContent = r.items[i].str
+// pdf.js 给横排词间的大间隙补一个零高度空格。它没有字形，不需要独立定位。
+// 仍按原词宽度测量，渲染后把空格接回对应文本节点，复制与引文偏移保留。
+function prepareLayer(content: Props['textContent']) {
+  type Item = PageTextItem & { height?: number; width?: number; dir?: string }
+  const source: unknown[] = []
+  const items: PageTextItem[] = []
+  const spaces: number[] = []
+  let previous: Item | undefined
+  for (const raw of content.items) {
+    const item = raw as Item
+    if (item.str === ' ' && item.height === 0 && !item.hasEOL && item.dir === 'ltr' &&
+        previous?.dir === 'ltr' && previous.str.trim() && !previous.hasEOL &&
+        previous.height && (item.width ?? 0) >= previous.height) {
+      spaces.push(items.length - 1)
+      items[items.length - 1] = { ...previous, str: previous.str + ' ' }
+      previous = undefined
+      continue
+    }
+    source.push(raw)
+    previous = typeof item.str === 'string' ? item : undefined
+    if (previous) items.push(previous)
+  }
+  return { content: spaces.length ? { ...content, items: source } : content, items, spaces }
+}
+
+/** 只拆掉搜索高亮，保留高亮内外的原文笔记。 */
+function clearMarks(touched: HTMLElement[]) {
+  for (const mark of touched) {
+    const parent = mark.parentNode
+    mark.replaceWith(...mark.childNodes)
+    parent?.normalize()
+  }
   touched.length = 0
 }
 
-function applyHit(r: Rendered, hit: PageHit, touched: number[]) {
+function applyHit(r: Rendered, hit: PageHit, touched: HTMLElement[]) {
   for (const s of hit.spans) {
     const el = r.divs[s.item]
-    const str = r.items[s.item]?.str
-    if (!el || str === undefined) continue
-    // 用 <mark> 而不是 <span>：pdf.js 的 `.textLayer span` 规则会把嵌套 span 绝对定位
-    const mark = document.createElement('mark')
-    mark.className = 'pdf-text-hit'
-    mark.textContent = str.slice(s.from, s.to)
-    el.replaceChildren(document.createTextNode(str.slice(0, s.from)), mark, document.createTextNode(str.slice(s.to)))
-    touched.push(s.item)
+    if (!el) continue
+    // 笔记可能把同一文本项切成多段。先收集节点，再按原文偏移逐段包裹，避免跨过笔记边界。
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    const nodes: Text[] = []
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text)
+    let offset = 0
+    for (const node of nodes) {
+      const from = Math.max(0, s.from - offset)
+      const to = Math.min(node.length, s.to - offset)
+      offset += node.length
+      if (from >= to) continue
+      const range = document.createRange()
+      range.setStart(node, from)
+      range.setEnd(node, to)
+      const mark = document.createElement('mark')
+      mark.className = 'pdf-text-hit'
+      range.surroundContents(mark)
+      touched.push(mark)
+    }
   }
+}
+
+/** 仅在 PDF 视口内定位，避免 scrollIntoView 连带滚动外层侧栏或抽屉。 */
+function revealHit(el: HTMLElement) {
+  const view = el.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')
+  if (!view || !view.clientHeight) return
+  const rect = el.getBoundingClientRect()
+  const top = view.getBoundingClientRect().top + view.clientTop
+  if (rect.top >= top && rect.bottom <= top + view.clientHeight) return
+  view.scrollTop += rect.top - top + (rect.height - view.clientHeight) / 2
 }
 
 /**
@@ -53,9 +102,9 @@ function applyHit(r: Rendered, hit: PageHit, touched: number[]) {
 export function PdfTextLayer({ textContent, viewport, canvas, highlight, onHighlightResult }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const [rendered, setRendered] = useState<Rendered | null>(null)
-  const items = useMemo(() => textItemsOf(textContent), [textContent])
+  const { content, items, spaces } = useMemo(() => prepareLayer(textContent), [textContent])
   const handled = useRef(0)
-  const touched = useRef<number[]>([])
+  const touched = useRef<HTMLElement[]>([])
 
   // 创建文本层；卸载 / 换页时 cancel 并清空
   useEffect(() => {
@@ -67,7 +116,11 @@ export function PdfTextLayer({ textContent, viewport, canvas, highlight, onHighl
       try {
         const TextLayer = await loadTextLayer()
         if (cancelled) return
-        layer = new TextLayer({ textContentSource: textContent as never, container, viewport })
+        layer = new TextLayer({ textContentSource: content as never, container, viewport })
+        // pdf.js 的 round() 尺寸依赖完整 viewer 的 --scale-round-x/y，且向下
+        // 取整会叠加画布边框误差。这里让绝对定位层贴合画布的实际内容框。
+        container.style.width = 'auto'
+        container.style.height = 'auto'
         await (layer as unknown as { render(): Promise<void> }).render()
       } catch (error) {
         // 取消渲染会 reject；其余错误只记录，页面照常可看（只是没有文本层）
@@ -75,6 +128,10 @@ export function PdfTextLayer({ textContent, viewport, canvas, highlight, onHighl
         return
       }
       if (cancelled) return
+      for (const index of spaces) {
+        const text = layer.textDivs[index]?.firstChild
+        if (text instanceof Text) text.appendData(' ')
+      }
       // pdf.js 查看器的约定：末尾占位块让拖选越过页尾时不会选到别处
       const end = document.createElement('div')
       end.className = 'endOfContent'
@@ -88,7 +145,7 @@ export function PdfTextLayer({ textContent, viewport, canvas, highlight, onHighl
       touched.current = []
       setRendered(null)
     }
-  }, [textContent, viewport, items])
+  }, [content, viewport, items, spaces])
 
   // 对齐：画布显示尺寸变化（面板变窄、窗口缩放、侧栏 / 抽屉切换）时更新缩放变量与偏移
   useEffect(() => {
@@ -105,6 +162,8 @@ export function PdfTextLayer({ textContent, viewport, canvas, highlight, onHighl
       if (width <= 0) return
       container.style.left = `${c.left - w.left + border}px`
       container.style.top = `${c.top - w.top + canvas.clientTop}px`
+      container.style.right = `${w.right - c.right + border}px`
+      container.style.bottom = `${w.bottom - c.bottom + canvas.clientTop}px`
       container.style.setProperty('--total-scale-factor', String(width / pageWidth))
     }
     sync()
@@ -133,11 +192,12 @@ export function PdfTextLayer({ textContent, viewport, canvas, highlight, onHighl
   useEffect(() => {
     if (!rendered || !highlight || handled.current === highlight.nonce) return
     handled.current = highlight.nonce
-    clearMarks(rendered, touched.current)
+    clearMarks(touched.current)
     const hit = findOnPage(rendered.items, highlight)
     if (hit) {
       applyHit(rendered, hit, touched.current)
-      rendered.divs[hit.spans[0].item]?.scrollIntoView?.({ block: 'center' })
+      const first = rendered.divs[hit.spans[0].item]
+      if (first) revealHit(first)
     }
     onHighlightResult?.(highlight.nonce, !!hit)
   }, [rendered, highlight, onHighlightResult])

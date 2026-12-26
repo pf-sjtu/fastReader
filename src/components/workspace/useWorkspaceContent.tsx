@@ -138,5 +138,5 @@ export function useWorkspaceContent({
   // 书级产物是否「基于旧版章节」（按原始总结算，不按阅读深度裁过的显示版）
   const stale = useMemo(() => staleSteps(bookSummary), [bookSummary])
 
-  return { textIndex, displaySummary, viewingIndex, handleNavClick, expandChapter, mergedCharts, link, regenExtras, regenCtx, stale }
+  return { textIndex, displaySummary, viewingIndex, handleNavClick, expandChapter, showIndexedChapter, mergedCharts, link, regenExtras, regenCtx, stale }
 }

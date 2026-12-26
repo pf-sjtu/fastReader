@@ -5,10 +5,11 @@
  * 不用 Radix Popover：项目没装，而锚点是"正文里一段文字 / 图谱里的一个节点"这类
  * 没有稳定 React 元素可挂的东西，只有一个矩形。
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
-import { placeCard, CARD_GAP, CARD_MARGIN, type AnchorRect } from './anchor'
+import type { AnchorRect } from './anchor'
+import { useAnchoredOverlay } from './useAnchoredOverlay'
 
 interface FloatingCardProps {
   anchor: AnchorRect
@@ -34,27 +35,10 @@ export function FloatingCard({
   onPointerLeave,
   className,
 }: FloatingCardProps) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<{ left: number; top: number }>({ left: anchor.x, top: anchor.y + anchor.height + CARD_GAP })
+  const ref = useAnchoredOverlay(anchor)
   const returnFocus = useRef<Element | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
-
-  // 先按预估宽度放，再用实测高度修正（内容变化——如展开折叠区——也会触发）
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const place = () => {
-      const r = el.getBoundingClientRect()
-      const p = placeCard(anchor, { width: r.width || WIDTH, height: r.height }, { width: window.innerWidth, height: window.innerHeight })
-      setPos((prev) => (prev.left === p.left && prev.top === p.top ? prev : { left: p.left, top: p.top }))
-    }
-    place()
-    if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(place)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [anchor])
 
   useEffect(() => {
     returnFocus.current = document.activeElement
@@ -77,7 +61,7 @@ export function FloatingCard({
       document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('pointerdown', onDown, true)
     }
-  }, [takeFocus])
+  }, [ref, takeFocus])
 
   return createPortal(
     <div
@@ -88,7 +72,7 @@ export function FloatingCard({
       tabIndex={-1}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
-      style={{ position: 'fixed', left: pos.left, top: pos.top, width: `min(${WIDTH}px, calc(100vw - ${CARD_MARGIN * 2}px))` }}
+      style={{ position: 'fixed', width: WIDTH }}
       className={cn(
         'z-50 max-h-[min(70vh,30rem)] overflow-y-auto overscroll-contain rounded-lg border bg-popover p-3 text-popover-foreground shadow-lg outline-none',
         className

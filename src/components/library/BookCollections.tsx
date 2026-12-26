@@ -9,12 +9,13 @@ import { isReadOnly, sortedLists, tagCounts, tagsOfBook } from '@/services/libra
 import type { LibraryEntry } from '@/services/library/types'
 import { useCollectionsStore } from '@/stores/collections'
 import { SELECT_CLASS } from './chipStyle'
+import { removeListItem } from './removeListItem'
 
 /** 书籍详情里的标签与书单编辑：真实条目与虚拟条目一视同仁（都按云端书目 id 指书） */
 export function BookCollections({ entry }: { entry: LibraryEntry }) {
   const { t } = useTranslation()
   const doc = useCollectionsStore((s) => s.doc)
-  const { addTag, removeTag, addToList, removeFromList } = useCollectionsStore.getState()
+  const { addTag, removeTag, addToList } = useCollectionsStore.getState()
   const [text, setText] = useState('')
   const listId = useId()
   const bookId = bookIdOfEntry(entry)
@@ -78,7 +79,7 @@ export function BookCollections({ entry }: { entry: LibraryEntry }) {
                   type="button"
                   className="rounded-full p-0.5 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
                   aria-label={`${t('collections.remove')} ${list.name}`}
-                  onClick={() => removeFromList(id, bookId)}
+                  onClick={() => removeListItem(id, bookId)}
                 >
                   <X className="size-3" />
                 </button>

@@ -68,6 +68,7 @@ describe('ModelSwitcher', () => {
     useAIConfigStore.getState().replaceAI(state(false))
     m = mount(<ModelSwitcher />)
     expect(m.container.textContent).toContain(t('statusBar.noApiKey'))
+    expect(m.container.querySelector('button')!.getAttribute('aria-label')).toContain(t('statusBar.noApiKey'))
   })
 
   it('展开后可切换模型与思考强度；只列启用的模型', async () => {
@@ -91,5 +92,6 @@ describe('ModelSwitcher', () => {
     click(high)
     expect(useAIConfigStore.getState().ai.reasoningEffort).toBe('high')
     expect(useAIConfigStore.getState().aiConfig.reasoningEffort).toBe('high')
+    expect(trigger.getAttribute('aria-label')).toContain('MiniMax-M3 ' + t('modelSwitcher.effort.high'))
   })
 })

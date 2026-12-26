@@ -791,3 +791,47 @@
   --tw-prose-th-borders: var(--border);
   --tw-prose-td-borders: var(--border);
 }
+
+/* 触控下实际盒子参与布局，避免用透明伪元素扩大热区而和相邻按钮重叠。 */
+@media (pointer: coarse) {
+  .touch-target,
+  [data-slot="tabs-trigger"],
+  [data-slot="dock-list"] button,
+  [data-slot="dialog-close"],
+  [data-slot="sheet-close"],
+  [data-slot="dropdown-menu-item"],
+  [data-slot="chapter-heading"] > button,
+  button[aria-pressed].rounded-full {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  [data-slot="tabs-list"], [data-slot="dock-row"] { min-height: 46px; }
+  [data-slot="dock-row"] [data-slot="tabs-list"] { min-height: 40px; }
+  [data-slot="dialog-header"] { padding-right: 32px; }
+  [data-slot="dialog-close"],
+  [data-slot="sheet-close"] {
+    top: 2px;
+    right: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+body:has([data-testid="run-decision-bar"]) [data-sonner-toaster] {
+  --offset-bottom: calc(5rem + env(safe-area-inset-bottom)) !important;
+  --mobile-offset-bottom: calc(5rem + env(safe-area-inset-bottom)) !important;
+}
+
+/* 选区操作、编辑与提示不争用同一块屏幕空间。 */
+body:has([data-slot="selection-toolbar"]) :is([data-sonner-toaster], [data-compact-toast]),
+body:has([data-slot="sheet-content"] textarea:focus) :is([data-sonner-toaster], [data-compact-toast]) {
+  visibility: hidden;
+  pointer-events: none;
+}

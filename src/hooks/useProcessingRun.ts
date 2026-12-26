@@ -2,7 +2,9 @@ import { showSyncFailure } from '@/services/failure/syncNotice'
 import { reasons } from '@/services/failure/describe'
 import { retryUpload } from '@/services/cloudWrite/upload'
 import { webdavTargetKey } from '@/services/webdavProxyUtils'
-import { startSummary } from '@/services/cloudWrite/io'
+import { startMaps, startSummary, fixedIO } from '@/services/cloudWrite/io'
+import { sourceDigest } from '@/services/source/identity'
+import { authorizeSingle } from '@/services/cloudWrite/source'
 import { checkResumeCost } from '@/services/cloudWrite/estimate'
 /**
  * 处理 / 取消 / 重启与进度状态；具体流程委托 runBookPipeline
@@ -76,7 +78,7 @@ export interface ProcessingRunDeps {
 
 export function useProcessingRun(deps: ProcessingRunDeps) {
   const { t } = useTranslation()
-  const [processing, setProcessing] = useState(false)
+  const [processingStartedAt, setProcessingStartedAt] = useState<number>()
   const [progress, setProgress] = useState(0)
   const [currentStep, setCurrentStep] = useState('')
   const [currentProcessingChapter, setCurrentProcessingChapter] = useState('')
@@ -91,7 +93,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
   const resetRun = useCallback(() => {
     abortRef.current?.abort()
     abortRef.current = null
-    setProcessing(false)
+    setProcessingStartedAt(undefined)
     setProgress(0)
     setCurrentStep('')
     setCurrentProcessingChapter('')
@@ -126,13 +128,18 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
       const dav = state.webdavConfig
       const { limit, estimate } = resume ? { limit: undefined, estimate: resume.estimate } : takeRunSetup(file, !!config.pricing, config, !!restart)
       useReadingPurposeStore.getState().setActivePurpose(readingPurpose)
-      setProcessing(true)
+      const session = { startedAt: Date.now(), file, title, chapters: extractedChapters, selectedIds: selectedChapters, source: recoverySource, config, limit, resume, signal }
+      setProcessingStartedAt(session.startedAt)
       setProgress(0)
       setCurrentStep(t('progress.startProcessing'))
-      const session = { startedAt: Date.now(), file, title, chapters: extractedChapters, selectedIds: selectedChapters, source: recoverySource, config, limit, resume, signal }
       const extractionVersion = resume ? resume.record.extractionVersion : getPersistableExtractionVersion()
       const mapTarget = mode !== 'summary' && dav.enabled && dav.autoSync ? webdavTargetKey(dav) : undefined
       const start = mode === 'summary' && dav.enabled ? await startSummary(file.name) : undefined
+      const maps = mapTarget ? await startMaps(file.name, fixedIO(mapTarget)) : undefined
+      const source = start || maps ? await sourceDigest(file) : undefined
+      if (!isCurrentRun()) return
+      if (source && start && !await authorizeSingle(start, file.name, source, false, dav.autoSync)) return
+      if (source && maps && !await authorizeSingle(maps, file.name, source, true)) return
       if (!isCurrentRun()) return
       state.resetTokenUsage()
       const { usage, ai } = singleRunAI(config, usageBook, () => generationRef.current.isCurrent(generation))
@@ -250,6 +257,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
           if (summary.charts) cloudCacheKeyRef.current = file.name
           const sync = await syncSummaryResult(summary, file.name, processingOptions.chapterNamingMode, {
             runMetadata: {
+              source,
               pricing: config.pricing, aiResponseInfo: usage, readingPurpose, extractionVersion: extractionVersion ?? undefined,
               chapterDetectionMode: processingOptions.chapterDetectionMode, epubTocDepth: processingOptions.epubTocDepth,
               isPartial: result.isPartial, selectedChapterCount: total, skippedChapters: result.stats.skipped,
@@ -273,6 +281,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
           }
           setBookMindMap(mindMap)
           const manifest = {
+            source,
             mode,
             fileName: file.name,
             processedAt: new Date().toISOString(),
@@ -283,7 +292,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
             isPartial: result.isPartial,
           }
           if (result.stats.usable > 0 && mapTarget) {
-            const failed = await syncMindMapResult(mindMap, file.name, manifest, mapTarget)
+            const failed = await syncMindMapResult(mindMap, file.name, manifest, mapTarget, maps)
             if (failed && isCurrentRun()) {
               if (failed === true || await retryUpload(failed, true) === 'failed') toast.warning(t('progress.syncFailed'))
             }
@@ -346,7 +355,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
       if (generationRef.current.isCurrent(generation)) endBookRun(usageRunKey)
       if (generationRef.current.isCurrent(generation)) {
         if (abortRef.current === controller) abortRef.current = null
-        setProcessing(false)
+        setProcessingStartedAt(undefined)
         setCurrentProcessingChapter('')
       }
       finishRun()
@@ -361,7 +370,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
   // 中止处理：取消进行中的 AI 请求，并发池不再出队
   const cancelProcessing = useCallback(() => {
     abortRef.current?.abort()
-    setProcessing(false)
+    setProcessingStartedAt(undefined)
     setCurrentProcessingChapter('')
     setCurrentStep(t('progress.cancelled'))
     toast.info(t('progress.cancelledHint'), { id: CANCELLED_TOAST_ID })
@@ -376,7 +385,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
   }, [execute])
 
   return {
-    processing,
+    processing: processingStartedAt !== undefined, processingStartedAt,
     progress,
     currentStep,
     currentProcessingChapter,

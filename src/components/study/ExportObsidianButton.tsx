@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FolderArchive, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { logger } from '@/lib/logger'
 import { useNotesStore } from '@/notes/notesStore'
@@ -15,7 +16,7 @@ import { sourceChapterIndexer, useSourceMapStore } from '@/notes/sourceGrouping'
 import { triggerBlobDownload } from '@/utils/download'
 import { isUsableText } from '@/utils/resultStatus'
 
-export function ExportObsidianButton({ bookSummary, fileName }: { bookSummary: BookSummary; fileName?: string }) {
+export function ExportObsidianButton({ menuHint, bookSummary, fileName }: { menuHint?: string; bookSummary: BookSummary; fileName?: string }) {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const notes = useNotesStore((s) => s.notes)
@@ -42,6 +43,13 @@ export function ExportObsidianButton({ bookSummary, fileName }: { bookSummary: B
     }
   }
 
+  if (menuHint) return (
+    <DropdownMenuItem disabled={busy || !hasSummary} onSelect={() => void run()}>
+      <FolderArchive className="size-4" />
+      <span>{t('study.obsidian.button')}<span className="t-caption block text-muted-foreground">{menuHint}</span></span>
+    </DropdownMenuItem>
+  )
+
   return (
     <Button
       variant="ghost"
@@ -50,7 +58,7 @@ export function ExportObsidianButton({ bookSummary, fileName }: { bookSummary: B
       disabled={busy || !hasSummary}
       className="min-h-8 gap-1.5 text-xs"
       title={busy ? t('study.obsidian.building') : t('study.obsidian.title')}
-      aria-label={busy ? t('study.obsidian.building') : t('study.obsidian.title')}
+      aria-label={t('study.obsidian.button')}
     >
       {busy ? <Loader2 className="size-3.5 animate-spin" /> : <FolderArchive className="size-3.5" />}
       {t('study.obsidian.button')}

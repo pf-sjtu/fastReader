@@ -368,6 +368,20 @@ describe('纯函数', () => {
     })
   })
 
+  it.each([
+    [400, 'image too large', false],
+    [413, 'image input is not supported above 10 MB', false],
+    [403, 'your account does not support image inputs', false],
+    [400, 'no permission: image input is not supported', false],
+    [415, 'unsupported image format', false],
+    [422, '该模型不支持图片格式 HEIC', false],
+    [400, 'this model does not support image inputs', true],
+    [422, 'Image inputs are not supported by this model', true],
+    [400, '该模型不支持图片输入', true],
+  ] as const)('只把明确拒绝图片输入的错误判作能力不足 %s %s', (status, message, expected) => {
+    expect(isImageUnsupportedError({ status, message })).toBe(expected)
+  })
+
   it('回复规整与不支持图片的判定', () => {
     expect(normalizeOcrText('```\n正文\n```')).toBe('正文')
     expect(normalizeOcrText('（空白页）')).toBe('')

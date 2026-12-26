@@ -17,6 +17,7 @@ import { writeChaptersBack, type WritebackIO } from '../../src/services/regenera
 const MD_PATH = '/fr/书-完整摘要.md'
 const META_PATH = '/fr/书-完整摘要.meta.json'
 
+const origin = { fileName: '书.epub', source: 'sha256-' + '2'.repeat(64) }
 const baseMd = (model = '模型A') =>
   formatUnifiedMarkdown(
     {
@@ -26,7 +27,7 @@ const baseMd = (model = '模型A') =>
       connections: '关联',
       chapters: [1, 2, 3, 4].map((i) => ({ id: `c${i}`, title: `第${i}章`, summary: `第${i}章旧总结` })),
     },
-    generateMetadata({ fileName: '书.epub', model, chapterDetectionMode: 'normal', selectedChapters: [1, 2, 3, 4], chapterCount: 4, originalCharCount: 1, processedCharCount: 1 })
+    generateMetadata({ ...origin, model, chapterDetectionMode: 'normal', selectedChapters: [1, 2, 3, 4], chapterCount: 4, originalCharCount: 1, processedCharCount: 1 })
   )
 
 /** 假 WebDAV：按内容生成强 ETag；If-Match 不符返回 412 */
@@ -99,12 +100,12 @@ describe('条件写回', () => {
       write: async (path, text, cond) => {
         if (!interleaved && path === MD_PATH) {
           interleaved = true
-          expect((await writeChaptersBack({ fileName: '书.epub', changes: [change(4, '乙的第4章')], localOrder: order }, dav.io)).status).toBe('saved')
+          expect((await writeChaptersBack({ ...origin, changes: [change(4, '乙的第4章')], localOrder: order }, dav.io)).status).toBe('saved')
         }
         return dav.io.write(path, text, cond)
       },
     }
-    const a = await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '甲的第3章')], localOrder: order }, ioA)
+    const a = await writeChaptersBack({ ...origin, changes: [change(3, '甲的第3章')], localOrder: order }, ioA)
     expect(a.status).toBe('saved')
     const final = parseUnifiedMarkdown(dav.store.get(MD_PATH)!).data.chapters.map((c) => c.summary)
     expect(final).toEqual(['第1章旧总结', '第2章旧总结', '甲的第3章', '乙的第4章'])
@@ -114,8 +115,8 @@ describe('条件写回', () => {
 
   it('两台设备改同一章：云端为后写入的版本，被替换的那版回报给调用方（作为上一版）', async () => {
     const dav = fakeDav({ [MD_PATH]: baseMd() })
-    await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '甲的第3章')], localOrder: order }, dav.io)
-    const b = await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '乙的第3章')], localOrder: order }, dav.io)
+    await writeChaptersBack({ ...origin, changes: [change(3, '甲的第3章')], localOrder: order }, dav.io)
+    const b = await writeChaptersBack({ ...origin, changes: [change(3, '乙的第3章')], localOrder: order }, dav.io)
     expect(b.status === 'saved' && b.replaced.get(0)).toBe('甲的第3章')
     expect(parseUnifiedMarkdown(dav.store.get(MD_PATH)!).data.chapters[2].summary).toBe('乙的第3章')
   })
@@ -123,15 +124,15 @@ describe('条件写回', () => {
   it('服务器不返回 ETag：不发出覆盖写，只保存在本机', async () => {
     const dav = fakeDav({ [MD_PATH]: baseMd() }, { etag: false })
     const write = vi.spyOn(dav.io, 'write')
-    const r = await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '新')], localOrder: order }, dav.io)
+    const r = await writeChaptersBack({ ...origin, changes: [change(3, '新')], localOrder: order }, dav.io)
     expect(r).toEqual({ status: 'local-only', reason: 'no-etag' })
     expect(write).not.toHaveBeenCalled()
   })
 
   it('云端还没有摘要 / 读失败：不写', async () => {
-    expect(await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '新')], localOrder: order }, fakeDav({}).io)).toEqual({ status: 'local-only', reason: 'missing' })
+    expect(await writeChaptersBack({ ...origin, changes: [change(3, '新')], localOrder: order }, fakeDav({}).io)).toEqual({ status: 'local-only', reason: 'missing' })
     const broken: WritebackIO = { read: async () => ({ status: 'error' }), write: vi.fn() }
-    expect(await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '新')], localOrder: order }, broken)).toEqual({ status: 'local-only', reason: 'read-failed' })
+    expect(await writeChaptersBack({ ...origin, changes: [change(3, '新')], localOrder: order }, broken)).toEqual({ status: 'local-only', reason: 'read-failed' })
     expect(broken.write).not.toHaveBeenCalled()
   })
 
@@ -144,7 +145,7 @@ describe('条件写回', () => {
       },
       write: async () => 'conflict',
     }
-    const r = await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '新')], localOrder: order }, io)
+    const r = await writeChaptersBack({ ...origin, changes: [change(3, '新')], localOrder: order }, io)
     expect(r).toEqual({ status: 'local-only', reason: 'conflict' })
     expect(reads.filter((p) => p === MD_PATH)).toHaveLength(3)
   })
@@ -155,7 +156,7 @@ describe('条件写回', () => {
       read: async (p) => p === MD_PATH ? { status: 'ok', text: current, etag: '"1"' } : { status: 'missing' },
       write: async (p, text) => p === MD_PATH ? (current = text, mdWrites++, 'saved') : 'conflict',
     }
-    const r = await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '新')], localOrder: order }, io)
+    const r = await writeChaptersBack({ ...origin, changes: [change(3, '新')], localOrder: order }, io)
     expect(r.status === 'saved' && r.sidecar).toBe('conflict')
     expect(mdWrites).toBe(1)
   })
@@ -164,16 +165,16 @@ describe('条件写回', () => {
     const md = formatUnifiedMarkdown({ title: '书', chapters: [1, 2, 4].map((i) => ({ id: `${i}`, title: `第${i}章`, summary: `第${i}章旧总结` })) })
     const writes: string[] = []
     const io: WritebackIO = {
-      read: async (p) => (p === MD_PATH ? { status: 'ok', text: md, etag: '"1"' } : { status: 'error' }),
+      read: async (p) => (p === MD_PATH ? { status: 'ok', text: '<!--\nsource: ' + origin.source + '\n-->\n' + md, etag: '"1"' } : { status: 'error' }),
       write: async (p) => (writes.push(p), 'saved'),
     }
-    const r = await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '补上的第3章')], localOrder: order }, io)
+    const r = await writeChaptersBack({ ...origin, changes: [change(3, '补上的第3章')], localOrder: order }, io)
     expect(r).toEqual({ status: 'local-only', reason: 'read-failed' })
     expect(writes).toEqual([])
   })
 
   it('连接不支持条件写：只保存在本机', async () => {
     const io: WritebackIO = { read: async p => p === MD_PATH ? { status: 'ok', text: baseMd(), etag: '"1"' } : { status: 'missing' }, write: async () => 'unsupported' }
-    expect(await writeChaptersBack({ fileName: '书.epub', changes: [change(3, '新')], localOrder: order }, io)).toEqual({ status: 'local-only', reason: 'unsupported' })
+    expect(await writeChaptersBack({ ...origin, changes: [change(3, '新')], localOrder: order }, io)).toEqual({ status: 'local-only', reason: 'unsupported' })
   })
 })

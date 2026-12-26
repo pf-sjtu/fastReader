@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import { createHash } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import { countingAI, FIXTURE_TITLES, memStore } from './regeneration/helpers'
 import { prepareSummary, commitSummary, sendParts } from '@/services/cloudWrite/commit'
@@ -25,12 +26,15 @@ const chapters = FIXTURE_TITLES.map((title, n) => ({
   id: 'chapter-' + (n + 1), title, content: title.repeat(40), summary: '原摘要' + n, processed: true,
 }))
 const book = { title: '审计', author: '', chapters, connections: '', overallSummary: '' }
-const md = formatUnifiedMarkdown(book, undefined, 'numbered')
+const file = new File(['原件'], name)
+const digest = 'sha256-' + createHash('sha256').update('原件').digest('hex')
+const head = '<!--\nsource: ' + digest + '\n-->\n'
+const md = head + formatUnifiedMarkdown(book, undefined, 'numbered')
 const cacheCtx = { bookId: 'orig', modelId: 'openai:m', outputLanguage: 'zh', bookType: 'non-fiction', promptConfig: {} } as const
 const packet = async () => prepareSummary(md, book, await baseConfigFp(cacheCtx))
 const current = targetKey()
 const previous = JSON.stringify(['server-A', 'test', '/A'])
-const step = { step: 'overall', value: '新综述', fileName: name, fp: 'origin' } as const
+const step = { step: 'overall', value: '新综述', fileName: name, source: digest, fp: 'origin' } as const
 
 function server(target = current) {
   const files = new Map<string, string>()
@@ -70,7 +74,7 @@ async function editNumbered() {
   const ctx = {
     book: loaded!.summary, bookKey: 'numbered', sources: chapters, revisions: emptyRevisionBook(), store: memStore(),
     mappings: [{ resultId: source.id, sourceId: chapters[0].id, by: 'hash' }], ai: countingAI('重新生成').ai,
-    cacheCtx, settings: { ...cacheCtx, model: 'm' }, cloudKey: name, artifacts: {} as never, writebackIO: io,
+    cacheCtx, settings: { ...cacheCtx, model: 'm' }, file, cloudKey: name, artifacts: {} as never, writebackIO: io,
   } as ActionContext
   const updated = await regenerateChapterAction(ctx, source.id)
   expect(updated?.cloud).toBe('synced')
@@ -108,10 +112,10 @@ it('完好 v2 书不报失配，手工改写一章才触发', async () => {
 })
 it('快照旧书首次改章，未改章沿用旧规则，新章严格核对快照', async () => {
   const { files, path, hash, io } = server()
-  files.set(path, formatUnifiedMarkdown(book))
+  files.set(path, head + formatUnifiedMarkdown(book))
   files.set(hash, JSON.stringify(await buildChapterHashes(chapters, 'snapshot')))
   const [first, second] = chapters
-  await writeLocal({ fileName: name, changes: [{ ...first, summary: '新版', config: 'snapshot',
+  await writeLocal({ fileName: name, source: digest, changes: [{ ...first, summary: '新版', config: 'snapshot',
     source: { id: first.id, hash: 'h' }, bookContext: '快照' }], localOrder: chapters }, io)
   const resume = await loadCloudResume(name, 'snapshot', io)
   expect((await lookupResume(resume, { ...second, bookContext: '旧书快照' }))?.summary).toBe(second.summary)

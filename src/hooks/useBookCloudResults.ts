@@ -19,6 +19,7 @@ import {
 import { useReadingPurposeStore } from '@/stores/readingPurposeStore'
 import { isReadingPurposeId } from '@/services/prompts/readingPurpose'
 import { currentIndexScope } from '@/services/crossBook/updateLocal'
+import { compareSource, confirmSource } from '@/services/source/identity'
 
 const stripExt = (name: string) => name.replace(/\.[^/.]+$/, '')
 
@@ -28,10 +29,11 @@ interface Options {
   resetState: () => void
   setBookSummary: Dispatch<SetStateAction<BookSummary | null>>
   fetchSource: ReturnType<typeof useSourceFetch>['fetchSource']
+  sourceIdentityRef: ReturnType<typeof useSourceFetch>['sourceIdentityRef']
   t: TFunction
 }
 
-export function useBookCloudResults({ book, generationRef, resetState, setBookSummary, fetchSource, t }: Options) {
+export function useBookCloudResults({ book, generationRef, resetState, setBookSummary, fetchSource, sourceIdentityRef, t }: Options) {
   const { cloud, file, cloudCacheKeyRef } = book
 
   /** 云 / 历史加载共用：写结果态、提示、本地落盘 */
@@ -100,11 +102,11 @@ export function useBookCloudResults({ book, generationRef, resetState, setBookSu
   const loadCloudCacheByFileName = useCallback(
     async (
       fileName: string,
-      opts?: { idPrefix?: 'history' | 'cloud'; fallbackTitle?: string; onError?: (key: string) => void }
+      opts?: { idPrefix?: 'history' | 'cloud'; fallbackTitle?: string; onError?: (key: string) => void; isCurrent?: () => boolean }
     ): Promise<boolean> => {
       const generation = generationRef.current.current
       const indexScope = currentIndexScope()
-      const isStale = () => !generationRef.current.isCurrent(generation) || indexScope?.scopeKey !== currentIndexScope()?.scopeKey
+      const isStale = () => opts?.isCurrent?.() === false || !generationRef.current.isCurrent(generation) || indexScope?.scopeKey !== currentIndexScope()?.scopeKey
       const fail = (key: string) => {
         opts?.onError?.(key)
         return false
@@ -119,7 +121,9 @@ export function useBookCloudResults({ book, generationRef, resetState, setBookSu
         }
         const result = await cloudCacheService.readCache(fileName)
         if (isStale()) return false
-        if (!result.success || !result.content) return fail('history.cacheNotFound')
+        if (!result.success || !result.content) return fail(result.status === 404 ? 'history.cacheNotFound' : 'history.loadError')
+        const suspect = compareSource({ fileName }, result.metadata) === 'suspect'
+        if (suspect && (!await confirmSource(fileName, result.metadata) || isStale())) return false
         const snapshot: CloudSnapshot = {
           content: result.content,
           metadata: result.metadata,
@@ -135,6 +139,8 @@ export function useBookCloudResults({ book, generationRef, resetState, setBookSu
         if (!loaded) return fail('history.cacheParseError')
         // 作废旧任务、释放旧书资源后写入结果；fileName 即云端缓存键
         resetState()
+        const opened = generationRef.current.current
+        sourceIdentityRef.current = { ...loaded.metadata, approvedName: suspect ? fileName : undefined }
         cloudCacheKeyRef.current = fileName
         setCloud({
           metadata: loaded.metadata,
@@ -145,14 +151,14 @@ export function useBookCloudResults({ book, generationRef, resetState, setBookSu
           chartsFileFound: loaded.chartsFileFound,
         })
         await applyLoadedBook(loaded, fileName, 'unknown', indexScope)
-        return true
+        return generationRef.current.isCurrent(opened) && opts?.isCurrent?.() !== false
       } catch (error) {
         if (isStale()) return false
         logger.error('从云缓存加载失败:', error)
         return fail('history.loadError')
       }
     },
-    [resetState, cloudCacheKeyRef, setCloud, applyLoadedBook, generationRef]
+    [resetState, cloudCacheKeyRef, setCloud, applyLoadedBook, generationRef, sourceIdentityRef]
   )
 
   // 从历史记录加载云端缓存

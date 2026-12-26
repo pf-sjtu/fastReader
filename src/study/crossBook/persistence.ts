@@ -1,4 +1,5 @@
 import { createStore, get, setMany } from 'idb-keyval'
+import { paidWrite } from '@/services/localData/status'
 import { z } from 'zod'
 import { fnv1a, loadArtifactResult, syncContextFor, writeArtifact, type ArtifactEnvelope, type ArtifactLoad, type SyncContext } from '@/services/artifacts'
 import type { IndexedBook } from '@/services/crossBook/record'
@@ -51,7 +52,7 @@ export async function saveLocal(scope: string, mode: CrossStudyMode, data: Study
   try {
     const rows: [IDBValidKey, unknown][] = [[exactKey(scope, mode, data.cacheKey), data]]
     if (env) rows.push([latestKey(scope, data.identity), env])
-    await setMany(rows, store())
+    await paidWrite('cross:' + data.cacheKey, () => setMany(rows, store()))
     return true
   } catch {
     return false

@@ -27,8 +27,9 @@ const hash = path.replace('.md', '.hash.json')
 const meta = path.replace('.md', '.meta.json')
 const charts = path.replace('.md', '.json')
 const chapters = [1, 2, 3].map(n => ({ id: 'chapter-' + n, title: '第' + n + '章', content: '原文' + n, summary: '总结' + n, processed: true }))
-const md = formatUnifiedMarkdown({ title: '书', chapters, overallSummary: '旧综述', connections: '旧关联' })
-const change = { fileName: name, changes: [{ title: '第3章', summary: '另一个模型', config: 'B' }], localOrder: chapters }
+const source = 'sha256-' + '1'.repeat(64)
+const md = '<!--\nsource: ' + source + '\n-->\n' + formatUnifiedMarkdown({ title: '书', chapters, overallSummary: '旧综述', connections: '旧关联' })
+const change = { fileName: name, source, changes: [{ title: '第3章', summary: '另一个模型', config: 'B' }], localOrder: chapters }
 const pack = (text = md) => prepareSummary(text, { chapters, charts: { title: text } }, 'A')
 
 function device(kind = 'strong') {
@@ -61,7 +62,7 @@ function device(kind = 'strong') {
 
 it('旁路还在路上时局部更新先留本机', async () => {
   const d = device()
-  d.files.set(path, '<!--\nparts: {"meta":"' + 'a'.repeat(64) + '"}\n-->\n' + md)
+  d.files.set(path, md.replace('-->', 'parts: {"meta":"' + 'a'.repeat(64) + '"}\n-->'))
   const result = await writeChaptersBack(change, d.io)
   expect(result.status).toBe('local-only')
   expect(d.log.filter(x => x.startsWith('PUT'))).toEqual([])
@@ -164,7 +165,7 @@ it('另一台设备刚改过一章，旧书只重做图表，CRLF 与手工文�
   const text = md.replaceAll('\n', '\r\n').replace('总结3', '甲的新第3章') + '\r\n手工  注释'
   d.files.set(path, text)
   d.files.set(hash, JSON.stringify(await buildChapterHashes(chapters, 'A')))
-  expect((await writeStepBack({ fileName: name, step: 'charts', value: { title: '新图表' }, fp: '原版' }, d.io)).status).toBe('saved')
+  expect((await writeStepBack({ fileName: name, source, step: 'charts', value: { title: '新图表' }, fp: '原版' }, d.io)).status).toBe('saved')
   expect(d.files.get(path)).toContain(text.slice(text.indexOf('## 章节摘要')))
   expect(partsOf(d.files.get(path)!)?.hash).toMatch(/^legacy:/)
   const resume = await loadCloudResume(name, 'A', d.io)
@@ -225,7 +226,7 @@ it('步骤的输入已经变了，来源指纹保留生成时的版本，重试�
     if (first) { first = false; d.files.set(path, md.replace('总结3', '甲的新章')); return 'conflict' }
     return write(p, t, c)
   }
-  const input = { fileName: name, step: 'overall' as const, value: '新综述', fp: summariesFp(chapters) }
+  const input = { fileName: name, source, step: 'overall' as const, value: '新综述', fp: summariesFp(chapters) }
   expect((await writeStepBack(input, d.io)).status).toBe('saved')
   const loaded = await buildCloudBook({ content: d.files.get(path)!, metaJson: d.files.get(meta) }, { fileName: null, fallbackTitle: '书', idPrefix: 'cloud' })
   expect(loaded?.summary.overallSummary).toBe('新综述')
@@ -252,7 +253,7 @@ it('旁路 PUT 冲突后先重新读版本再核对 MD，期间登记改变放�
 })
 it('补跑插入章后重排哈希，带指示的章不污染默认结果', async () => {
   const d = device(), subset = [chapters[0], chapters[2]]
-  const start = formatUnifiedMarkdown({ title: '书', chapters: subset })
+  const start = '<!--\nsource: ' + source + '\n-->\n' + formatUnifiedMarkdown({ title: '书', chapters: subset })
   const p = await prepareSummary(start, { chapters: subset }, 'A')
   await commitSummary(d.io, path, p, { status: 'missing' })
   const inserted = { ...chapters[1], config: 'A', source: { id: chapters[1].id, hash: 'source' } }
@@ -326,11 +327,13 @@ it('配额耗尽不提交 MD，不删除其他待传记录，释放空间后可�
   const start = { path, io: { ...d.io, target: targetKey() }, base: { status: 'missing' as const } }
   const job = { id: 'original', target: targetKey(), path, name, packet: p }
   await keepPending(job)
-  const write = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+  const write = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
     throw new DOMException('存储空间不足', 'QuotaExceededError')
   })
   try {
     await expect(saveWhole(start, name, p, { id: 'quota' })).rejects.toBeInstanceOf(PendingStorageError)
+    expect(write).toHaveBeenCalledTimes(2) // 初次写 + 清可再生库后的唯一重试
+    write.mockRestore()
     expect(d.files.size).toBe(0)
     expect(await fetchPending('original')).toEqual(job)
     const retry = (await fetchPending('quota'))!
@@ -367,7 +370,7 @@ it('重做已有图表只替换 JSON，保留围栏以外的手工图注', async
   const text = md.replaceAll('\n', '\r\n').replace('## 章节摘要',
     '## 关键图表\r\n\r\n```json\r\n{}\r\n```' + note + '## 章节摘要')
   d.files.set(path, text)
-  await writeStepBack({ fileName: name, step: 'charts', value: { title: '新版' }, fp: 'x' }, d.io)
+  await writeStepBack({ fileName: name, source, step: 'charts', value: { title: '新版' }, fp: 'x' }, d.io)
   expect(d.files.get(path)).toContain('```' + note + '## 章节摘要')
   expect(d.files.get(path)).toContain('新版')
 })

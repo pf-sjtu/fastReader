@@ -1,8 +1,9 @@
 import type { WebDAVOperationResult } from '../webdav/types'
 import { webdavService } from '../webdavService'
-import { webdavTargetToken } from '../webdavProxyUtils'
 import { cloudCacheService } from '../cloudCacheService'
-import { targetKey } from './io'
+import { startMaps, strong, targetKey, type Start, type WriteResult } from './io'
+import { storedSource } from './source'
+import { compareSource, hasDigest } from '../source/identity'
 import { keepPending, type Pending } from './pending'
 
 interface MapSource { chapters: { mindMap?: unknown }[]; combinedMindMap?: unknown }
@@ -25,21 +26,43 @@ export function mapFiles(map: MapSource, base: string): MapBundle['files'] {
 }
 
 const targetChanged = { success: false, status: 409 }
-export async function sendMaps(name: string, maps: MapBundle, target: string): Promise<WebDAVOperationResult<boolean>> {
+function failed(r: WriteResult): WebDAVOperationResult<boolean> {
+  if (r === 'changed') return targetChanged
+  if (r === 'conflict') return { success: false, status: 412, error: '导图清单已变化' }
+  if (r === 'unsupported') return { success: false, error: '导图清单缺少强 ETag 或服务器不支持条件写入' }
+  return { success: false, error: '无法读写导图清单' }
+}
+
+export async function sendMaps(name: string, maps: MapBundle, target: string, initial?: Start): Promise<WebDAVOperationResult<boolean>> {
   if (target !== targetKey()) return targetChanged
+  if (!maps.manifest) return { success: false, error: '缺少导图清单' }
+  const start = initial ?? await startMaps(name)
+  const { io, path, base } = start
+  if (base.status === 'changed' || io.target !== target || target !== targetKey()) return targetChanged
+  if (base.status === 'error') return failed('failed')
+  if (base.status === 'ok' && !strong(base.etag)) return failed('unsupported')
+  const manifest = JSON.parse(maps.manifest)
+  if (base.status === 'ok' && compareSource(manifest, storedSource(start, true)) !== 'same' &&
+      (!hasDigest(manifest.source) || start.confirmedSource !== manifest.source)) {
+    return { success: false, error: '同名冲突' }
+  }
+  // 占位使用唯一写入号，避免把并发作者的同内容清单误认为自己刚刚写入的版本。
+  const placeholder = JSON.stringify({ ...manifest, isPartial: true, writeId: crypto.randomUUID() })
+  const claimed = await io.write(path, placeholder, base.status === 'ok' ? { etag: base.etag } : 'missing')
+  if (claimed !== 'saved') return failed(claimed)
+  const reserved = await io.read(path)
+  if (reserved.status === 'changed' || target !== targetKey()) return targetChanged
+  if (reserved.status === 'error') return failed('failed')
+  if (reserved.status !== 'ok' || reserved.text !== placeholder) return failed('conflict')
+  // 新建时才能得知服务端是否提供强 ETag。不能无条件删除或完成占位，以免覆盖并发作者。
+  if (!strong(reserved.etag)) return failed('unsupported')
   if (maps.files.length) {
     const sync = await webdavService.syncFiles(maps.files, undefined, target)
     if (sync.status === 409 || target !== targetKey()) return targetChanged
     if (!sync.success) return { success: false, error: sync.error }
   }
-  // 标记永远最后上传，与导图共用同一次任务冻结的目标。
-  if (maps.manifest) {
-    const path = cloudCacheService.getMindMapManifestPath(name, target)
-    const up = await webdavService.uploadFile(path, maps.manifest, true, await webdavTargetToken(target))
-    if (up.status === 409) return targetChanged
-    if (!up.success) return { success: false, error: up.error }
-  }
-  return { success: true }
+  const result = await io.write(path, maps.manifest, { etag: reserved.etag })
+  return result === 'saved' ? { success: true } : failed(result)
 }
 
 export async function retainMaps(name: string, maps: MapBundle, target: string, queue?: Pick<Pending, 'id' | 'batch'>) {

@@ -20,6 +20,6 @@
 ## 4. 收尾
 
 - [x] 4.1 测试断言：打标签、建书单期间没有对 `library.json` 与 `/api/covers` 的写请求
-- [ ] 4.2 `pnpm test`、`pnpm check:functions` 与 `pnpm build` 通过（check:functions 与相关定向测试已通过；全量 test / build 由主代理跑，`pnpm typecheck` 当前被他人的 importDocument / FileUploadCard / batchProcessingEngine 报错挡住）
-- [ ] 4.3 书单视图、标签编辑弹窗在 390px 下检查：无横向溢出，弹窗与 `CardHeader` 保留 `grid-cols-1`，样式只用语义 token（需浏览器实测；弹窗已保留 grid-cols-1）
-- [x] 4.4 更新项目 `AGENTS.md`（「共享状态」分区列表加 `collections`；「Library Covers」段说明标签与书单的存放位置与 id 规则）、`docs/covers-kv.md` 的「消费」一行（需主代理合并 AGENTS 条目：见 `.tmp/wave4-agents-add-library-collections.md`）
+- [x] 4.2 `pnpm test`、`pnpm check:functions` 与 `pnpm build` 通过
+- [x] 4.3 书单视图、标签编辑弹窗在 390px 下检查：无横向溢出，弹窗与 `CardHeader` 保留 `grid-cols-1`，样式只用语义 token
+- [x] 4.4 更新项目 `AGENTS.md`（「共享状态」分区列表加 `collections`；「Library Covers」段说明标签与书单的存放位置与 id 规则）、`docs/covers-kv.md` 的「消费」一行

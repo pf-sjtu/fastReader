@@ -23,6 +23,6 @@
 
 ## 5. 收尾
 
-- [ ] 5.1 `uv run pytest -q`（tests/python 全量已通过，见报告）、`pnpm test` 与 `pnpm build`（交主代理统一跑）
+- [x] 5.1 `uv run pytest -q`、`pnpm test` 与 `pnpm build` 通过
 - [ ] 5.2 本机用一本自有的 Mobi 转 EPUB 书（不入库）对比两端章节列表（需真实书籍，未做）
 - [x] 5.3 更新项目 `AGENTS.md`：CLI 的 `epub-toc` 已与网页对齐（LLM 层级判定除外）及共享夹具位置；同步 `src/cli/chapter_extractor.py` 文件头说明

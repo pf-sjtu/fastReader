@@ -67,16 +67,19 @@ MiniMax-M3.1-Flash 只跑了 2 章就触发 Token Plan 用量上限，数据无�
 
 ## 复现
 
-脚本默认读 `.env` 的 `VITE_TEST_LLM_*`；进程环境变量优先（密钥可只放内存）。输出上限用模型元数据传入，不手写：
+### 公版语料与当前入口
 
-```bash
-VITE_TEST_LLM_BASE_URL=https://open.bigmodel.cn/api/coding/paas/v4 \
-VITE_TEST_LLM_API_KEY=*** \
-VITE_TEST_LLM_OUTPUTS='{"glm-5.3-flash":131072,"glm-5.3":131072}' \
-uv run --no-sync --with ebooklib --with pyyaml --with pypdf python tests/tour/eval_prompts.py \
-  --model glm-5.3-flash --judge-model glm-5.3 \
-  --epubs "C:/Users/PC/Documents/Epub/EBooks/_epub_processed/release-ready" --books 5 --per-book 3 --out .tmp/eval-glm
-```
+按[评测说明](eval/README.md)准备语料并运行 `tests/tour/eval_run.py`。四个阅读目的可分别用 `--candidate v3-skim`、`v3-argument`、`v3-action`、`v3-critique` 对照 `--baseline v3`。真实运行须单独批准，凭据由 envctl 注入，生成和评判使用不同厂商。旧实验的同厂商评判不作为发布基线。
+
+2026-12-26（UTC+08:00）离线核验覆盖 22 个单元、44 份模拟输出及 88 个预设模板组合。`uv run --no-project python tests/tour/eval_map_reduce.py` 用公版《红楼梦》八回演练长文分段。窗口为 131072 token 时，章节、关联、综述分别调用模拟实现 8、1、1 次，窗口为 8192 时分别为 71、4、4 次。计数验证了分段与合并路径，不能据此判断生成质量或实付费用。
+
+历史记录中，v3 的 14 章均能解析旁路，双序评判只有 7/13 一致。另见[溯源核验](../openspec/changes/add-summary-traceback/proposal.md)，11 项存疑内容中没有一项被确定性检查命中。仍需逐段对照原文。
+
+### 历史实验参数
+
+以下只说明原实验的模型与样本选择。新评测使用上面的公版入口，不将本机图书发送给评测服务。
+
+旧实验以 glm-5.3-flash 生成、glm-5.3 评判，每本抽取 3 章，共 5 本。两个模型属于同一厂商，结果只供历史参考。
 
 - 思考型模型每次调用要数十秒到数分钟；全量约 45 分钟、43 万 token。
 - 默认发 `reasoning_effort: medium`（智谱网关接受）；`--no-effort` 在网关不接受该参数时用；`--sensenova` 改走 SenseNova 网关。

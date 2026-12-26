@@ -8,11 +8,13 @@ import { accepts, partsOf, pathOf, kinds, packet, encode, type Parts, type Kind 
 import { fixedIO, mdPath, refreshTarget, strong, type WritebackIO } from '../cloudWrite/io'
 import { commitSummary, countOf } from '../cloudWrite/commit'
 import { ask } from '../cloudWrite/decision'
+import { compareSource, confirmSource, hasDigest } from '../source/identity'
+import { parseMetadataFromContent, stripMetadataFromContent } from '../metadataHeader'
 import { keepPending, clearPending, fetchPending, type Pending } from '../cloudWrite/pending'
 export type { WritebackIO, ReadResult, WriteResult } from '../cloudWrite/io'
 
-interface Chapters { fileName: string; changes: readonly ChapterChange[]; localOrder: readonly LocalOrderItem[]; clearPartial?: boolean }
-interface Step { fileName: string; step: BookStep; value: unknown; fp: string; clearPartial?: boolean }
+interface Chapters { fileName: string; source?: string; changes: readonly ChapterChange[]; localOrder: readonly LocalOrderItem[]; clearPartial?: boolean }
+interface Step { fileName: string; source?: string; step: BookStep; model?: string; value: unknown; fp: string; clearPartial?: boolean }
 export type LocalUpdate = Chapters | Step
 export type SidecarWrite = 'saved' | 'conflict' | 'failed' | 'skipped'
 export type WritebackOutcome =
@@ -56,7 +58,8 @@ async function merge(md: string, data: Parts, kept: Parts, input: LocalUpdate) {
   if ('step' in input) {
     // 基准已校验。保留用户扩展字段及其他步骤，避免用读取时的归一化结果重建整个旁路。
     const meta = data.meta ? JSON.parse(data.meta) : { version: 1, count: countOf(md), chapters: [], steps: {} }
-    next.meta = encode({ ...meta, steps: { ...meta.steps, [input.step]: input.fp } })
+    const stepModels = { ...meta.stepModels, [input.step]: input.model }
+    next.meta = encode({ ...meta, steps: { ...meta.steps, [input.step]: input.fp }, stepModels })
     if (input.step === 'charts') next.charts = encode(input.value as object)
     return { p: await packet(mergeStep(md, input.step, input.value, input.clearPartial), next, kept, true), replaced: new Map<number, string>() }
   }
@@ -97,6 +100,12 @@ async function attemptLocal(input: LocalUpdate, io: WritebackIO, id: string, fre
     const md = await io.read(path)
     if (md.status !== 'ok') return { status: 'local-only', reason: md.status === 'error' ? 'read-failed' : md.status }
     if (!strong(md.etag)) return { status: 'local-only', reason: 'no-etag' }
+    const saved = parseMetadataFromContent(md.text)
+    // 无原件的局部更新不能借用云端已登记的身份。双方都是旧记录也要逐版确认。
+    if ((hasDigest(saved?.source) && !hasDigest(input.source)) ||
+        (compareSource(input, saved) !== 'same' && !await confirmSource(input.fileName, saved))) {
+      return { status: 'local-only', reason: 'conflict' }
+    }
     let base = await baseline(io, path, md.text, need)
     for (let n = 0; n < 3 && typeof base !== 'string' && base.missing.length; n++) {
       await new Promise(resolve => setTimeout(resolve, 100))
@@ -110,6 +119,12 @@ async function attemptLocal(input: LocalUpdate, io: WritebackIO, id: string, fre
     const merged = await merge(md.text, base.data, base.kept, input)
     if (!merged) return { status: 'local-only', reason: 'read-failed' }
     const { p, replaced } = merged
+    if (hasDigest(input.source)) {
+      // packet 已创建摘要头，只修改头部，不替换正文里同名的字段。
+      const body = stripMetadataFromContent(p.md)
+      const header = p.md.slice(0, p.md.length - body.length)
+      p.md = header.replace(/^[ \t]*source[ \t]*:.*\r?\n/gm, '').replace('<!--', '<!--\nsource: ' + input.source) + body
+    }
     if (io.target) await keepPending({ ...job, packet: p })
     const r = await commitSummary(io, path, p, md, async () => {
       if (io.target) await keepPending({ ...job, packet: p, committed: true })

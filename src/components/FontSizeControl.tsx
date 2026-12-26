@@ -41,10 +41,17 @@ export const FontSizeControl: React.FC<FontSizeControlProps> = ({
     }
   }, [])
 
+  // 工具栏与窄屏对话框可能同时挂载，缩放后同步两处的倍率。
+  useEffect(() => {
+    const sync = () => setFontScale(Number(localStorage.getItem('font-scale')) || 1)
+    window.addEventListener(FONT_SCALE_EVENT, sync)
+    return () => window.removeEventListener(FONT_SCALE_EVENT, sync)
+  }, [])
+
   const updateFontScale = (scale: number) => {
     setFontScale(scale)
-    applyFontScale(scale)
     localStorage.setItem('font-scale', scale.toString())
+    applyFontScale(scale)
   }
 
   const increaseFontSize = () => {

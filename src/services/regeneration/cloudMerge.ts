@@ -213,7 +213,7 @@ export function mergeIntoCloud(
   )
   return {
     md: clearPartial ? clearPartialIfComplete(md) : md,
-    sidecar: { version: META_SIDECAR_VERSION, count: logical.length, chapters: entries, ...(sidecar?.steps ? { steps: sidecar.steps } : {}) },
+    sidecar: { version: META_SIDECAR_VERSION, count: logical.length, chapters: entries, ...(sidecar?.steps ? { steps: sidecar.steps } : {}), ...(sidecar?.stepModels ? { stepModels: sidecar.stepModels } : {}) },
     replaced,
     order: logical.map(c => changed.has(c) ? { change: changed.get(c) } : { old: original.indexOf(c) }),
     inserted: inserts.length > 0,

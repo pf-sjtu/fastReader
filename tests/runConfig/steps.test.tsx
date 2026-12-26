@@ -10,16 +10,20 @@ import { useReadingPurposeStore } from '@/stores/readingPurposeStore'
 import { useUsageStore } from '@/stores/usage'
 import * as factory from '@/services/ai/factory'
 import { cacheService } from '@/services/cacheService'
+import { sourceDigest } from '@/services/source/identity'
 import * as cloudIO from '@/services/cloudWrite/io'
 import { cloudCacheService } from '@/services/cloudCacheService'
 import { formatUnifiedMarkdown, generateMetadata, parseUnifiedMarkdown } from '@/services/metadataFormatter'
 import { createLocalPipelineCache } from '@/services/pipeline/persistence'
+import { runBookPipeline } from '@/services/pipeline/bookPipeline'
 import { summaryPromptFp } from '@/services/regeneration/regenerate'
 import { revisionDeps } from '@/services/regeneration/revisionStore'
 import { resolveAutoLanguage } from '@/services/prompts/utils'
 import type { BookSummary } from '@/types/book'
-import { memStore, memRevisionBackend } from '../regeneration/helpers'
-import { mount, type Mounted } from '../uiTestUtils'
+import { countingAI, memStore, memRevisionBackend } from '../regeneration/helpers'
+import { click, findButton, mount, type Mounted } from '../uiTestUtils'
+import { ActionDialogs } from '@/components/ActionDialogs'
+import i18n from '@/i18n'
 
 const initial = useConfigStore.getState()
 const purpose = useReadingPurposeStore.getState()
@@ -101,9 +105,84 @@ function setup(summary: string, endedWithLimit?: boolean, overrides?: Partial<Bo
     actions = useActions()
     return null
   }
-  page = mount(<Probe />)
+  page = mount(<><Probe /><ActionDialogs /></>)
   return { actions, getBookId: deps.getBookId, result: (): BookSummary => setBookSummary.mock.calls.at(-1)![0](bookSummary) }
 }
+
+const choice = { providerId: 'other', modelId: 'B' }
+function addAlternative() {
+  const { ai } = useConfigStore.getState()
+  useConfigStore.setState({ ai: { ...ai, providers: [...ai.providers, {
+    id: 'other', type: 'openai', name: 'Other', baseUrl: 'https://other.test', apiKey: { hasSecret: true },
+    models: [{ id: 'B', enabled: true, source: 'manual', temperature: 0.8,
+      meta: { inputCost: 9, outputCost: 3, context: 65536, output: 4000 } }],
+  }] } })
+}
+
+it('24 章用 A，单独用 B 重做综述，整书再跑仍命中 A 的全部章节', async () => {
+  addAlternative()
+  const chapters = Array.from({ length: 24 }, (_, i) => ({ ...sources[0], id: String(i), title: '章' + i }))
+  const state = useConfigStore.getState()
+  const rerun = async () => {
+    const { aiConfig, promptConfig } = useConfigStore.getState()
+    const cache = await createLocalPipelineCache({
+      bookId: '24', modelId: aiConfig.provider + ':' + aiConfig.model, bookType: 'fiction', promptConfig,
+      outputLanguage: 'zh',
+    }, store)
+    const { ai, calls } = countingAI()
+    const book = await runBookPipeline({ chapters, ai, cache, mode: 'summary', bookTitle: '测试',
+      bookType: 'fiction', outputLanguage: 'zh', generateCharts: false })
+    return { book, calls }
+  }
+  const { book, calls } = await rerun()
+  expect(calls).toHaveLength(24)
+  const snapshot = new Map(store.m)
+  const { actions, result } = setup(answer, false, { chapters: book.chapters, model: 'A', stepModels: { connections: 'A' } })
+  await act(async () => { await actions.retryBookStep('overall', choice) })
+  expect(requests).toEqual([expect.objectContaining({ model: 'B', prompt: expect.stringContaining('A综述') })])
+  expect(factory.createAIProvider).toHaveBeenCalledWith(expect.objectContaining({
+    providerId: 'other', model: 'B', temperature: 0.8, contextWindow: 65536, maxOutputTokens: 4000,
+  }), expect.anything())
+  expect(record.mock.calls[0][0]).toMatchObject({ model: 'B', costUSD: 0.012 })
+  expect(result()).toMatchObject({ model: 'A', stepModels: { connections: 'A', overall: 'B' } })
+  expect(result().chapters).toBe(book.chapters)
+  expect(useConfigStore.getState().aiConfig).toBe(state.aiConfig)
+  expect(useConfigStore.getState().ai).toBe(state.ai)
+  expect(store.m).toEqual(snapshot)
+  expect((await rerun()).calls).toEqual([])
+})
+
+it.each(['connections', 'charts'] as const)('%s 使用选定模型和冻结价格，此后默认仍用 A', async kind => {
+  addAlternative()
+  const { actions, result } = setup(answer)
+  await act(async () => {
+    const run = kind === 'charts' ? actions.regenerateKeyCharts(choice) : actions.retryBookStep(kind, choice)
+    configure('A') // 运行中移除该服务商
+    await run
+  })
+  expect(result().stepModels?.[kind]).toBe('B')
+  expect(record.mock.calls[0][0]).toMatchObject({ model: 'B', costUSD: 0.012 })
+  await act(async () => { await actions.retryBookStep('overall') })
+  expect(requests.map(r => r.model)).toEqual(['B', 'A'])
+})
+
+it('确认时选项已失效、或实际请求失败，均不退回当前模型、不更新综述', async () => {
+  const { actions } = setup(answer)
+  const error = vi.spyOn(toast, 'error').mockReturnValue(1)
+  await act(async () => { await actions.retryBookStep('overall', choice) })
+  expect(requests).toEqual([])
+  expect(error).toHaveBeenCalledOnce()
+  act(addAlternative)
+  const provider = vi.mocked(factory.createAIProvider).getMockImplementation()!
+  vi.mocked(factory.createAIProvider).mockImplementation((config, opts) => ({
+    ...provider(config, opts),
+    generateContent: async () => { throw new Error('fixture failure') },
+  }))
+  await act(async () => { await actions.retryBookStep('overall', choice) })
+  expect(vi.mocked(factory.createAIProvider).mock.calls.map(([config]) => config.model)).toEqual(['B'])
+  expect(error).toHaveBeenCalledTimes(2)
+  expect(record).not.toHaveBeenCalled()
+})
 
 it('继续补齐章节后提示下一步，保留停派原因', async () => {
   const { actions, result } = setup('【未处理】', false, { connections: '', overallSummary: '', stopReason: 'budget' })
@@ -120,9 +199,10 @@ it.each(['完整', '云端缺章', '本机未处理', '关联未上传', '图表
   const initialBook = { title: '书', author: '', chapters, connections: chartOnly ? '关联' : '',
     overallSummary: chartOnly ? '综述' : '', stopReason: 'budget' as const }
   const fileName = '书.epub'
+  const file = new File(['书级补跑原文'], fileName)
   const path = cloudCacheService.getCacheFilePath(fileName)
   const md = formatUnifiedMarkdown({ ...initialBook, chapters: scenario === '云端缺章' ? chapters.slice(0, 1) : chapters },
-    generateMetadata({ fileName, model: 'A', chapterDetectionMode: 'normal', selectedChapters: chapters.map((_, i) => i + 1),
+    generateMetadata({ fileName, source: await sourceDigest(file), model: 'A', chapterDetectionMode: 'normal', selectedChapters: chapters.map((_, i) => i + 1),
       chapterCount: chapters.length, originalCharCount: 1, processedCharCount: 1, isPartial: true }))
   const files = new Map([[path, md]])
   let failWrite = scenario === '关联未上传'
@@ -137,7 +217,7 @@ it.each(['完整', '云端缺章', '本机未处理', '关联未上传', '图表
     const [bookSummary, setBookSummary] = useState<BookSummary | null>(initialBook)
     book = bookSummary!
     const deps = { generationRef: useRef(createGenerationCounter()), bookSummary,
-      setBookSummary, resolveUploadKey: () => fileName }
+      file, setBookSummary, resolveUploadKey: () => fileName }
     steps = useBookSteps(deps)
     charts = useKeyCharts({ ...deps, onUploadKey: vi.fn() })
     return null
@@ -170,15 +250,19 @@ it.each(['完整', '云端缺章', '本机未处理', '关联未上传', '图表
 })
 
 it.each([true, false])('原任务有限额时先确认另行计费，取消不执行，确认后再发请求（继续=%s）', async resume => {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
   const { actions, getBookId } = setup(resume ? '【未处理】' : '【处理失败】', true)
-  await act(async () => { await actions.retryFailed(resume) })
-  expect(confirm).toHaveBeenCalledExactlyOnceWith('原任务已结束，本次补跑将另行计费，不沿用原费用上限。要限制费用请返回选章页重新设置。仍要补跑吗？')
+  let pending!: ReturnType<typeof actions.retryFailed>
+  act(() => { pending = actions.retryFailed(resume) })
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(i18n.t('actions.retryDetail'))
+  expect(document.activeElement).toBe(findButton(i18n.t('common.cancel')))
+  click(document.activeElement)
+  await act(async () => { await pending })
   expect(getBookId).not.toHaveBeenCalled()
   expect(requests).toHaveLength(0)
   expect(record).not.toHaveBeenCalled()
-  await act(async () => { await actions.retryFailed(resume) })
-  expect(confirm).toHaveBeenCalledTimes(2)
+  act(() => { pending = actions.retryFailed(resume) })
+  click(findButton(i18n.t('actions.retry')))
+  await act(async () => { await pending })
   expect(requests).toHaveLength(2)
 })
 

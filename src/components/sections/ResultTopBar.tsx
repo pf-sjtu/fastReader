@@ -1,8 +1,8 @@
 import { useTranslation } from 'react-i18next'
-import { Download, MoreHorizontal } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Download, MoreHorizontal, Search, Type } from 'lucide-react'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { FontSizeControl } from '@/components/FontSizeControl'
 import { ExportPackButton } from '@/components/study/ExportPackButton'
 import { ExportObsidianButton } from '@/components/study/ExportObsidianButton'
@@ -11,37 +11,61 @@ import type { BookSummary, ProcessingMode } from '@/types/book'
 
 /** 操作区：字号 / MD / 学习包 / 上传云端 */
 export function ResultActions({
-  processingMode, bookSummary, file, onDownloadAllMarkdown, className = '', workspaceStatus,
+  processingMode, bookSummary, file, onDownloadAllMarkdown, className = '', commands,
 }: {
   processingMode: ProcessingMode
   bookSummary: BookSummary | null
   file: File | null
   onDownloadAllMarkdown: () => void
   className?: string
-  workspaceStatus?: ReactNode
+  commands?: { openSearch: () => void; openPalette: () => void; openHelp: () => void }
 }) {
   const { t } = useTranslation()
-  if (workspaceStatus !== undefined) return (
+  if (commands) return (
     <div className={`flex shrink-0 items-center gap-1 ${className}`} data-slot="result-actions">
-      {/* 初始化已保存的字号；菜单内容只在打开时挂载。 */}
-      <div className="hidden" aria-hidden="true"><FontSizeControl variant="compact" showLabel={false} /></div>
-      {processingMode === 'summary' && bookSummary && <>
-        <Button variant="ghost" size="xs" onClick={onDownloadAllMarkdown} title={t('download.downloadAllMarkdown')} aria-label={t('download.downloadAllMarkdown')} className="hidden @[390px]:inline-flex">
-          <Download className="size-4" /><span className="hidden @[540px]:inline">MD</span>
-        </Button>
-        <div className="hidden @[430px]:block"><ExportPackButton bookSummary={bookSummary} compact /></div>
-      </>}
+      <Button variant="ghost" size="icon-sm" onClick={() => commands.openSearch()}
+        aria-label={t('search.title')} title={`${t('search.title')} (/)`}>
+        <Search className="size-4" />
+      </Button>
+      {processingMode === 'summary' && bookSummary && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="xs" title={t('workspace.export')} aria-label={t('workspace.export')}>
+              <Download className="size-4" /><span className="hidden @[420px]:inline">{t('workspace.export')}</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" aria-label={t('workspace.export')}>
+            <DropdownMenuItem onSelect={onDownloadAllMarkdown}>
+              <Download className="size-4" />
+              <span>Markdown<span className="t-caption block text-muted-foreground">{t('workspace.mdHint')}</span></span>
+            </DropdownMenuItem>
+            <ExportPackButton bookSummary={bookSummary} menuHint={t('workspace.packHint')} />
+            <ExportObsidianButton bookSummary={bookSummary} fileName={file?.name} menuHint={t('workspace.obsidianHint')} />
+            <UploadToWebDAVButton bookSummary={bookSummary} file={file} chapterNamingMode="numbered" menuHint={t('workspace.uploadHint')} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      <div className="hidden @[660px]:block"><FontSizeControl variant="compact" showLabel={false} /></div>
+      <Dialog>
+        <DialogTrigger asChild>
+          <Button variant="ghost" size="icon-sm" className="@[660px]:hidden" title={t('fontSize.title')} aria-label={t('fontSize.title')}>
+            <Type className="size-4" />
+          </Button>
+        </DialogTrigger>
+        <DialogContent className="max-w-xs" aria-describedby={undefined}>
+          <DialogHeader><DialogTitle>{t('fontSize.title')}</DialogTitle></DialogHeader>
+          <FontSizeControl showLabel={false} />
+        </DialogContent>
+      </Dialog>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t('workspace.dock.more')} title={t('workspace.dock.more')}><MoreHorizontal className="size-4" /></Button></DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="space-y-2 p-3">
-          <FontSizeControl variant="compact" />
-          {processingMode === 'summary' && bookSummary && <div className="flex flex-wrap items-center gap-1">
-            <Button variant="ghost" size="xs" onClick={onDownloadAllMarkdown}><Download className="size-4" /> MD</Button>
-            <ExportPackButton bookSummary={bookSummary} />
-            <ExportObsidianButton bookSummary={bookSummary} fileName={file?.name} />
-            <UploadToWebDAVButton bookSummary={bookSummary} file={file} chapterNamingMode="numbered" />
-          </div>}
-          {workspaceStatus}
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label={t('workspace.dock.more')} title={t('workspace.dock.more')}>
+            <MoreHorizontal className="size-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={commands.openPalette}>{t('palette.title')}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={commands.openHelp}>{t('palette.actions.help')}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

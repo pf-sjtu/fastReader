@@ -59,7 +59,7 @@ async function serveStatic(path: string, dist: string, rules: ReturnType<typeof 
 }
 
 export async function startSmokeServer(options?: { webdav?: Record<string, unknown>; processing?: Record<string, unknown> }) {
-  const dist = resolve('dist')
+  const dist = resolve(process.env.JUHUA_E2E_DIST || 'dist')
   await stat(resolve(dist, 'index.html')).catch((error) => {
     throw new Error('缺少生产构建，请先运行 pnpm build', { cause: error })
   })

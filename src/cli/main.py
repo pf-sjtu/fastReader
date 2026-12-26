@@ -31,6 +31,7 @@ def _load_env() -> None:
 
 from .config import ConfigLoader, config_warnings, validate_config, active_provider
 from .batch_processor import BatchProcessor
+from .batch_report import usage_line
 from .logger import Logger
 
 
@@ -83,6 +84,11 @@ Examples:
         '-y', '--yes',
         action='store_true',
         help='无人值守：跳过「按 Enter 开始」确认（计划任务 / 后台全量处理用）'
+    )
+
+    batch_parser.add_argument(
+        '--checkpoint', choices=['reuse', 'restart'],
+        help='模板变化时默认停止该书。reuse 沿用断点，restart 忽略所选书籍的全部断点并重新计费'
     )
 
     # version 命令
@@ -164,7 +170,7 @@ def cmd_batch(args: argparse.Namespace) -> int:
 
         # 初始化批量处理器
         print("\n🚀 初始化批量处理器...")
-        processor = BatchProcessor(config, logger, auto_confirm=args.yes)
+        processor = BatchProcessor(config, logger, auto_confirm=args.yes, checkpoint_policy=args.checkpoint)
 
         # 执行批量处理
         print("\n⏳ 开始批量处理...")
@@ -178,9 +184,12 @@ def cmd_batch(args: argparse.Namespace) -> int:
         print(f"   成功: {result.success}")
         print(f"   失败: {result.failed}")
         print(f"   跳过: {result.skipped}")
-        print(f"   总费用: ${result.total_cost_usd:.5f} / ¥{result.total_cost_cny:.5f}")
+        print(f"   {usage_line(result)}")
+        print(f"   本轮总费用: ${result.total_cost_usd:.5f} / ¥{result.total_cost_cny:.5f}")
         print("=" * 50)
 
+        if result.interrupted:
+            return 130
         return 0 if result.failed == 0 else 1
 
     except KeyboardInterrupt:

@@ -1,5 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { offerUndo } from '@/lib/undo'
 import { Loader2, Send, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -36,7 +38,20 @@ interface Props {
  */
 export function AskPanel({ bookSummary, onJumpChapter, trace, textIndex }: Props) {
   const { t } = useTranslation()
-  const { chat, running, ask, clearChat, cancelAsk, askDraft, clearAskSelection } = useStudyStore()
+  const { chat, bookKey, running, ask, clearChat, cancelAsk, askDraft, clearAskSelection } = useStudyStore()
+  const clear = () => {
+    if (!chat.length || running.ask) return
+    clearChat()
+    offerUndo(t('actions.chatCleared'), () => {
+      const state = useStudyStore.getState()
+      if (bookKey !== state.bookKey) {
+        toast.info(t('actions.bookChanged'))
+        return
+      }
+      // 清空后可能又问了新问题，按原流水号还原，保留在途回答。
+      useStudyStore.setState({ chat: [...chat, ...state.chat].sort((a, b) => a.id - b.id) })
+    })
+  }
   const model = useConfigStore((s) => s.aiConfig.model)
   const [text, setText] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
@@ -101,7 +116,7 @@ export function AskPanel({ bookSummary, onJumpChapter, trace, textIndex }: Props
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">{t('study.ask.hint')}</p>
         {chat.length > 0 && (
-          <Button variant="ghost" size="xs" className="shrink-0" onClick={clearChat}>
+          <Button variant="ghost" size="xs" className="shrink-0" disabled={running.ask} onClick={clear}>
             <Trash2 className="size-3.5" />
             {t('study.ask.clear')}
           </Button>

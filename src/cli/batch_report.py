@@ -6,7 +6,17 @@ import os
 from datetime import datetime
 
 from .config import Config
-from .models import BatchResult
+from .models import BatchResult, ProcessingResult
+
+
+def _history(tokens: int | None) -> str:
+    return "未知" if tokens is None else f"{tokens:,}"
+
+
+def usage_line(result: BatchResult | ProcessingResult) -> str:
+    return (f"本轮 {result.input_tokens + result.output_tokens:,} token"
+            f"（输入 {result.input_tokens:,}，输出 {result.output_tokens:,}）"
+            f" | 复用历史 {_history(result.reused_tokens)} token")
 
 
 def format_time(seconds: float) -> str:
@@ -73,7 +83,8 @@ def generate_report(config: Config, result: BatchResult, provider_name: str, mod
     )
     print(f"   失败: {result.failed}")
     print(f"   跳过: {result.skipped}")
-    print(f"   总费用: ${result.total_cost_usd:.5f} / ¥{result.total_cost_cny:.5f}")
+    print(f"   {usage_line(result)}")
+    print(f"   本轮总费用: ${result.total_cost_usd:.5f} / ¥{result.total_cost_cny:.5f}")
     print(f"   总耗时: {format_time(result.processing_time)}")
     print("=" * 60)
 
@@ -98,7 +109,7 @@ def create_report_file(config: Config, result: BatchResult, provider_name: str, 
     content = f"""# fastReader 批量处理报告
 
 ## 基本信息
-- 生成时间: {datetime.now().isoformat()}
+- 生成时间: {datetime.now().astimezone().isoformat()}
 - 源路径: {config.batch.sourcePath}
 - 处理模式: {config.processing.mode}
 
@@ -109,7 +120,8 @@ def create_report_file(config: Config, result: BatchResult, provider_name: str, 
 - 跳过: {result.skipped}
 - 总耗时: {format_time(result.processing_time)}
 
-## 费用统计
+## 本轮费用统计（含失败调用，复用历史不计费）
+- {usage_line(result)}
 - 总费用 (USD): ${result.total_cost_usd:.5f}
 - 总费用 (CNY): ¥{result.total_cost_cny:.5f}
 
@@ -117,9 +129,18 @@ def create_report_file(config: Config, result: BatchResult, provider_name: str, 
 - 提供商: {provider_name}
 - 模型: {model_name}
 
-## 失败列表
+## 逐书用量
+
+| 书名 | 状态 | 本轮 token | 复用历史 token | 本轮 USD | 本轮 CNY |
+| --- | --- | ---: | ---: | ---: | ---: |
 """
 
+    for row in result.book_usage:
+        name = row["name"].replace("|", r"\|")
+        status = "中断" if row["interrupted"] else ("成功" if row["success"] else "失败")
+        content += (f"| {name} | {status} | {row['tokens']:,} | "
+                    f"{_history(row['reused'])} | {row['usd']:.5f} | {row['cny']:.5f} |\n")
+    content += "\n## 失败列表\n"
     for item in result.failed_books:
         content += f"- **{item['name']}**: {item['error']}\n"
 

@@ -45,14 +45,15 @@ export function CommandPalette({ open, onOpenChange, commands, onSearchBook }: P
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="top-[20%] max-w-lg translate-y-0 gap-2 p-3" aria-describedby="cmd-desc">
+      <DialogContent className="top-[20%] max-w-lg translate-y-0 gap-2 p-3 pt-11">
         <DialogHeader className="sr-only">
           <DialogTitle>{t('palette.title')}</DialogTitle>
-          <DialogDescription id="cmd-desc">{t('palette.description')}</DialogDescription>
+          <DialogDescription>{t('palette.description')}</DialogDescription>
         </DialogHeader>
         <Input
           autoFocus
           role="combobox"
+          aria-label={t('palette.title')}
           aria-expanded
           aria-controls="cmd-list"
           aria-activedescendant={results[active] ? `cmd-${results[active].id}` : undefined}
@@ -72,7 +73,7 @@ export function CommandPalette({ open, onOpenChange, commands, onSearchBook }: P
             }
           }}
         />
-        <ul id="cmd-list" ref={listRef} role="listbox" className="max-h-72 space-y-0.5 overflow-y-auto">
+        <ul id="cmd-list" ref={listRef} role="listbox" aria-label={t('palette.title')} className="max-h-72 space-y-0.5 overflow-y-auto">
           {results.length === 0 && <li className="px-2 py-6 text-center text-sm text-muted-foreground">{t('palette.empty')}</li>}
           {results.map((c, i) => (
             <li

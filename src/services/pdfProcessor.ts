@@ -4,7 +4,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import { logger } from '../lib/logger'
 import { extractPdfChapters } from './pdf/chapterExtraction'
-import { abortable, extractTextFromItems, renderPageContent } from './pdf/pageContent'
+import { abortable, renderPageContent } from './pdf/pageContent'
 import type { BookData, ChapterData, PdfReadOptions, RenderedPage } from './pdf/types'
 
 export { PDF_PAGES_PER_GROUP } from './pdf/chapterExtraction'
@@ -29,10 +29,6 @@ export class PdfProcessor {
     const docs = [...this.openDocuments]
     this.openDocuments.clear()
     await Promise.all(docs.map((doc) => this.safeDestroyPdf(doc, 'destroy')))
-  }
-
-  private extractTextFromItems(items: unknown[]): string {
-    return extractTextFromItems(items)
   }
 
   private async safeDestroyPdf(pdf: PDFDocumentProxy | null | undefined, context: string): Promise<void> {
@@ -186,23 +182,7 @@ export class PdfProcessor {
   }
 
   // 获取 PDF 页面的渲染内容（用于阅读器显示）
-  async getPageContent(pdfDocument: PDFDocumentProxy, pageNumber: number): Promise<RenderedPage> {
-    return renderPageContent(pdfDocument, pageNumber, (items) => this.extractTextFromItems(items))
-  }
-
-  // 新增方法：获取章节的所有页面内容（用于阅读器显示）
-  async getChapterPages(pdfDocument: PDFDocumentProxy, chapter: ChapterData): Promise<RenderedPage[]> {
-    const pages: RenderedPage[] = []
-
-    if (!chapter.startPage || !chapter.endPage) {
-      return pages
-    }
-
-    for (let pageNum = chapter.startPage; pageNum <= chapter.endPage; pageNum++) {
-      const pageContent = await this.getPageContent(pdfDocument, pageNum)
-      pages.push(pageContent)
-    }
-
-    return pages
+  async getPageContent(pdfDocument: PDFDocumentProxy, pageNumber: number, signal?: AbortSignal): Promise<RenderedPage> {
+    return renderPageContent(pdfDocument, pageNumber, signal)
   }
 }

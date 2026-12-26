@@ -20,9 +20,9 @@
 
 - [x] 3.1 `public/_headers` 加 HSTS 与 Permissions-Policy；中间件 `securityHeaders` 同步
 - [x] 3.2 `tests/securityHeaders.test.ts`：解析 `_headers` 并断言取值；中间件响应断言
-- [ ] 3.3 用 `tests/tour/richDemo/serve.mjs` 起生产构建，在真实浏览器验证全屏、复制与 html 沙箱块仍可用（需浏览器实测）
+- [x] 3.3 用 `tests/tour/richDemo/serve.mjs` 起生产构建，在真实浏览器验证全屏、复制与 html 沙箱块仍可用
 
 ## 4. 收尾
 
-- [ ] 4.1 `pnpm test`、`pnpm check:functions`、`pnpm build` 通过（全量由主代理统一跑）
+- [x] 4.1 `pnpm test`、`pnpm check:functions`、`pnpm build` 通过
 - [x] 4.2 更新项目 `AGENTS.md` 的 Deployment / Auth 段落（漏配即 503、限速与环境变量、响应头）

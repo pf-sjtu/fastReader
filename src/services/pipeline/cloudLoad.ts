@@ -110,6 +110,7 @@ export async function buildCloudBook(
     // 生成时的模型以云端头部为准：之后单步重试 / 重生成再同步，不会被当前配置的模型顶掉
     ...(metadata?.model && metadata.model !== 'unknown' ? { model: metadata.model } : {}),
     ...(sidecar?.steps ? { stepsFp: sidecar.steps } : {}),
+    ...(sidecar?.stepModels ? { stepModels: sidecar.stepModels } : {}),
   }
   const partial = isPartialCache({ metadata, ...summary })
   const chartsFileFound = !!snapshot.chartsFileFound || !!partsOf(snapshot.content)?.charts
