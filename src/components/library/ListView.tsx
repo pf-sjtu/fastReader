@@ -11,11 +11,15 @@ import type { LibraryEntry } from '@/services/library/types'
 import { useCollectionsStore } from '@/stores/collections'
 import { confirmAction } from '@/lib/confirmAction'
 import { removeListItem } from './removeListItem'
+import type { Dashboard } from './useDashboard'
+import { DashboardStatus } from './DashboardStatus'
 
 /** 清理确认里最多列出几本 */
 const CONFIRM_LIST_MAX = 10
 
 interface Props {
+  board?: Dashboard
+  visible?: Set<string>
   listId: string
   /** 书架上的书，按 bookId 索引 */
   shelfById: ReadonlyMap<string, LibraryEntry>
@@ -34,7 +38,7 @@ interface Props {
  * 书单视图：严格按书单顺序展示，不受书架排序影响。
  * 排序：上移 / 下移 / 置顶按钮（键盘可操作）+ 鼠标拖放。失效成员保留快照书名，由用户逐项移除或整体清理。
  */
-export function ListView({ listId, shelfById, shelfIds, catalogReady, cleanupAllowed, onBack, onOpenBook, disabled }: Props) {
+export function ListView({ listId, shelfById, shelfIds, catalogReady, cleanupAllowed, onBack, onOpenBook, disabled, board, visible }: Props) {
   const { t } = useTranslation()
   const doc = useCollectionsStore((s) => s.doc)
   const { renameList, deleteList, moveInList, purgeBooks } = useCollectionsStore.getState()
@@ -142,6 +146,7 @@ export function ListView({ listId, shelfById, shelfIds, catalogReady, cleanupAll
         <ol className="space-y-1">
           {items.map((it, i) => {
             const entry = shelfById.get(it.bookId)
+            if (entry && visible && !visible.has(entry.path)) return null
             const gone = !entry && missing.has(it.bookId)
             return (
               <li
@@ -155,7 +160,7 @@ export function ListView({ listId, shelfById, shelfIds, catalogReady, cleanupAll
                   setDragId(null)
                 }}
                 onDragEnd={() => setDragId(null)}
-                className="flex min-w-0 items-center gap-2 rounded-md border bg-background px-2 py-1.5"
+                className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border bg-background px-2 py-1.5"
               >
                 <span className="w-6 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{i + 1}</span>
                 <button
@@ -167,6 +172,9 @@ export function ListView({ listId, shelfById, shelfIds, catalogReady, cleanupAll
                   {entry?.title ?? it.title ?? it.bookId}
                 </button>
                 {gone && <StatusBadge tone="warning">{t('collections.missing')}</StatusBadge>}
+                {entry && board && <div className="order-last w-full sm:order-none sm:w-auto">
+                  <DashboardStatus row={board.rows.get(entry.path)!} board={board} />
+                </div>}
                 {!readonly && (
                   <div className="flex shrink-0 items-center">
                     <Button variant="ghost" size="icon-sm" disabled={i === 0} aria-label={`${t('collections.moveTop')}: ${it.title}`} title={t('collections.moveTop')} onClick={() => moveInList(listId, it.bookId, 0)}>

@@ -32,6 +32,18 @@ export function resetDrawer() {
   notify()
 }
 
+/** 从原文选区临时打开问书。保留上一条抽屉记录，返回时仍然只激活一个抽屉。 */
+export function pushSelectionDrawer() {
+  const state = history.state
+  if (state?.drawer !== 'preview' && state?.drawer !== 'companion') return
+  const ticket = crypto.randomUUID()
+  history.replaceState({ ...state, sourceReturn: ticket }, '')
+  parent = location.hash
+  history.pushState({ ...state, sourceReturn: undefined, drawer: 'companion', parent }, '')
+  notify()
+  return ticket
+}
+
 /** 同时只展示一个抽屉；关闭按钮与系统后退消费同一条历史。 */
 export function useDrawerHistory(name: Drawer): [boolean, Dispatch<SetStateAction<boolean>>] {
   const isOpen = () => history.state?.drawer === name
@@ -46,7 +58,7 @@ export function useDrawerHistory(name: Drawer): [boolean, Dispatch<SetStateActio
     }
     const replace = !!history.state?.drawer
     parent = replace ? history.state.parent : location.hash
-    const state = { ...history.state, drawer: name, parent }
+    const state = { ...history.state, drawer: name, parent, sourceReturn: undefined }
     if (replace) history.replaceState(state, '')
     else history.pushState(state, '')
     notify()

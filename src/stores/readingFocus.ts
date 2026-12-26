@@ -86,6 +86,9 @@ interface ReadingFocusState {
   readingFont: ReadingFont
   /** 专注模式：收起目录与对照栏（会话内状态，不持久化） */
   focusMode: boolean
+  /** 仅当前阅读会话有效，关闭面板或切换页签时停止跟随。 */
+  followSource: boolean
+  setFollowSource: (enabled: boolean) => void
 
   /** 聚焦实体；reveal（默认）会同时展开对照栏并切到图谱，并退出专注模式 */
   focusEntity: (id: string | null, opts?: { reveal?: boolean; tab?: CompanionTab }) => void
@@ -119,6 +122,8 @@ export const useReadingFocusStore = create<ReadingFocusState>()(
       progressiveGraph: false,
       readingFont: 'sans',
       focusMode: false,
+      followSource: false,
+      setFollowSource: (followSource) => set({ followSource }),
 
       focusEntity: (id, opts) =>
         set((s) =>

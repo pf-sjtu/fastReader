@@ -9,6 +9,7 @@ import { BATCH_SECTION, bindBatchQueuePersistence } from './batchQueuePersistenc
 import { createBatchRunnerActions } from './batchQueueRunner'
 import {
   canRetryBatchItem,
+  observingBatch,
   orderBatchSelection,
   queueCounts,
   type BatchProcessingState,
@@ -35,7 +36,7 @@ function newClientId(): string {
   return `c${random}`
 }
 
-function currentBinding() {
+export function currentBatchBinding() {
   return batchRunBinding({
     aiConfig: useAIConfigStore.getState().aiConfig,
     promptConfig: usePromptStore.getState().promptConfig,
@@ -47,7 +48,14 @@ function currentBinding() {
  * 批量队列状态管理 Store
  */
 export const useBatchQueueStore = create<BatchProcessingState>()(
-  (set, get) => ({
+  (write, get) => {
+    // 包含失去租约后才返回的旧执行回调。远端恢复使用独立的 store.setState。
+    const set: typeof write = (patch, replace?: boolean) => {
+      if (observingBatch(get())) return
+      if (replace) write(patch as BatchProcessingState, true)
+      else write(patch)
+    }
+    return {
       // 初始状态
       queue: [],
       ledger: newLedger(),
@@ -74,7 +82,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
 
       // 添加到队列
       addToQueue: (items, config) => {
-        const binding = currentBinding()
+        const binding = currentBatchBinding()
         set((state) => {
           const selected = config ? orderBatchSelection(items, config) : items
           const defaults = config ? freezeBatchConfig(config) : state.config ?? undefined
@@ -96,7 +104,7 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
       },
 
       confirmPendingConfig: (expected, mode) => {
-        const current = currentBinding()
+        const current = currentBatchBinding()
         if (compareBatchConfig(expected, current).kind !== 'match') return 0
         let count = 0
         set((state) => {
@@ -353,7 +361,8 @@ export const useBatchQueueStore = create<BatchProcessingState>()(
             ...ledgerTotals(get().ledger),
           }
         })
-  })
+    }
+  }
 )
 
 bindBatchQueuePersistence(useBatchQueueStore)

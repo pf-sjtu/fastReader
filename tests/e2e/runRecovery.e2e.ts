@@ -9,7 +9,10 @@ async function preview(page: Page, file: string) {
   await entry(page).click()
   const dialog = page.getByRole('dialog', { name: '继续处理《灯塔观测手记》' })
   await dialog.locator('input[type="file"]').setInputFiles(file)
-  await expect(dialog.getByRole('button', { name: '确认继续' })).toBeEnabled()
+  const proceed = dialog.getByRole('button', { name: '确认继续' })
+  await expect(proceed).toBeEnabled()
+  await proceed.focus()
+  await expect(proceed).toBeFocused()
   expect(await dialog.evaluate(el => el.scrollWidth === el.clientWidth &&
     [...el.querySelectorAll('*')].every(child => child.getBoundingClientRect().right <= innerWidth + 1))).toBe(true)
   return dialog
@@ -52,6 +55,13 @@ for (const interruption of ['章节在途', '书级步骤', '缓存清空'] as c
       await expect.poll(() => pending).toBe(true)
       expect(calls).toEqual([0, 1, 2])
       if (interruption === '章节在途') {
+        const completed = page.getByRole('button', { name: /查看已完成章/ })
+        await expect(completed).toContainText('(2)')
+        await completed.press('Enter')
+        await expect(page.getByRole('menuitem')).toHaveCount(2)
+        await page.keyboard.press('Enter')
+        await expect(page.getByRole('menu')).toHaveCount(0)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
         const other = await context.newPage()
         await other.goto(server.origin)
         await entry(other).click()
@@ -98,7 +108,7 @@ for (const interruption of ['章节在途', '书级步骤', '缓存清空'] as c
         if (await dialog.getByText('该任务正在另一个标签页运行。', { exact: true }).isVisible()) owner = other
         finish()
       } else {
-        await dialog.getByRole('button', { name: '确认继续' }).click()
+        await dialog.getByRole('button', { name: '确认继续' }).press('Enter')
       }
       await expect(owner.locator('[id^="chapter-summary-"]')).toHaveCount(3)
       await expect(owner.getByRole('button', { name: '中止', exact: true })).toBeHidden()

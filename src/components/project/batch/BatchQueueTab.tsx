@@ -12,6 +12,8 @@ import { canRetryBatchItem, isPartialBatchItem, useBatchQueueStore, useBatchProc
 import { BatchStatusBadge } from './BatchStatusBadge'
 import { BatchCostPauseBanner } from './BatchCostPauseBanner'
 import { BatchConfigBanner, type ConfirmConfig } from './BatchConfigBanner'
+import { BatchMergeBanner } from './BatchMergeBanner'
+import { observingBatch } from '@/stores/batchQueueState'
 import type { CostLimit } from '../../../services/batch/costGuard'
 
 export function BatchQueueTab({
@@ -30,6 +32,7 @@ export function BatchQueueTab({
   const { isProcessing, isPaused, currentItem } = useBatchProcessingStatus()
   const stats = useBatchStats()
   const canClear = useCanClearQueue()
+  const readOnly = useBatchQueueStore(observingBatch)
   const settled = stats.completed + stats.partial + stats.failed + stats.skipped
   const [expanded, setExpanded] = useState(true)
 
@@ -53,6 +56,7 @@ export function BatchQueueTab({
         ))}
       </div>
 
+      <BatchMergeBanner />
       <BatchCostPauseBanner onRaise={onRaiseCostLimit} />
       <BatchConfigBanner onConfirm={onConfirmConfig} />
 
@@ -85,7 +89,7 @@ export function BatchQueueTab({
             </Button>
             <span className="text-sm font-medium">{t('batch.queueTitle', { count: queue.length })}</span>
           </div>
-          <Button variant="ghost" size="sm" onClick={onClearQueue} disabled={!canClear}>
+          <Button variant="ghost" size="sm" onClick={onClearQueue} disabled={readOnly || !canClear}>
             <Trash2 className="h-4 w-4 mr-1" />
             {t('batch.clear')}
           </Button>
@@ -138,7 +142,7 @@ export function BatchQueueTab({
                           {item.status === 'completed' && !isPartialBatchItem(item) && <CheckCircle className="h-4 w-4 text-success" />}
                           {item.status === 'failed' && <XCircle className="h-4 w-4 text-destructive" />}
                           {canRetryBatchItem(item) && (
-                            <Button variant="ghost" size="icon-xs" onClick={() => onRetryItem(item.id)}
+                            <Button variant="ghost" size="icon-xs" disabled={readOnly} onClick={() => onRetryItem(item.id)}
                               aria-label={item.uploadOnly ? t('cloudWrite.upload') : t('batch.retryItemNamed', { name: item.fileName })} title={t(item.uploadOnly ? 'cloudWrite.upload' : 'common.retry')}>
                               <RotateCcw className="h-3.5 w-3.5" />
                             </Button>
@@ -147,7 +151,7 @@ export function BatchQueueTab({
                             <Button
                               variant="ghost"
                               size="icon-xs"
-                              onClick={() => removeFromQueue(item.id)}
+                              disabled={readOnly} onClick={() => removeFromQueue(item.id)}
                               aria-label={t('batch.removeItemNamed', { name: item.fileName })}
                               title={t('batch.removeItem')}
                             >

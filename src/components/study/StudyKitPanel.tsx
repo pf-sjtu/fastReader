@@ -33,7 +33,7 @@ export function StudyKitPanel({ bookSummary, onJumpChapter }: Props) {
   return (
     <div className="space-y-3">
       <ReviewEntry key={bookKey} bookKey={bookKey} />
-      <AutoStudyToggle />
+      <AutoStudyToggle book={bookSummary} />
       <SyncNote part="kit" />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <DepthSwitch chapters={bookSummary.chapters} />

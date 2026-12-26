@@ -16,6 +16,8 @@ export interface SelectionAskDetail {
   chapterId: string
   chapterTitle: string
   text: string
+  /** 原文 PDF 的章内页序号，仅本次抽屉返回使用。 */
+  pageIndex?: number
   /** 「解释」：额外预填一句固定问题 */
   explain: boolean
 }

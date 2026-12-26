@@ -3,11 +3,16 @@ import type { LibraryFilter, LibrarySort } from '@/services/library/libraryIndex
 import type { GroupBy } from '@/services/library/libraryOrganize'
 import { categoryLabel } from './labels'
 import { SELECT_CLASS as SELECT_CLS, chip } from './chipStyle'
+import { stages, syncStates, type Stage, type Sync } from '@/services/library/dashboard'
 
 /** 分类条最多直接摆几个，其余收进「更多分类」下拉；书很多、分类也很多时不把工具栏撑成几行 */
 const CATEGORY_CHIPS = 8
 
 interface Props {
+  stage: Stage | 'all'
+  sync: Sync | 'all'
+  setStage: (stage: Stage | 'all') => void
+  setSync: (sync: Sync | 'all') => void
   filter: LibraryFilter
   onFilter: (f: LibraryFilter) => void
   sort: LibrarySort
@@ -19,7 +24,7 @@ interface Props {
   categories: { name: string; count: number }[]
 }
 
-export function LibraryToolbar({ filter, onFilter, sort, onSort, group, onGroup, category, onCategory, categories }: Props) {
+export function LibraryToolbar({ filter, onFilter, sort, onSort, group, onGroup, category, onCategory, categories, stage, sync, setStage, setSync }: Props) {
   const { t } = useTranslation()
   const filters: { id: LibraryFilter; label: string }[] = [
     { id: 'all', label: t('library.filter.all') },
@@ -56,11 +61,18 @@ export function LibraryToolbar({ filter, onFilter, sort, onSort, group, onGroup,
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1.5">
         {filters.map((f) => (
-          <button key={f.id} type="button" aria-pressed={filter === f.id} className={chip(filter === f.id)} onClick={() => onFilter(f.id)}>
+          <button key={f.id} type="button" aria-pressed={filter === f.id && stage === 'all'} className={chip(filter === f.id && stage === 'all')} onClick={() => onFilter(f.id)}>
             {f.label}
           </button>
         ))}
-        <span className="mx-1 h-4 w-px bg-border" />
+        <select className={SELECT_CLS} aria-label="处理进度" value={stage} onChange={e => setStage(e.target.value as Props['stage'])}>
+          <option value="all">处理进度</option>
+          {Object.entries(stages).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+        <select className={SELECT_CLS} aria-label="同步状态" value={sync} onChange={e => setSync(e.target.value as Props['sync'])}>
+          <option value="all">同步状态</option>
+          {Object.entries(syncStates).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
         <label className="flex items-center gap-1 text-xs text-muted-foreground">
           <span className="sr-only sm:not-sr-only">{t('library.sortBy')}</span>
           <select aria-label={t('library.sortBy')} className={SELECT_CLS} value={sort} onChange={(e) => onSort(e.target.value as LibrarySort)}>

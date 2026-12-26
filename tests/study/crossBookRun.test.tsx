@@ -32,6 +32,8 @@ let count = 0
 beforeEach(async () => {
   const cfg = { ...dav, enabled: true, serverUrl: 'https://books.invalid', username: `run-${count++}`, syncPath: '/fixture' }
   useWebDAVStore.setState({ webdavConfig: cfg })
+  const key = JSON.stringify([cfg.serverUrl, cfg.username, cfg.syncPath])
+  localStorage.setItem('juhua-dav-capability:' + key, JSON.stringify({ create: 'verified', replace: 'verified' }))
   scope = libraryScopeOf(cfg).scopeKey
   vi.stubGlobal('crypto', webcrypto)
   await i18n.changeLanguage('zh')

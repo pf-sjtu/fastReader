@@ -11,13 +11,23 @@ import { webdavTargetKey } from '../webdavProxyUtils'
 import { recoveryConfigDigest } from './execution'
 import type { RunRecord } from './record'
 import { checkRunTarget, type PreparedRecovery } from './source'
+import { DEPTH_VERSION, isCustomDepth } from '../extractionDepth'
+import { inspectSegments } from './inspectSegments'
 
 /** 预览使用当前的模型、提示词和价格，保留原任务的模式、选章、阅读目的及提取规则。 */
 export async function inspectRecovery(record: RunRecord, book: PreparedRecovery) {
   const state = useConfigStore.getState()
+  const byIndex = new Map(record.selected.map(ch => [ch.index, ch.extractionDepth]))
+  const depths = Object.fromEntries([...book.originalIndex].flatMap(([id, i]) => {
+    const depth = byIndex.get(i)
+    return isCustomDepth(depth) ? [[id, depth]] : []
+  }))
+  if (Object.keys(depths).length && record.depthVersion !== DEPTH_VERSION) {
+    throw new Error('提炼深度规则已更新，请重新选章并确认费用。')
+  }
   const frozen = captureRunConfig({
     ...state, processingOptions: { ...state.processingOptions, ...record.extraction, processingMode: record.mode },
-  }, { readingPurpose: record.purpose, customPrompt: record.extra })
+  }, { readingPurpose: record.purpose, customPrompt: record.extra, depths })
   const { aiConfig, processingOptions: options } = frozen
   const dav = state.webdavConfig.enabled ? webdavTargetKey(state.webdavConfig) : undefined
   await checkRunTarget(record.source)
@@ -25,9 +35,11 @@ export async function inspectRecovery(record: RunRecord, book: PreparedRecovery)
   const { title, author } = book.data
   const context = record.mode === 'summary' && options.bookContextSnapshot
     ? bookContextFrom(title, author, book.chapters, options.outputLanguage) : null
+  const chapters = book.chapters.filter(ch => book.selectedIds.has(ch.id)).map(ch =>
+    frozen.depths?.[ch.id] ? { ...ch, extractionDepth: frozen.depths[ch.id] } : ch)
   const estimate = await estimatePipelineRun({
     bookTitle: title, bookKey: bookKeyOf({ title, author }), mode: record.mode, bookId,
-    chapters: book.chapters.filter(ch => book.selectedIds.has(ch.id)),
+    chapters,
     bookContext: context, modelId: pipelineModelId(aiConfig), model: aiConfig.model,
     contextWindow: aiConfig.contextWindow, maxOutputTokens: aiConfig.maxOutputTokens,
     pricing: frozen.pricing, outputLanguage: options.outputLanguage, bookType: options.bookType,
@@ -51,8 +63,9 @@ export async function inspectRecovery(record: RunRecord, book: PreparedRecovery)
       throw new Error('WebDAV 同步目标已变化，请重新核对。')
     }
   }
+  const review = await inspectSegments(record, book, frozen, bookId, context, estimate.breakdown.reusableChapterIds)
   checkTarget()
-  return { config, frozen, estimate, bookId, dav, checkTarget }
+  return { config, frozen, estimate, bookId, dav, checkTarget, ...review }
 }
 
 export type RunInspection = Awaited<ReturnType<typeof inspectRecovery>>

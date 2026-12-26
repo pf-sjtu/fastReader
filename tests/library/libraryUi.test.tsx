@@ -30,7 +30,7 @@ import { useLibraryOpen } from '@/hooks/useLibraryOpen'
 import { useLibraryStore } from '@/services/library/libraryStore'
 import { useConfigStore } from '@/stores/configStore'
 import { bookIdOf } from '@/services/library/bookId'
-import { applyScan, emptyIndex, patchEntry } from '@/services/library/libraryIndex'
+import { applyScan, emptyIndex, patchEntry, setStatus } from '@/services/library/libraryIndex'
 import type { LibraryEntry } from '@/services/library/types'
 
 let prevLang = i18n.language
@@ -53,6 +53,7 @@ const sum = (n: string) => `${n.replace(/\.[^/.]+$/, '')}-完整摘要.md`
 function seededIndex() {
   const files = ['甲.epub', '乙.epub', '丙.pdf'].map((n) => ({ path: `/s/${n}`, size: 2_097_152, mtime: 'm' }))
   let idx = applyScan(emptyIndex(0), files, { now: 1, summaryNameOf: sum, summaryNames: new Set([sum('乙.epub')]) }).index
+  idx = setStatus(idx, '/s/乙.epub', 'done', sum('乙.epub'), 1)
   idx = patchEntry(idx, '/s/乙.epub', { lastOpenedAt: 50, chapterCount: 12, readProgress: { chapterId: 'c3', pct: 40 } }, 2)
   return idx
 }
@@ -685,7 +686,8 @@ describe('useLibraryOpen', () => {
 describe('书架：分组 / 排序 / 推荐 / 补全', () => {
   function bigIndex(n = 14) {
     const files = Array.from({ length: n }, (_, i) => ({ path: `/s/书${String(i).padStart(2, '0')}.epub`, size: 1000 + i, mtime: 'm' }))
-    return applyScan(emptyIndex(0), files, { now: 1, summaryNameOf: sum, summaryNames: new Set([sum('书00.epub')]) }).index
+    const index = applyScan(emptyIndex(0), files, { now: 1, summaryNameOf: sum, summaryNames: new Set([sum('书00.epub')]) }).index
+    return setStatus(index, '/s/书00.epub', 'done', sum('书00.epub'), 1)
   }
   const setSelect = (label: string, value: string) => {
     const sel = mounted!.container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!

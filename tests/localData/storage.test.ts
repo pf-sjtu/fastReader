@@ -16,6 +16,11 @@ it('每个建库入口的库名、表名都已登记，无法静态确认的新�
   for (const path of readdirSync('src', { recursive: true, encoding: 'utf8' })) {
     if (!/\.tsx?$/.test(path)) continue
     const source = readFileSync('src/' + path, 'utf8')
+    // 统一入口从登记表获取表名，调用方仅传库名。
+    for (const [, db] of source.matchAll(/\bopenStore\(\s*['"](juhua-[^'"]+|fastReader-cache)['"]\s*\)/g)) {
+      expect(databases[db as Database], path).toBeDefined()
+      found.add(db)
+    }
     for (const [call, args] of source.matchAll(/\bcreateStore\s*\(([^)]*)\)/g)) {
       if (path.endsWith('storage.ts') && args === 'name, databases[name][0]') continue
       const resolve = (arg: string) => {

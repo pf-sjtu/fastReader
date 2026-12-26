@@ -1,0 +1,74 @@
+[
+  {
+    "id": "chapter-1",
+    "title": "核心论证",
+    "content": "因为其他条件相同，所以调整流量后效果仍在。关键证据来自对照实验，样本有局限。因为其他条件相同，所以调整流量后效果仍在。关键证据来自对照实验，样本有局限。因为其他条件相同，所以调整流量后效果仍在。关键证据来自对照实验，样本有局限。",
+    "recommended": "deep",
+    "fact": "对照实验",
+    "output": "对照实验\n\n<!--juhua:meta-->\n{\"oneLine\":\"对照实验\",\"takeaways\":[\"对照实验\"],\"entities\":[],\"terms\":[]}",
+    "key": "frc1:depth-control:summary:chapter-1:ec7608353d729e5ed80672dff68334695c255359"
+  },
+  {
+    "id": "chapter-2",
+    "title": "案例分析",
+    "content": "南岸工厂以更少的工时完成相同的订单，但没有观察其他因素。南岸工厂以更少的工时完成相同的订单，但没有观察其他因素。南岸工厂以更少的工时完成相同的订单，但没有观察其他因素。南岸工厂以更少的工时完成相同的订单，但没有观察其他因素。",
+    "recommended": "standard",
+    "fact": "南岸工厂",
+    "output": "南岸工厂\n\n<!--juhua:meta-->\n{\"oneLine\":\"南岸工厂\",\"takeaways\":[\"南岸工厂\"],\"entities\":[],\"terms\":[]}",
+    "key": "frc1:depth-control:summary:chapter-2:7be8db0a48a06931073c31387aa6824254a0c5ae"
+  },
+  {
+    "id": "chapter-3",
+    "title": "附录 A",
+    "content": "试验组 32 人中有 8 人响应，对照组 30 人中只有 1 人响应。试验组 32 人中有 8 人响应，对照组 30 人中只有 1 人响应。试验组 32 人中有 8 人响应，对照组 30 人中只有 1 人响应。试验组 32 人中有 8 人响应，对照组 30 人中只有 1 人响应。",
+    "recommended": "standard",
+    "fact": "8 人响应",
+    "output": "8 人响应\n\n<!--juhua:meta-->\n{\"oneLine\":\"8 人响应\",\"takeaways\":[\"8 人响应\"],\"entities\":[],\"terms\":[]}",
+    "key": "frc1:depth-control:summary:chapter-3:2fcb5ddec3903f50541fa33725e13c3174d2a9f5"
+  },
+  {
+    "id": "chapter-4",
+    "title": "回望",
+    "content": "山的那一边有一条河。白天货船经过，晚上沿河的人家点灯。山的那一边有一条河。白天货船经过，晚上沿河的人家点灯。山的那一边有一条河。白天货船经过，晚上沿河的人家点灯。山的那一边有一条河。白天货船经过，晚上沿河的人家点灯。山的那一边有一条河。白天货船经过，晚上沿河的人家点灯。",
+    "recommended": "standard",
+    "fact": "货船",
+    "output": "货船\n\n<!--juhua:meta-->\n{\"oneLine\":\"货船\",\"takeaways\":[\"货船\"],\"entities\":[],\"terms\":[]}",
+    "key": "frc1:depth-control:summary:chapter-4:7588d7c0005d02471be37b28a581cd1143f12ae3"
+  },
+  {
+    "id": "chapter-5",
+    "title": "Core argument",
+    "content": "Evidence from matched groups supports the claim because a comparison removes confounding. However, the evidence has limits.",
+    "recommended": "deep",
+    "fact": "matched groups",
+    "output": "matched groups\n\n<!--juhua:meta-->\n{\"oneLine\":\"matched groups\",\"takeaways\":[\"matched groups\"],\"entities\":[],\"terms\":[]}",
+    "key": "frc1:depth-control:summary:chapter-5:16ca35804f6df6332729ac480f73a84a7c695915"
+  },
+  {
+    "id": "chapter-6",
+    "title": "Case study",
+    "content": "The island council removed a lane but kept all bus services. The decision remains contested.The island council removed a lane but kept all bus services. The decision remains contested.",
+    "recommended": "standard",
+    "fact": "bus services",
+    "output": "bus services\n\n<!--juhua:meta-->\n{\"oneLine\":\"bus services\",\"takeaways\":[\"bus services\"],\"entities\":[],\"terms\":[]}",
+    "key": "frc1:depth-control:summary:chapter-6:4171f324b5404d1caa1d84aa7689edc52f1e09d6"
+  },
+  {
+    "id": "chapter-7",
+    "title": "Appendix B",
+    "content": "Acknowledgements and a list of abbreviations used throughout the book.Acknowledgements and a list of abbreviations used throughout the book.",
+    "recommended": "brief",
+    "fact": "abbreviations",
+    "output": "abbreviations\n\n<!--juhua:meta-->\n{\"oneLine\":\"abbreviations\",\"takeaways\":[\"abbreviations\"],\"entities\":[],\"terms\":[]}",
+    "key": "frc1:depth-control:summary:chapter-7:1de13d5981349b3f9b7395bfb2f7b0d35153dec7"
+  },
+  {
+    "id": "chapter-8",
+    "title": "On balance",
+    "content": "There were fields on the hill and a school at the bottom. A path joined them.There were fields on the hill and a school at the bottom. A path joined them.",
+    "recommended": "standard",
+    "fact": "school",
+    "output": "school\n\n<!--juhua:meta-->\n{\"oneLine\":\"school\",\"takeaways\":[\"school\"],\"entities\":[],\"terms\":[]}",
+    "key": "frc1:depth-control:summary:chapter-8:99015be5a868ce060643a6e74fc11874abeee3f5"
+  }
+]

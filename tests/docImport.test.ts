@@ -211,6 +211,7 @@ describe('留存', () => {
   function memIO(existing: string[] = [], opts: { unknown?: boolean; fail?: boolean } = {}) {
     const files = new Map<string, string>(existing.map((p) => [p, 'old']))
     const io: ImportSaveIO = {
+      listNames: async dir => opts.unknown ? null : new Set([...files.keys()].filter(path => path.startsWith(dir + '/')).map(path => path.slice(dir.length + 1).toLowerCase())),
       exists: async (p) => (opts.unknown ? 'unknown' : files.has(p) ? 'exists' : 'missing'),
       create: async (p, data) => {
         if (opts.fail) return { error: '503' }

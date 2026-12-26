@@ -6,6 +6,7 @@ import type { BookCharts } from '@/charts'
 import type { ChapterMeta } from '@/services/prompts/chapterMeta'
 
 export interface Chapter {
+  extractionDepth?: import('@/services/extractionDepth').ExtractionDepth
   id: string
   title: string
   content: string
@@ -45,6 +46,7 @@ export interface BookStepsFp {
 }
 
 export interface BookSummary {
+  selectedChapterIds?: string[]
   /** 本机工作台补跑前提示原上限已结束。 */
   endedWithLimit?: boolean
   /** 仅在本机内存关联登录停派的恢复记录，补齐后按 id 清除。 */

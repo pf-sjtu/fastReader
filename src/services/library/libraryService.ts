@@ -4,7 +4,7 @@
  *
  * 取舍：
  * - 先读本地镜像再后台刷新（stale-while-revalidate），避免首屏等 WebDAV 的数秒空白
- * - 远端写入"先读后合并再写"：WebDAV 没有 CAS，条目级按 updatedAt 合并，偶发覆盖最多丢一次进度
+ * - 远端写入先读后合并，生产端只按本次读到的版本提交。冲突保留镜像到下次刷新。
  * - 扫描失败绝不当作"所有文件都不见了"；GC 只在扫描成功时进行，且需连续两次缺席
  */
 import {
@@ -121,12 +121,19 @@ async function readRemoteIndex(io: LibraryIO): Promise<{ index: LibraryIndex | n
  */
 export async function persistIndex(io: LibraryIO, index: LibraryIndex, removed: readonly string[] = []): Promise<LibraryIndex> {
   let merged = index
+  let condition: { etag: string } | 'missing' | undefined
   try {
-    const remote = await readRemoteIndex(io)
-    if (remote.index) merged = mergeIndexes(remote.index, index)
-  } catch {
-    /* 远端读不到就用本地版本写；写失败由下面的 catch 吞掉，镜像仍然有效 */
-  }
+    if (io.readRemoteVersion && io.writeRemoteVersion) {
+      const remote = await io.readRemoteVersion()
+      const base = remote && parseRemoteIndexLossless(remote.text)
+      if (base) merged = mergeIndexes(base, index)
+      if (base && remote?.etag) condition = { etag: remote.etag }
+      if (!remote) condition = 'missing'
+    } else {
+      const remote = await readRemoteIndex(io)
+      if (remote.index) merged = mergeIndexes(remote.index, index)
+    }
+  } catch { /* 读取失败不提交条件写 */ }
   if (removed.length) {
     const entries = { ...merged.entries }
     for (const path of removed) delete entries[path]
@@ -135,7 +142,8 @@ export async function persistIndex(io: LibraryIO, index: LibraryIndex, removed: 
   const { index: capped } = enforceSizeCap(merged)
   await io.writeMirror(capped)
   try {
-    await io.writeRemote(JSON.stringify(capped))
+    if (!io.writeRemoteVersion) await io.writeRemote(JSON.stringify(capped))
+    else if (condition) await io.writeRemoteVersion(JSON.stringify(capped), condition)
   } catch {
     /* 远端写失败不影响本地使用，下次刷新会再试 */
   }

@@ -6,6 +6,7 @@
  * - 不带指示的单章重生成 `force`：跳过读缓存（默认键命中的正是屏幕上这一版），新结果照常写回默认键；
  * - 带指示时键里多了指示（见 instruction.ts），相同指示再来一次直接命中缓存，不付费。
  */
+import { depthExtra, depthFingerprint, type DepthPlan, type ExtractionDepth } from '../extractionDepth'
 import type { AIProviderConfig } from '@/types/ai'
 import type { Chapter, ChapterProvenance } from '@/types/book'
 import type { SupportedLanguage } from '@/services/prompts/utils'
@@ -27,9 +28,18 @@ export function pipelineModelId(ai: Pick<AIProviderConfig, 'provider' | 'model' 
 }
 
 /** 提示词指纹：实际章节模板（含附加说明与指示）的 SHA-256 前 16 位 */
-export async function summaryPromptFp(ctx: Pick<LocalCacheContext, 'promptConfig' | 'bookType' | 'readingPurpose' | 'customPrompt' | 'instruction'>): Promise<string> {
+type PromptContext = Pick<LocalCacheContext, 'promptConfig' | 'bookType' | 'readingPurpose' | 'customPrompt' | 'instruction'>
+export async function summaryPromptFp(ctx: PromptContext, depth?: ExtractionDepth): Promise<string> {
   const extra = withInstruction(composeChapterExtra(ctx.readingPurpose, ctx.customPrompt), ctx.instruction)
-  return (await sha256Hex(resolvePromptTemplates(ctx.promptConfig, ctx.bookType, extra).summary)).slice(0, 16)
+  return (await sha256Hex(resolvePromptTemplates(ctx.promptConfig, ctx.bookType, depthExtra(extra, depth)).summary)).slice(0, 16)
+}
+
+export async function runPromptFingerprints(ctx: PromptContext, depths?: DepthPlan) {
+  const depthPrompts: Partial<Record<ExtractionDepth, string>> = {}
+  for (const d of new Set(Object.values(depths ?? {}))) {
+    depthPrompts[d] = await summaryPromptFp(ctx, d).catch(() => '')
+  }
+  return { promptFp: await summaryPromptFp(ctx).catch(() => ''), depthPrompts }
 }
 
 /**
@@ -80,6 +90,7 @@ export async function runChapterRegeneration(run: RegenerateRun): Promise<BookPi
   }
   return runBookPipeline({
     chapters: run.chapters,
+    depths: Object.fromEntries(run.chapters.filter(c => c.extractionDepth).map(c => [c.id, c.extractionDepth!])),
     mode: 'summary',
     ai: run.ai,
     bookTitle: run.bookTitle,
@@ -105,6 +116,7 @@ export function versionOfChapter(ch: Chapter): ChapterVersion | null {
   if (!isUsableText(ch.summary)) return null
   return {
     text: joinChapterMeta(ch.summary!, ch.meta ?? null),
+    ...(ch.extractionDepth ? { extractionDepth: ch.extractionDepth, configFp: depthFingerprint(ch.extractionDepth) } : {}),
     provenance: ch.provenance ?? { model: '', promptFp: '', at: 0 },
   }
 }
@@ -192,7 +204,7 @@ export function findFailedTargets(
     if (!isFailedText(r.summary) && !(includeUnprocessed && isUnprocessedText(r.summary))) continue
     const sid = mappings.find((m) => m.resultId === r.id)?.sourceId ?? (byId.has(r.id) ? r.id : null)
     const src = sid ? byId.get(sid) : undefined
-    if (src) out.push({ resultId: r.id, source: src, sourceOrder: orderOf.get(src.id)! })
+    if (src) out.push({ resultId: r.id, source: r.extractionDepth ? { ...src, extractionDepth: r.extractionDepth } : src, sourceOrder: orderOf.get(src.id)! })
   }
   const missing = (expectedTotal ?? 0) - results.length
   if (missing > 0) {

@@ -47,16 +47,25 @@ export function EntityCard({
   const { t } = useTranslation()
   // 展开状态属于这张卡片：换实体（key 不变也会重置）或关闭后再开都回到折叠
   const [reveal, setReveal] = useState(false)
+  const [excerptFor, setExcerptFor] = useState<string | null>(null)
   const [lastId, setLastId] = useState(entityId)
   if (lastId !== entityId) {
     setLastId(entityId)
     setReveal(false)
+    setExcerptFor(null)
   }
 
   const model = useMemo(
     () => buildEntityCardModel(linking, entityId, currentChapterId, reveal),
     [linking, entityId, currentChapterId, reveal]
   )
+  const excerpts = useMemo(() => {
+    const snippets = new Map<string, string>()
+    for (const hit of linking.index.occurrences.get(entityId) ?? []) {
+      if (hit.ordinal === 1) snippets.set(hit.chapterId, hit.snippet)
+    }
+    return snippets
+  }, [linking, entityId])
   const style = linking.styles.get(entityId)
   if (!model || !style) return null
 
@@ -118,7 +127,7 @@ export function EntityCard({
                 <button
                   type="button"
                   onClick={(e) => onOpenEvent(ev.id, rectOf(e.currentTarget))}
-                  className="min-h-7 min-w-0 flex-1 truncate rounded-md px-1 text-left text-sm hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                  className="min-h-7 min-w-0 flex-1 rounded-md px-1 text-left text-sm hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   <span className="text-xs text-muted-foreground">{ev.timeLabel}</span> {ev.label}
                 </button>
@@ -144,8 +153,17 @@ export function EntityCard({
                   className="min-h-7 min-w-0 flex-1 truncate rounded-md px-1 text-left text-sm hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                   title={a.title}
                 >
-                  {a.title}
+                  <span className="block truncate">{a.title}</span>
+                  {excerpts.has(a.chapterId) && (a.chapterId !== currentChapterId || excerptFor === a.chapterId) && <span className="t-note line-clamp-2 break-words text-muted-foreground">
+                    {t('readingFocus.excerpt', '总结摘录')} · {excerpts.get(a.chapterId)}
+                  </span>}
                 </button>
+                {a.chapterId === currentChapterId && excerpts.has(a.chapterId) && (
+                  <Button size="xs" variant="ghost" aria-expanded={excerptFor === a.chapterId}
+                    onClick={() => setExcerptFor(excerptFor === a.chapterId ? null : a.chapterId)}>
+                    {t('readingFocus.excerpt', '总结摘录')}
+                  </Button>
+                )}
                 {Array.from({ length: Math.min(a.count, MAX_ORDINAL_CHIPS) }, (_, i) => (
                   <button
                     key={i}

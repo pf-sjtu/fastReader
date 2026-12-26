@@ -4,6 +4,7 @@ import { isUnprocessedText, RESULT_PREFIX } from '@/utils/resultStatus'
 import type { RunStopReason } from './run'
 
 export const unprocessed = (ch: ChapterInput): Chapter => ({
+  ...(ch.extractionDepth ? { extractionDepth: ch.extractionDepth } : {}),
   id: ch.id, title: ch.title, content: ch.content, summary: RESULT_PREFIX.unprocessed, processed: false,
 })
 

@@ -15,11 +15,12 @@ import {
 
 /** 章节失败：processed=false，summary 为失败占位（C3 约定） */
 export function markChapterFailed(
-  chapter: Pick<Chapter, 'id' | 'title' | 'content'>,
+  chapter: Pick<Chapter, 'id' | 'title' | 'content' | 'extractionDepth'>,
   err: unknown
 ): Chapter {
   const failure = failureFrom(err)
   return {
+    ...(chapter.extractionDepth ? { extractionDepth: chapter.extractionDepth } : {}),
     id: chapter.id,
     title: chapter.title,
     content: chapter.content,

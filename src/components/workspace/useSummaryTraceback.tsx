@@ -17,7 +17,10 @@ import { flashElement } from '@/services/source/jumpDom'
 import type { SourceLocator } from '@/services/source/locator'
 import { mappingFor, type SourceMapping } from '@/services/source/mapping'
 import { TRACE_FIND_EVENT, type TraceFindDetail } from '@/services/traceback/events'
-import { blockOfText, emphasisLocator, paraLocator, traceLinkOptions, unitForBlock } from '@/services/traceback/links'
+import { emphasisLocator, paraLocator, traceLinkOptions } from '@/services/traceback/links'
+import { useReadingFocusStore } from '@/stores/readingFocus'
+import { revealReadingTarget } from './readingAnchor'
+import { bindReadingFollow, reliableLocator, uniqueBlock, uniqueMapping, uniqueUnit, visibleSource, visibleSummary } from './readingFollow'
 import { remarkTraceLink, TRACE_CHAPTER_ATTR, TRACE_EM_ATTR, TRACE_LINK_ATTR } from '@/services/traceback/remarkTraceLink'
 import { idle, loadOrCompute, traceKey, type ChapterTrace, type TraceSource } from '@/services/traceback/traceStore'
 import { entityVariants, type VerifyItem } from '@/services/traceback/verify'
@@ -125,15 +128,22 @@ export function useSummaryTraceback({ chapters, processing, bodyEl, expandChapte
   }, [])
 
   /** 展开章节，等段落渲染出来后滚过去并短暂高亮 */
-  const scrollToUnit = useCallback((resultId: string, unit: number) => {
+  const jump = useRef(0)
+  useEffect(() => () => { jump.current++ }, [bodyEl, chapters, sources, mappings])
+  const scrollToUnit = useCallback((resultId: string, unit: number, automatic = false) => {
     const { bodyEl: root, expandChapter: expand } = latest.current
     if (!root) return
+    const current = ++jump.current
     expand(resultId)
     const selector = `[id="chapter-summary-${resultId.replace(/"/g, '\\"')}"] [data-trace-unit="${unit}"]`
     let frames = 0
     const tick = () => {
-      const el = root.querySelector<HTMLElement>(selector)
+      if (current !== jump.current || (automatic && !useReadingFocusStore.getState().followSource)) return
+      const els = root.querySelectorAll<HTMLElement>(selector)
+      if (els.length > 1) return
+      const el = els[0]
       if (el) {
+        revealReadingTarget(el, !automatic)
         el.scrollIntoView?.({ block: 'center' })
         flashElement(el)
         return
@@ -178,33 +188,58 @@ export function useSummaryTraceback({ chapters, processing, bodyEl, expandChapte
     }
   }, [bodyEl, sourceOf])
 
-  // 从原文反查：选中的原文落在哪一块 → 哪个总结段落的窗口覆盖了它
+  const manual = useCallback(() => {
+    toast.info(latest.current.t('readingFocus.manual', '无法唯一定位，请手动选择对应段落。'), { id: 'reading-follow' })
+  }, [])
+
+  // 手动反查和自动跟随共用唯一性检查，不能默认取重复引文的第一处。
+  const reverse = useCallback((sourceId: string, target: string | number, automatic: boolean) => {
+    const { entries: map, trace: tp, t: tr } = latest.current
+    if (!tp || tp.sourceState.status !== 'ready') return
+    const mapping = uniqueMapping(tp.mappings, sourceId, true)
+    if (!mapping) return manual()
+    const entry = map.get(mapping.resultId)
+    const found = sourceOf(mapping.resultId)
+    if (!entry || !found) return toast.info(tr('traceback.reverse.pending'))
+    const block = typeof target === 'number' ? (entry.trace.unit === 'page' ? target : -1) : uniqueBlock(found.src, target)
+    if (!Number.isInteger(block) || block < 0 || block >= entry.trace.blockCount) return manual()
+    const unit = uniqueUnit(entry.trace, block)
+    if (unit !== null) return scrollToUnit(mapping.resultId, unit, automatic)
+    if (automatic || entry.trace.paras.some(p => p.window && p.window[0] <= block && block <= p.window[1])) return manual()
+    toast.info(tr('traceback.reverse.none'))
+  }, [manual, scrollToUnit, sourceOf])
+
   useEffect(() => {
     const onFind = (e: Event) => {
       const { sourceChapterId, text } = (e as CustomEvent<TraceFindDetail>).detail
-      const { entries: map, trace: tp, t: tr } = latest.current
-      if (!tp) return
-      const resultIds = tp.mappings.filter((m) => m.sourceId === sourceChapterId).map((m) => m.resultId)
-      let pending = false
-      for (const rid of resultIds) {
-        const entry = map.get(rid)
-        const found = sourceOf(rid)
-        if (!entry || !found) {
-          pending = true
-          continue
-        }
-        const block = blockOfText(found.src, text)
-        const unit = block >= 0 ? unitForBlock(entry.trace, block) : null
-        if (unit !== null) {
-          scrollToUnit(rid, unit)
-          return
-        }
-      }
-      toast.info(tr(pending ? 'traceback.reverse.pending' : 'traceback.reverse.none'))
+      reverse(sourceChapterId, text, false)
     }
     window.addEventListener(TRACE_FIND_EVENT, onFind)
     return () => window.removeEventListener(TRACE_FIND_EVENT, onFind)
-  }, [sourceOf, scrollToUnit])
+  }, [reverse])
+
+  const follow = useReadingFocusStore(s => s.followSource)
+  useEffect(() => {
+    if (!follow || !bodyEl || processing || !ready) return
+    return bindReadingFollow(bodyEl, viewport => {
+      if (viewport !== bodyEl) {
+        const { readingSource, readingPage } = viewport.dataset
+        const target = readingPage === undefined ? visibleSource(viewport) : Number(readingPage)
+        if (target != null && readingSource) reverse(readingSource, target, true)
+        else manual()
+        return
+      }
+      const { entries: map, trace: tp } = latest.current
+      const target = visibleSummary(viewport)
+      const id = target?.dataset.traceChapter
+      if (!target || !id || !tp || !uniqueMapping(tp.mappings, id, false)) return manual()
+      const entry = map.get(id)
+      const found = sourceOf(id)
+      const locator = entry && found && reliableLocator(found.sourceId, found.src, entry.trace, Number(target.dataset.traceUnit))
+      if (!locator) return manual()
+      tp.jumpToSource(locator)
+    })
+  }, [bodyEl, follow, processing, ready, manual, reverse, sourceOf])
 
   /* ---------- 正文插件与章节卡 ---------- */
   const pluginCache = useRef(new Map<string, { baseP: RemarkPlugins | undefined; trace: ChapterTrace; plugins: RemarkPlugins }>())

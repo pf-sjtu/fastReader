@@ -1,3 +1,4 @@
+import { verifiedDav } from './fixtures/verifiedDav'
 import { expect, test } from '@playwright/test'
 import { startSmokeServer, TEST_MODEL, TEST_PASSWORD } from './server'
 
@@ -5,6 +6,7 @@ test('六书对照在 390px 内横滚，确认前和缓存命中零模型调用�
   test.skip(page.viewportSize()?.width !== 390, '此用例校验 390px 布局')
   const cfg = { enabled: true, serverUrl: 'https://dav.invalid', username: 'cross-study-e2e',
     password: { hasSecret: true }, syncPath: '/fixture', browsePath: '/books' }
+  await verifiedDav(page, cfg.username, [cfg.syncPath])
   const server = await startSmokeServer({ webdav: cfg })
   const names = Array.from({ length: 6 }, (_, i) => `跨书测试样本 ${i + 1}`)
   const paths = names.map((name) => `/books/${name}.epub`)

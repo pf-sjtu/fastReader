@@ -11,6 +11,7 @@ import { gunzipToText, gzipText, isGzip } from '@/services/library/gzip'
 import { webdavService } from '@/services/webdavService'
 import { webdavTargetKey, webdavTargetToken } from '@/services/webdavProxyUtils'
 import { logger } from '@/lib/logger'
+import { isStrongTag, readDavCapabilities } from '../webdav/capabilities'
 import {
   artifactPath,
   parseEnvelopeText,
@@ -63,6 +64,7 @@ export function createArtifactIO(): ArtifactIO | null {
   return {
     readVersion,
     writeVersion: async (path, text, version) => {
+      if (readDavCapabilities(target)[version === 'missing' ? 'create' : 'replace'] !== 'verified') return 'failed'
       const body = await gzipText(text)
       checkTarget()
       const r = await webdavService.putFileContents(path, body, version !== 'missing', version === 'missing' ? undefined : version.etag, await token())
@@ -186,8 +188,8 @@ export async function writeArtifact<T>(
     const text = serializeEnvelope(env)
     if (!ctx.io.writeVersion) return await ctx.io.write(path, text) ? 'saved' : 'failed'
     if (known?.status === 'missing') return await ctx.io.writeVersion(path, text, 'missing')
-    const etag = known?.status === 'ok' && known.etag
-    if (!etag || !/^"[^"]*"$/.test(etag)) return 'failed'
+    const etag = known?.status === 'ok' ? known.etag : undefined
+    if (!isStrongTag(etag)) return 'failed'
     return await ctx.io.writeVersion(path, text, { etag })
   } catch (e) {
     logger.warn('[artifacts] 写入失败', env.kind, env.bookKey, e)

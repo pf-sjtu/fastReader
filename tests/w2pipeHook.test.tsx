@@ -91,7 +91,7 @@ vi.mock('../src/stores/configStore', () => {
       chapterNamingMode: 'auto', enableNotification: false, chapterDetectionMode: 'normal',
       epubTocDepth: 1, chapterConcurrency: 2,
     },
-    webdavConfig: { enabled: true, syncPath: '/fr', autoSync: true },
+    webdavConfig: { enabled: true, serverUrl: 'https://dav.invalid', username: 'hook', syncPath: '/fr', autoSync: true },
   }))
   return { useConfigStore }
 })
@@ -216,6 +216,8 @@ describe('useBookProcessing 组合入口', () => {
   })
 
   it('整书预告按真实章数去重，单章清除先说明取消采用版，再按原文章键删除', async () => {
+    const capability = 'juhua-dav-capability:' + JSON.stringify(['https://dav.invalid', 'hook', '/fr'])
+    localStorage.setItem(capability, JSON.stringify({ create: 'verified', replace: 'verified' }))
     const page = mount(<Harness />)
     try {
       const file = new File(['24 章'], '清理测试.epub')
@@ -247,7 +249,7 @@ describe('useBookProcessing 组合入口', () => {
       expect(api().regen.info('cloud-1').revision).toBeNull()
       expect(h.webdav.putFileContents).toHaveBeenCalledWith(
         expect.stringContaining('/revisions.json.gz'), expect.anything(), false, undefined, expect.anything())
-    } finally { page.unmount() }
+    } finally { page.unmount(); localStorage.removeItem(capability) }
   })
 
   it('历史加载：解析云端 MD；缺图表时不自动调 AI，用户点「生成」才调', async () => {

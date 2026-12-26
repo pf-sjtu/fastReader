@@ -3,6 +3,8 @@ import { getMimeType } from '../../utils/file'
 import type { WebDAVConfig } from '../../stores/configStore'
 import type { UploadProgressCallback, WebDAVOperationResult } from './types'
 import type { ProgressOptions } from './progress'
+import { isStrongTag } from './capabilities'
+import type { DavWriteOptions } from './writePolicy'
 
 /** 同步/下载只依赖 WebDAVService 的这几个公开方法 */
 export interface DavSyncHost {
@@ -10,8 +12,8 @@ export interface DavSyncHost {
   isInitialized(): boolean
   exists(path: string): Promise<WebDAVOperationResult<boolean>>
   createDirectory(path: string): Promise<WebDAVOperationResult<boolean>>
-  putFileContents(path: string, data: string | ArrayBuffer | Blob, overwrite?: boolean, ifMatch?: string, target?: string): Promise<WebDAVOperationResult<boolean>>
-  getFileContents(path: string, format?: 'text' | 'binary', opts?: ProgressOptions): Promise<WebDAVOperationResult<string | ArrayBuffer>>
+  putFileContents(path: string, data: string | ArrayBuffer | Blob, overwrite?: boolean, ifMatch?: string, target?: string, options?: DavWriteOptions): Promise<WebDAVOperationResult<boolean>>
+  getFileContents(path: string, format?: 'text' | 'binary', opts?: ProgressOptions & { versioned?: boolean; target?: string }): Promise<WebDAVOperationResult<string | ArrayBuffer>>
 }
 
 const NOT_INITIALIZED = 'WebDAV客户端未初始化'
@@ -34,7 +36,8 @@ export async function syncFiles(
   host: DavSyncHost,
   localFiles: Array<{ name: string; content: string | ArrayBuffer; path: string }>,
   onProgress?: UploadProgressCallback,
-  target?: string
+  target?: string,
+  interactive = false,
 ): Promise<WebDAVOperationResult<boolean>> {
   const switched = () => {
     const current = host.getConfig()
@@ -45,30 +48,27 @@ export async function syncFiles(
   if (!host.isInitialized() || !config) return { success: false, error: NOT_INITIALIZED }
 
   try {
-    // 固定目标时由 putFileContents 逐层核对并建目录，不发普通的无目标探测。
-    if (!target) {
-      const ensureDirResult = await ensureSyncDirectory(host)
-      if (!ensureDirResult.success) return ensureDirResult
-    }
-    const token = target ? await webdavTargetToken(target) : undefined
+    target ??= webdavTargetKey(config)
+    const token = await webdavTargetToken(target)
 
     const syncPath = config.syncPath || '/fastReader'
-    let successCount = 0
 
     for (let i = 0; i < localFiles.length; i++) {
       const file = localFiles[i]
       if (switched()) return { success: false, status: 409 }
       const path = syncPath + '/' + (file.path || file.name)
-      const uploadResult = token
-        ? await host.putFileContents(path, file.content, true, undefined, token)
-        : await host.putFileContents(path, file.content, true)
+      const current = await host.getFileContents(path, 'binary', { versioned: true, target: token })
+      if (current.status === 409 || switched()) return { success: false, status: 409 }
+      if (current.status !== 404 && (!current.success || !isStrongTag(current.etag))) {
+        return { success: false, error: '导图文件无法核对或缺少强 ETag' }
+      }
+      const uploadResult = await host.putFileContents(path, file.content, current.status !== 404, current.etag, token, { interactive })
       if (uploadResult.status === 409 || switched()) return { success: false, status: 409 }
-      if (uploadResult.success) successCount++
+      if (!uploadResult.success) return uploadResult
       onProgress?.((i + 1) / localFiles.length)
     }
 
-    if (successCount === localFiles.length) return { success: true, data: true }
-    return { success: false, error: `部分文件上传失败 (${successCount}/${localFiles.length})` }
+    return { success: true, data: true }
   } catch (error) {
     return { success: false, error: `同步文件失败: ${errMsg(error)}` }
   }

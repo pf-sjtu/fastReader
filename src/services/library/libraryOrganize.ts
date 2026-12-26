@@ -44,7 +44,7 @@ const GROUP_ORDER: Record<string, number> = { reading: 0, partial: 1, unprocesse
  * 分组，组内保持传入顺序（调用方先排序）。组顺序：固定语义的键按 GROUP_ORDER，
  * 其余（作者/目录名）按书数量降序、再按名称；「未知作者」永远最后。
  */
-export function groupEntries(entries: readonly LibraryEntry[], by: GroupBy, tagIdsOf?: (e: LibraryEntry) => readonly string[]): BookGroup[] {
+export function groupEntries(entries: readonly LibraryEntry[], by: GroupBy, tagIdsOf?: (e: LibraryEntry) => readonly string[], stageOf?: (e: LibraryEntry) => string): BookGroup[] {
   if (by === 'none') return entries.length ? [{ key: 'all', entries: [...entries] }] : []
   const map = new Map<string, LibraryEntry[]>()
   const put = (k: string, e: LibraryEntry) => {
@@ -57,7 +57,7 @@ export function groupEntries(entries: readonly LibraryEntry[], by: GroupBy, tagI
       const ids = tagIdsOf?.(e) ?? []
       if (ids.length === 0) put(UNTAGGED_KEY, e)
       else for (const id of ids) put(`u:${id}`, e)
-    } else put(groupKeyOf(e, by), e)
+    } else put(by === 'status' && stageOf ? stageOf(e) : groupKeyOf(e, by), e)
   }
   return [...map.entries()]
     .map(([key, list]) => ({ key, entries: list }))

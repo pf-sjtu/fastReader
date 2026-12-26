@@ -172,6 +172,8 @@ async function openNotes(page: Page, narrow: boolean) {
 
 test('登录、处理 EPUB、查阅原文，划线与缓存跨刷新保留', async ({ page, origin, epub, aiStub }, testInfo) => {
   const narrow = page.viewportSize()?.width === 390
+  // 此用例验证已授权的自动补齐与缓存复用。未授权路径由质检用例覆盖。
+  await page.addInitScript(() => localStorage.setItem('juhua.study.auto', 'on'))
   const stateResponse = () => page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state' && response.request().method() === 'GET')
 
   await test.step('登录并加载共享状态', async () => {
@@ -275,6 +277,27 @@ async function checkTargets(buttons: Locator) {
   }))
   expect(small).toEqual([])
 }
+
+test('键盘打开本机质检与论证分析，预览不触发生成', async ({ page, origin, epub, aiStub }) => {
+  await login(page, origin)
+  await processAllChapters(page, epub)
+  const tools = page.getByRole('button', { name: '论证与质检' })
+  await expect(tools).toBeVisible()
+  expect(aiStub.calls.study + aiStub.calls.quiz).toBe(0)
+  const before = { ...aiStub.calls }
+  await tools.press('Enter')
+  const dialog = page.getByRole('dialog', { name: '论证与质检' })
+  await expect(dialog.getByTestId('quality-panel')).toBeVisible()
+  const fits = () => dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)
+  expect(await fits()).toBe(true)
+  await dialog.getByRole('tab', { name: '本机质检' }).press('ArrowRight')
+  await expect(dialog).toContainText('仅分析已有章节总结')
+  expect(await fits()).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(tools).toBeFocused()
+  expect(aiStub.calls).toEqual(before)
+})
 
 test.describe('工作台无障碍与操作', () => {
   test.use({ hasTouch: true })

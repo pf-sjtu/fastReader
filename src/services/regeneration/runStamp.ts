@@ -35,7 +35,7 @@ export async function loadRunPins(bookKey: string): Promise<RunPins> {
  */
 export function stampRunResult(
   summary: BookSummary,
-  ctx: { model: string; promptFp: string; now: number; hits?: ReadonlyMap<string, ChapterVersion> }
+  ctx: { model: string; promptFp: string; depthPrompts?: Partial<Record<import('../extractionDepth').ExtractionDepth, string>>; now: number; hits?: ReadonlyMap<string, ChapterVersion> }
 ): BookSummary {
   const base: ChapterProvenance = { model: ctx.model, promptFp: ctx.promptFp, at: ctx.now }
   const chapters = summary.chapters.map(c => {
@@ -43,7 +43,8 @@ export function stampRunResult(
     // pinLookupOf 已比对本轮配置。旧钉选缺指纹时仍可本机采用，但不能据此登记默认配置。
     const hit = ctx.hits?.get(c.id)
     const exclude = hit && (!hit.configFp || hit.rolledBack || hit.provenance.instruction || hit.provenance.model !== ctx.model)
-    return { ...c, ...(exclude ? { excludeFromResume: true } : {}), provenance: hit?.provenance ?? base }
+    const provenance = c.extractionDepth ? { ...base, promptFp: ctx.depthPrompts?.[c.extractionDepth] ?? '' } : base
+    return { ...c, ...(exclude ? { excludeFromResume: true } : {}), provenance: hit?.provenance ?? provenance }
   })
   const steps: BookStep[] = []
   if (isUsableText(summary.connections)) steps.push('connections')

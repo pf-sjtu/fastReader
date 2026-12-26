@@ -32,6 +32,10 @@ import { CollectionsBar } from './CollectionsBar'
 import { ListView } from './ListView'
 import { ReviewDueBar } from './ReviewDueBar'
 import { CrossBookPanel, type OpenIndexedBook } from './CrossBookPanel'
+import { useDashboard } from './useDashboard'
+import { DashboardNotices, DashboardStatus } from './DashboardStatus'
+import { DashboardSelection } from './DashboardSelection'
+import { groupKeyOf } from '@/services/library/libraryOrganize'
 
 interface LibraryViewProps {
   onOpenBook: (entry: LibraryEntry, opts?: { readOnly?: boolean }) => void
@@ -61,22 +65,24 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
   const recommendCount = cols * RECOMMEND_ROWS
   const [seed, setSeed] = useState(() => Date.now() % 1_000_000)
   const [prevBatch, setPrevBatch] = useState<string[]>([])
+  const shelf = useMemo(() => buildShelf(index, catalog), [index, catalog])
+  const shelfEntries = useMemo(() => Object.values(shelf.entries), [shelf])
+  const board = useDashboard(shelfEntries, fresh && !error)
+  const { scope, rows } = board
 
   // 进入书库只读「云端书目」和「本地镜像」，都不碰 WebDAV：书架立刻可用，
   // 直到用户真正点开一本书（或手动刷新）才去连 WebDAV。
   useEffect(() => {
     void loadCatalog()
     void loadMirror()
-  }, [loadCatalog, loadMirror, davEnabled])
+  }, [loadCatalog, loadMirror, davEnabled, scope])
 
   // 书架 = WebDAV 书库索引 ∪ 云端书目（云端有而 WebDAV 暂无记录的书是「虚拟条目」）
-  const shelf = useMemo(() => buildShelf(index, catalog), [index, catalog])
-  const shelfEntries = useMemo(() => Object.values(shelf.entries), [shelf])
   const processedSummaries = useMemo(() => Object.values(index.entries).flatMap((entry) =>
     entry.status !== 'unprocessed' && entry.summaryFile ? [entry.summaryFile] : []), [index])
   // 用户标签与书单（共享状态分区 collections）：按云端书目 id 指书，虚拟条目一视同仁
   const collections = useCollectionsStore((s) => s.doc)
-  const { query, setQuery, filter, setFilter, sort, setSort, group, setGroup, category, setCategory,
+  const { query, setQuery, filter, setFilter, stage, sync, setStage, setSync, sort, setSort, group, setGroup, category, setCategory,
     tag, setTag, listId, setListId, expanded, setExpanded, shownCount, showMore, clear, sectionRef } =
     useLibraryBrowsing(collections, catalogLoaded && !mirrorLoading)
   const shelfById = useMemo(() => new Map(Object.values(shelf.entries).map((e) => [bookIdOfEntry(e), e])), [shelf])
@@ -90,9 +96,14 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
   const shelfIds = useMemo(() => shelfBookIds(Object.values(shelf.entries)), [shelf])
   // 执行清理还要求 WebDAV 书库本轮扫描成功且扫到了真实条目：只有云端书目时书架不全，不能据此删用户的标签
   const cleanupAllowed = catalogReady && fresh && !refreshing && Object.values(index.entries).some((e) => !e.virtual)
-  const allEntries = useMemo(() => listEntries(shelf, { query, filter, sort, category, inTag }), [shelf, query, filter, sort, category, inTag])
+  const allEntries = useMemo(() => listEntries(shelf, { query, sort, category, inTag }).filter(e => {
+    const row = rows.get(e.path)!
+    if (filter === 'done' && row.stage !== 'done') return false
+    if (filter === 'todo' && !['unprocessed', 'partial', 'failed'].includes(row.stage)) return false
+    return (stage === 'all' || row.stage === stage) && (sync === 'all' || row.sync === sync)
+  }), [shelf, query, filter, sort, category, inTag, stage, sync, rows])
   const categories = useMemo(() => categoryCounts(Object.values(shelf.entries)), [shelf])
-  const browsing = !query && filter === 'all' && !category && !activeTag
+  const browsing = !query && filter === 'all' && stage === 'all' && sync === 'all' && !category && !activeTag
   // 「最近阅读」一行：读过的书（含读完的）按最后阅读时间降序，始终在书架最上面（搜索 / 筛选 / 分类时隐藏）
   const recent = useMemo(() => (browsing ? recentlyRead(shelf, cols) : []), [shelf, browsing, cols])
   const total = Object.keys(shelf.entries).length
@@ -109,8 +120,18 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
   }, [allEntries, browsing, group, recent, recs])
   // 默认浏览态（有「最近阅读 / 推荐」、最近排序、不分组）下，其余书籍收起：首屏只放几行，按需展开
   const collapsed = browsing && group === 'none' && sort === 'recent' && !expanded && recent.length + recs.length > 0
-  const groups = useMemo(() => groupEntries(entries, group, tagIdsOf), [entries, group, tagIdsOf])
+  const groups = useMemo(() => groupEntries(entries, group, tagIdsOf, e => {
+    const status = rows.get(e.path)!.stage
+    return status === e.status ? groupKeyOf(e, 'status') : status
+  }), [entries, group, tagIdsOf, rows])
   const pagedGroups = useMemo(() => limitGroups(groups, shownCount), [groups, shownCount])
+  const visible = new Set(listId ? allEntries.filter(e => {
+    const id = bookIdOfEntry(e)
+    return collections.lists[listId]?.items[id] && shelfById.get(id)?.path === e.path
+  }).map(e => e.path) : [
+    ...recent.map(e => e.path), ...recs.map(r => r.entry.path),
+    ...collapsed ? [] : pagedGroups.flatMap(g => g.entries.map(e => e.path)),
+  ])
   const hiddenCount = entries.length - pagedGroups.reduce((n, g) => n + g.entries.length, 0)
   const staleEntries = useMemo(() => Object.values(shelf.entries).filter((e) => e.stale && !e.virtual && isFillable(e.path)), [shelf])
   const staleCount = staleEntries.length
@@ -139,9 +160,9 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
   if (unavailable && catalogLoaded && total === 0 && !onOpenIndexedBook) return null
 
   const card = (e: LibraryEntry, caption?: string) => (
+    <div key={e.path} className="min-w-0">
     <BookCard
-      key={e.path}
-      entry={e}
+      entry={rows.get(e.path)?.stage === e.status ? e : { ...e, status: 'unprocessed' }}
       opening={openingPath === e.path}
       disabled={openingPath === e.path}
       onOpen={() => onOpenBook(e)}
@@ -150,6 +171,8 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
       showSize={sort === 'size'}
       compact
     />
+    <DashboardStatus row={rows.get(e.path)!} board={board} />
+    </div>
   )
   const shuffle = () => {
     setPrevBatch(recs.map((r) => r.entry.path))
@@ -218,9 +241,11 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
       )}
 
       <OrphanNotice orphans={orphans} />
+      <DashboardNotices board={board} />
 
       {total > 0 && (
         <LibraryToolbar
+          stage={stage} sync={sync} setStage={setStage} setSync={setSync}
           filter={filter}
           onFilter={setFilter}
           sort={sort}
@@ -234,9 +259,10 @@ export function LibraryView({ onOpenBook, onOpenIndexedBook, openingPath = null 
       )}
 
       {total > 0 && <CollectionsBar doc={collections} tags={tagList} tag={activeTag} onTag={setTag} listId={listId} onList={setListId} />}
+      {board.count > 0 && <DashboardSelection board={board} visible={visible} />}
 
       {listId ? (
-        <ListView listId={listId} shelfById={shelfById} shelfIds={shelfIds} catalogReady={catalogReady} cleanupAllowed={cleanupAllowed} onBack={() => setListId(null)} onOpenBook={onOpenBook} disabled={!!openingPath} />
+        <ListView board={board} visible={visible} listId={listId} shelfById={shelfById} shelfIds={shelfIds} catalogReady={catalogReady} cleanupAllowed={cleanupAllowed} onBack={() => setListId(null)} onOpenBook={onOpenBook} disabled={!!openingPath} />
       ) : (
       <>
       {browsing && <ReviewDueBar index={shelf} onOpenBook={onOpenBook} disabled={!!openingPath} />}

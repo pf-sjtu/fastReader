@@ -37,6 +37,7 @@ import {
   EXISTS_MAX_ATTEMPTS
 } from '../src/services/webdavService'
 import { resetConfirmedDirs } from '../src/services/webdav/transfer'
+import { webdavTargetKey } from '../src/services/webdavProxyUtils'
 import { useWebDAVStore, defaultWebDAVConfig } from '../src/stores/webdav'
 import type { WebDAVConfig } from '../src/stores/types'
 
@@ -68,6 +69,7 @@ async function ready(cfg: Partial<WebDAVConfig> = {}) {
 }
 
 beforeEach(() => {
+  localStorage.setItem('juhua-dav-capability:' + webdavTargetKey(baseConfig), JSON.stringify({ create: 'verified', replace: 'verified' }))
   resetConfirmedDirs() // 目录确认缓存是模块级的：用例间必须隔离
   vi.stubGlobal('fetch', fetchMock)
   fetchMock.mockReset()
@@ -223,13 +225,13 @@ describe('路径：只用绝对路径，不叠加 browsePath', () => {
     fetchMock
       .mockResolvedValueOnce(res(207)) // /fastReader 已存在
       .mockResolvedValueOnce(res(404)) // /fastReader/a 缺失 → MKCOL
+      .mockResolvedValueOnce(res(201)) // MKCOL
       .mockResolvedValueOnce(res(201)) // PUT
-    const r = await svc.uploadFile('/fastReader/a/b.md', '内容')
+    const r = await svc.uploadFile('/fastReader/a/b.md', '内容', false)
     expect(r).toEqual({ success: true, data: true })
     expect(lastFetch(0)).toMatchObject({ method: 'PROPFIND', path: '/fastReader' })
     expect(lastFetch(1)).toMatchObject({ method: 'PROPFIND', path: '/fastReader/a' })
-    expect(h.client.paths).toEqual(['/fastReader/a'])
-    expect(h.client.createDirectory).toHaveBeenCalledTimes(1)
+    expect(lastFetch(2)).toMatchObject({ method: 'MKCOL', path: '/fastReader/a' })
     expect(lastFetch()).toMatchObject({ method: 'PUT', path: '/fastReader/a/b.md' })
     expect(lastFetch().headers['Content-Length']).toBe(String(new TextEncoder().encode('内容').byteLength))
   })
@@ -276,7 +278,7 @@ describe('路径：只用绝对路径，不叠加 browsePath', () => {
   it('ensureSyncDirectory / syncFiles / getFileDownloadLink', async () => {
     const svc = await ready()
     fetchMock
-      .mockResolvedValueOnce(res(404)) // ensureSyncDirectory: /fastReader 不存在
+      .mockResolvedValueOnce(res(404)) // 读当前导图版本，文件不存在
       .mockResolvedValueOnce(res(207)) // PUT 前祖先检查：/fastReader
       .mockResolvedValueOnce(res(207)) // PUT 前祖先检查：/fastReader/b
       .mockResolvedValueOnce(res(201)) // PUT

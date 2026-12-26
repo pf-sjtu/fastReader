@@ -16,6 +16,7 @@ import { useWebDAVStore } from '../../stores/webdav'
 import { flushSection, useSyncStatusStore } from '../../services/shared/sharedState'
 import { normalizeCredentialBase, normalizeDavUsername, sameWebdavScope } from '../../services/shared/credentialScope'
 import { LibraryMaintenance } from '../library/LibraryMaintenance'
+import { WriteCapabilities } from './webdav/WriteCapabilities'
 import { useWebDAVClient, isWebDAVConfigComplete } from './webdav/useWebDAVClient'
 
 const AUTO_TEST_DELAY_MS = 1000
@@ -328,8 +329,6 @@ export function WebDAVConfig() {
                   onChange={(e) => s.setWebDAVBrowsePath(e.target.value)}
                 />
               </Field>
-              <p className="text-sm text-muted-foreground">{t('cloudWrite.weak')}</p>
-              <PendingUploads />
               <Field id="sync-path" label={t('webdav.config.syncPath')} hint={t('webdav.config.syncPathHint')}>
                 <Input
                   id="sync-path"
@@ -338,6 +337,8 @@ export function WebDAVConfig() {
                   onChange={(e) => s.setWebDAVSyncPath(e.target.value)}
                 />
               </Field>
+              <WriteCapabilities config={webdavConfig} disabled={dirty || saving || !!writeError || !hasSecret} />
+              <PendingUploads />
               {webdavConfig.lastSyncTime && (
                 <div className="text-sm text-muted-foreground">
                   {t('webdav.config.lastSync', { time: new Date(webdavConfig.lastSyncTime).toLocaleString() })}

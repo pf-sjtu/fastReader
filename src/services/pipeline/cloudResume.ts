@@ -5,6 +5,7 @@
  * MD 里不存原文，所以写云端摘要时另存同名 `.hash.json`（章节序号 + 标题 + 哈希）；
  * 没有它（旧存档）就不续跑，退回只看本机缓存。纯逻辑 + WebDAV 读写，读失败一律静默退回。
  */
+import { depthFingerprint } from '../extractionDepth'
 import { cloudCacheService } from '@/services/cloudCacheService'
 import { fixedIO, mdPath, type ReadResult } from '../cloudWrite/io'
 import { accepts, pathOf, partsOf } from '../cloudWrite/parts'
@@ -26,6 +27,7 @@ export interface CloudResumeChapter {
   needsPosition?: boolean
   sourceId?: string
   ctx?: string
+  depthFp?: string
   summary: string
   meta: ChapterMeta | null
 }
@@ -40,10 +42,13 @@ export function matchCloudChapters(
 ): CloudResume {
   const out = new Map<string, CloudResumeChapter>()
   if (hashes.v2 || hashes.count !== mdChapters.length) return out
+  const seen = new Set<string>()
   for (const entry of hashes.chapters) {
+    if (seen.has(entry.hash)) { out.delete(entry.hash); continue }
+    seen.add(entry.hash)
     const md = mdChapters[entry.index]
     if (!md || !isUsableText(md.summary) || isFailedText(md.summary)) continue
-    out.set(entry.hash, { summary: md.summary, meta: md.meta ?? null })
+    out.set(entry.hash, { ...(entry.depthFp ? { depthFp: entry.depthFp } : {}), summary: md.summary, meta: md.meta ?? null })
   }
   return out
 }
@@ -84,7 +89,7 @@ export async function loadCloudResume(fileName: string, config: string, io = fix
       const key = e.hash + ':' + (e.sourceId ?? '') + ':' + (e.ctx ?? '')
       if (seen.has(key)) { out.delete(key); continue }
       seen.add(key)
-      out.set(key, { summary: ch.summary, meta: ch.meta ?? null, sourceId: e.sourceId, ctx: e.ctx, legacy: e.legacy === true && !e.ctx, needsPosition: counts.get(e.hash)! > 1 })
+      out.set(key, { summary: ch.summary, meta: ch.meta ?? null, sourceId: e.sourceId, ctx: e.ctx, depthFp: e.depthFp, legacy: e.legacy === true && !e.ctx, needsPosition: counts.get(e.hash)! > 1 })
     }
     const ambiguous = [...out.values()].some(v => v.needsPosition && !v.sourceId)
     if (ambiguous || out.size !== hashes.chapters.length || out.size !== chapters.filter(c => isUsableText(c.summary)).length) onMismatch?.()
@@ -99,10 +104,12 @@ export async function lookupResume(resume: CloudResume | null, ch: ChapterInput)
   if (!resume) return
   const hash = await chapterContentHash(ch.title, ch.content)
   const legacy = resume.get(hash)
-  if (legacy) return legacy
+  const depth = depthFingerprint(ch.extractionDepth) ?? 'standard'
+  const compatible = (hit: CloudResumeChapter) => (hit.depthFp ?? 'standard') === depth
+  if (legacy) return compatible(legacy) ? legacy : undefined
   const ctx = ch.bookContext ? await sha256Hex(ch.bookContext) : undefined
   const matches = [...resume].filter(([k]) => k.startsWith(hash + ':')).map(([, v]) => v)
-  const filtered = matches.filter(v => (v.legacy || v.ctx === ctx) && (matches.length === 1 && (v.legacy || !ctx) && !v.needsPosition || v.sourceId === ch.id))
+  const filtered = matches.filter(v => compatible(v) && (v.legacy || v.ctx === ctx) && (matches.length === 1 && (v.legacy || !ctx) && !v.needsPosition || v.sourceId === ch.id))
   return filtered.length === 1 && (matches.length === 1 || filtered[0].sourceId) ? filtered[0] : undefined
 }
 

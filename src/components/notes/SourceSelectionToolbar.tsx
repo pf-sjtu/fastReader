@@ -12,6 +12,7 @@ import { bindSelectionToolbar } from './selectionToolbarEvents'
 import { useAnchoredOverlay } from '@/components/workspace/useAnchoredOverlay'
 import type { AnchorRect } from '@/components/workspace/anchor'
 import { SelectionAskButtons } from '@/components/study/SelectionAskButtons'
+import { SOURCE_VIEWPORT_EVENT } from '@/services/traceback/events'
 
 interface Props {
   /** EPUB 原文内容所在的 Shadow DOM 宿主 */
@@ -38,6 +39,23 @@ export function SourceSelectionToolbar({ hostRef, ready, chapter, pdf }: Props) 
   const add = useNotesStore((s) => s.add)
   const [pending, setPending] = useState<{ chapterId: string; text: string; ctx: { prefix: string; suffix: string } | null; anchor: AnchorRect } | null>(null)
   const warned = useRef(false)
+
+  // PDF 的文本层对应当前一页。只登记可选中文字的页，不根据画布高度推算页码。
+  useEffect(() => {
+    if (!ready || pdf?.pageIndex === undefined) return
+    const viewport = hostRef.current?.closest<HTMLElement>('[data-radix-scroll-area-viewport]')
+    if (!viewport) return
+    viewport.dataset.readingSource = chapter.id
+    viewport.dataset.readingPage = String(pdf.pageIndex)
+    const frame = requestAnimationFrame(() => {
+      window.dispatchEvent(new CustomEvent(SOURCE_VIEWPORT_EVENT, { detail: viewport, cancelable: true }))
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      delete viewport.dataset.readingSource
+      delete viewport.dataset.readingPage
+    }
+  }, [chapter.id, hostRef, pdf?.pageIndex, ready])
 
   useEffect(() => {
     setPending(null)
@@ -111,6 +129,7 @@ export function SourceSelectionToolbar({ hostRef, ready, chapter, pdf }: Props) 
       </Button>
       <SelectionAskButtons
         origin="source"
+        pageIndex={pdf?.pageIndex}
         chapterId={chapter.id}
         chapterTitle={chapter.title}
         text={pending.text}

@@ -48,6 +48,8 @@ export interface LibraryEntry {
   /** 封面缩略图键（路径哈希）：本地 IndexedDB 与 .juhua/covers/{key}.webp 共用 */
   coverKey?: string
   status: BookStatus
+  /** 目录只有摘要文件名。仅确认过处理结果后才把 done 显示成已完成。 */
+  resultVerified?: boolean
   /** 摘要文件名（status≠unprocessed 时有） */
   summaryFile?: string
   /**

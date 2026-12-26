@@ -1,10 +1,10 @@
 // 启动门：会话探测 → 登录 → 拉取共享状态 → （服务端为空时）初始化向导
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
 import { LoginPage } from './LoginPage'
 import { sharedApi, SESSION_EXPIRED_EVENT, UnauthorizedError } from '@/services/shared/api'
-import { installAutoFlush, loadAll, useSyncStatusStore } from '@/services/shared/sharedState'
+import { useSyncStatusStore } from '@/services/shared/syncStatus'
 import { logger } from '@/lib/logger'
 
 const InitWizard = lazy(() =>
@@ -32,13 +32,15 @@ export function AuthGate({ children }: AuthGateProps) {
   const { t } = useTranslation()
   const [state, setState] = useState<GateState>('checking')
   const [error, setError] = useState<string | null>(null)
+  const autoFlush = useRef<typeof import('@/services/shared/startup').installAutoFlush>(null)
   const setSyncStatus = useSyncStatusStore((s) => s.setStatus)
 
   const bootstrap = useCallback(async () => {
     setState('loading')
     setError(null)
     try {
-      await import('@/services/shared/startup')
+      const { loadAll, installAutoFlush } = await import('@/services/shared/startup')
+      autoFlush.current = installAutoFlush
       const { initialized } = await loadAll()
       setState(initialized ? 'ready' : 'onboarding')
     } catch (err) {
@@ -79,7 +81,7 @@ export function AuthGate({ children }: AuthGateProps) {
   // 登录后：定期/聚焦刷新 + 卸载前落盘
   useEffect(() => {
     if (state !== 'ready' && state !== 'onboarding') return
-    return installAutoFlush()
+    return autoFlush.current?.()
   }, [state])
 
   if (state === 'checking' || state === 'loading') return <LoadingScreen label={t('auth.loading')} />

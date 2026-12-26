@@ -35,7 +35,10 @@ import {
 } from '@/services/prompts/chapterMeta'
 import { isMindMap, runBookStages } from './bookStages'
 
+import { depthExtra, type ExtractionDepth, type DepthPlan } from '../extractionDepth'
+
 export interface ChapterInput {
+  extractionDepth?: ExtractionDepth
   id: string
   title: string
   content: string
@@ -78,12 +81,7 @@ export interface PipelineAI {
     opts?: AICallOptions,
     bookType?: 'fiction' | 'non-fiction'
   ): Promise<MindElixirData | null>
-  generateCombinedMindMap(
-    title: string,
-    chapters: Chapter[],
-    lang?: SupportedLanguage,
-    opts?: AICallOptions
-  ): Promise<MindElixirData | null>
+  generateCombinedMindMap(title: string, chapters: Chapter[], lang?: SupportedLanguage, opts?: AICallOptions): Promise<MindElixirData | null>
 }
 
 export type BookCacheKind = 'connections' | 'overall_summary' | 'key_charts' | 'combined_mindmap' | 'book_context'
@@ -91,7 +89,7 @@ export type BookCacheKind = 'connections' | 'overall_summary' | 'key_charts' | '
 /** 缓存适配器：键的版本化由实现负责（见 persistence.createLocalPipelineCache） */
 export interface PipelineCache {
   getChapter(kind: 'summary' | 'mindmap', chapter: ChapterInput): Promise<unknown>
-  setChapter(kind: 'summary' | 'mindmap', chapter: ChapterInput, value: unknown): Promise<void>
+  setChapter(kind: 'summary' | 'mindmap', chapter: ChapterInput, value: unknown): Promise<void | boolean>
   /** input：决定该书级结果的全部输入文本 */
   getBook(kind: BookCacheKind, input: string): Promise<unknown>
   setBook(kind: BookCacheKind, input: string, value: unknown): Promise<void>
@@ -103,6 +101,8 @@ export type PipelinePhase = 'chapters' | 'connections' | 'overall' | 'charts' | 
 export type PipelineWarning = 'chapters' | 'connections' | 'overall' | 'charts' | 'combined'
 
 export interface RunBookPipelineInput {
+  depths?: DepthPlan
+  segmentForChapter?: (id: string) => AICallOptions['segment']
   chapters: readonly ChapterInput[]
   mode: ProcessingMode
   ai: PipelineAI
@@ -196,11 +196,14 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
   /** 程序化清理 + 质量判定；过短/带问候语时只做一次带说明的定向重写，仍不达标则保留并标 warn */
   const extra = withInstruction(composeChapterExtra(input.readingPurpose, input.customPrompt), input.instruction)
   const summarizeWithQualityGate = async (
-    title: string,
-    content: string,
-    bookContext?: string
+    chapter: ChapterInput,
+    content: string
   ): Promise<{ summary: string; meta: ChapterMeta | null; warn: boolean }> => {
-    const baseOpts: AICallOptions = bookContext ? { ...opts, bookContext } : opts
+    const { title, bookContext } = chapter
+    const baseOpts: AICallOptions = {
+      ...opts, ...(bookContext ? { bookContext } : {}),
+      ...(input.segmentForChapter ? { segment: input.segmentForChapter(chapter.id) } : {}),
+    }
     // 流式预览（只用于单章重生成）：不传时选项与从前逐字相同
     const live = input.onChapterStream
     const callOpts: AICallOptions = live
@@ -208,7 +211,7 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
       : baseOpts
     const run = async (hint?: string) => {
       control.check()
-      const raw = await ai.summarizeChapter(title, content, input.bookType, lang, extra, hint ? { ...callOpts, rewriteHint: hint } : callOpts)
+      const raw = await ai.summarizeChapter(title, content, input.bookType, lang, depthExtra(extra, chapter.extractionDepth), hint ? { ...callOpts, rewriteHint: hint } : callOpts)
       if (isUsableText(raw)) control.success()
       const split = splitChapterMeta(raw)
       if (split.metaError) logger.warn(`[pipeline] 「${title}」${split.metaError}`)
@@ -251,6 +254,8 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
 
   const processChapter = async (raw: ChapterInput, index: number): Promise<Chapter> => {
     throwIfAborted()
+    const depth = mode === 'summary' ? input.depths?.[raw.id] : undefined
+    if (depth) raw = { ...raw, extractionDepth: depth }
     const prior = index < 0 ? input.skipSeeds?.get(raw.id) : undefined
     if (prior) return { ...prior, ...raw }
     if (ctxBlocked && index >= 0 && !seedDone.has(raw.id)) {
@@ -274,7 +279,7 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
     const kind = mode === 'summary' ? 'summary' : 'mindmap'
     const hit = cache ? await safe(() => cache.getChapter(kind, chapter)) : null
     throwIfAborted()
-    const base = { ...(chapter.bookContext ? { bookContext: chapter.bookContext } : {}), id: chapter.id, title: chapter.title, content: chapter.content }
+    const base = { ...(chapter.extractionDepth ? { extractionDepth: chapter.extractionDepth } : {}), ...(chapter.bookContext ? { bookContext: chapter.bookContext } : {}), id: chapter.id, title: chapter.title, content: chapter.content }
     const hitSplit = kind === 'summary' && typeof hit === 'string' ? splitChapterMeta(hit) : null
     if (kind === 'summary' ? isUsableText(hitSplit?.text) : isMindMap(hit)) {
       if (index >= 0) {
@@ -290,7 +295,7 @@ export async function runBookPipeline(input: RunBookPipelineInput): Promise<Book
       const content = prepareChapterInput(chapter.content)
       let result: Chapter
       if (kind === 'summary') {
-        const fin = await summarizeWithQualityGate(chapter.title, content, chapter.bookContext)
+        const fin = await summarizeWithQualityGate(chapter, content)
         throwIfAborted()
         result = { ...base, summary: fin.summary, ...(fin.meta ? { meta: fin.meta } : {}), ...(fin.warn ? { quality: 'warn' as const } : {}), processed: true }
         if (isUsableText(fin.summary) && cache) {

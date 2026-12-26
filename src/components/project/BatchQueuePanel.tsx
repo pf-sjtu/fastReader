@@ -6,6 +6,9 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { Elapsed, ProgressAnnouncement } from '@/components/ProgressFeedback'
+import { BatchProcessingDetails } from '@/components/ProcessingDetails'
+import { observingBatch } from '@/stores/batchQueueState'
+import { BatchMergeBanner } from './batch/BatchMergeBanner'
 import { batchProcessingEngine } from '@/services/batchProcessingEngine'
 import { Progress } from '@/components/ui/progress'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -25,6 +28,7 @@ export function BatchQueuePanel() {
   const { isProcessing: isStoreProcessing, isPaused: isStorePaused, currentItem } = useBatchProcessingStatus()
   const stats = useBatchStats()
   const since = useBatchQueueStore(s => s.runner?.startedAt)
+  const readOnly = useBatchQueueStore(observingBatch)
   // 只在本机呈现阶段，不把逐章变化写进共享队列。
   const [detail, setDetail] = useState<{ id: string; percent: number; step: string }>()
   useEffect(() => {
@@ -83,14 +87,16 @@ export function BatchQueuePanel() {
 
   // No queue items - don't render
   if (queue.length === 0) {
-    return null
+    return <BatchMergeBanner />
   }
 
   return (
 
     <Collapsible open={isOpen} onOpenChange={setIsOpen} className="w-full">
-      <ProgressAnnouncement step={step} chapterStage={t('progress.generatingSummaries')}
-        progress={progressPercent} running={isStoreProcessing && !isStorePaused} />
+      {(!isStoreProcessing || isStorePaused || !currentItem) && (
+        <ProgressAnnouncement step={step} chapterStage={t('progress.generatingSummaries')}
+          progress={progressPercent} running={isStoreProcessing && !isStorePaused} />
+      )}
       <CollapsibleTrigger asChild>
         <button
           type="button"
@@ -122,6 +128,8 @@ export function BatchQueuePanel() {
           )}
         </button>
       </CollapsibleTrigger>
+      {isStoreProcessing && !isStorePaused && currentItem && <BatchProcessingDetails itemId={currentItem.id} />}
+      <BatchMergeBanner />
       <BatchConfigBanner onConfirm={controls.confirmConfig} />
 
       <CollapsibleContent>
@@ -175,7 +183,7 @@ export function BatchQueuePanel() {
                     <span className="text-destructive max-w-[100px] truncate">{item.error}</span>
                   )}
                   {canRetryBatchItem(item) && (
-                    <Button variant="ghost" size="icon-xs" onClick={() => controls.retry(item.id)}
+                    <Button variant="ghost" size="icon-xs" disabled={readOnly} onClick={() => controls.retry(item.id)}
                       aria-label={item.uploadOnly ? t('cloudWrite.upload') : t('batch.retryItemNamed', { name: item.fileName })}
                       title={t(item.uploadOnly ? 'cloudWrite.upload' : 'common.retry')}>
                       <RotateCcw className="h-3.5 w-3.5" />
@@ -186,7 +194,7 @@ export function BatchQueuePanel() {
                       variant="ghost"
                       size="icon"
                       className="h-6 w-6"
-                      onClick={() => removeFromQueue(item.id)}
+                      disabled={readOnly} onClick={() => removeFromQueue(item.id)}
                       aria-label={t('batch.removeItemNamed', { name: item.fileName })}
                       title={t('batch.removeItem')}
                     >
@@ -253,7 +261,7 @@ export function BatchQueuePanel() {
                 size="sm"
                 className="flex-1"
                 onClick={() => void controls.start()}
-                disabled={!hasPending || controls.starting}
+                disabled={readOnly || !hasPending || controls.starting}
                 aria-busy={controls.starting}
               >
                 <Play className="h-3.5 w-3.5 mr-1" />
@@ -264,6 +272,7 @@ export function BatchQueuePanel() {
               variant="outline"
               size="sm"
               onClick={controls.clear}
+              disabled={readOnly}
               aria-label={t('batch.clearQueue')}
               title={t('batch.clearQueue')}
             >

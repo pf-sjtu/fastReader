@@ -35,7 +35,7 @@ describe('工作台进度反馈', () => {
     expect(mounted.container.textContent).toContain('00:00')
   })
 
-  it('可查实时步骤、用时、数值，章名变化不重复播报，跨档及阶段变化才播报', () => {
+  it('可查实时步骤、用时、数值，章名与进度跨档均不播报，仅阶段变化才播报', () => {
     vi.useFakeTimers()
     const view = (step: string, progress: number, processing = true) => (
       <StatusProgress compact currentView="processing" currentStep={step} processing={processing}
@@ -55,7 +55,7 @@ describe('工作台进度反馈', () => {
     expect(mounted.container.textContent).toContain('乙')
     expect(status.textContent).toBe(first)
     mounted.rerender(view('6/20 丙', 30))
-    expect(status.textContent).toContain('25%')
+    expect(status.textContent).toBe(first)
     mounted.rerender(view('生成全书综述', 89))
     expect(status.textContent).toContain('生成全书综述')
     mounted.rerender(view('处理失败', 89, false))

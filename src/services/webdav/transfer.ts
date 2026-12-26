@@ -144,6 +144,7 @@ export function putFileContents(
   overwrite: boolean,
   ifMatch?: string,
   target?: string,
+  beforePut?: () => Promise<WebDAVOperationResult<boolean> | undefined>,
 ): Promise<WebDAVOperationResult<boolean>> {
   return ctx.runExclusive(async () => {
     try {
@@ -158,6 +159,8 @@ export function putFileContents(
       // 浏览器：代理直连 PUT（UTF-8 字节体 + 正确 Content-Length）
       if (ctx.isBrowserProxyMode()) {
         if (needDir && ctx.client) await ensureParentDir(ctx, dirPath, true, target)
+        const denied = await beforePut?.()
+        if (denied) return denied
 
         const { body, byteLength } = toUploadBody(data)
         const extraHeaders: Record<string, string> = { 'Content-Type': 'application/octet-stream' }
@@ -176,7 +179,7 @@ export function putFileContents(
         if (res.status === 403 || res.status === 404 || res.status === 409) confirmedSet(ctx).clear()
         const error = await failureText('上传文件失败', res, 120)
         console.warn(`[WebDAV:proxy] PUT fail status=${res.status} path=${normalizedPath}`, error.slice(0, 200))
-        return { success: false, error, ...(target && res.status === 409 && isProxyErrorResponse(res) ? { status: 409 } : {}), ...(res.status === 412 && !isProxyErrorResponse(res) ? { status: 412 } : {}) }
+        return { success: false, error, ...(target && res.status === 409 && isProxyErrorResponse(res) ? { status: 409 } : {}), ...((res.status === 412 || res.status === 428) && !isProxyErrorResponse(res) ? { status: res.status } : {}) }
       }
 
       if (!ctx.client) {

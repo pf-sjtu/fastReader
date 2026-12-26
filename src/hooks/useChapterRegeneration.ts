@@ -22,7 +22,8 @@ import { canHash, nameBookId } from '@/services/pipeline/cacheKeys'
 import { estimateRun, type RunEstimate } from '@/services/runEstimate'
 import { createStepAI, watchStepSettings } from './stepRun'
 import { clampConcurrency } from '@/utils/async'
-import { chaptersComplete, missingBookStep } from '@/utils/chapterResults'
+import { missingBookStep } from '@/utils/chapterResults'
+import { selectedComplete } from '@/services/regeneration/completion'
 import type { StepModelChoice } from '@/services/regeneration/stepModel'
 import { isAbortError, type GenerationCounter } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
@@ -89,6 +90,7 @@ export function useChapterRegeneration(deps: Deps) {
   const bookKey = bookSummary ? bookKeyOf(bookSummary) : null
   const sources = useMemo(() => extractedChapters ?? [], [extractedChapters])
   const chapters = useMemo(() => bookSummary?.chapters ?? [], [bookSummary?.chapters])
+  const expectedTotal = bookSummary?.selectedChapterIds?.length ?? deps.expectedTotal
   const mappings = useMemo(() => resolveSourceChapters(chapters, sources), [chapters, sources])
 
   // 换书：读本机钉选表与上一版，再与云端 revisions 信封合并（换设备也能对比与回退）
@@ -143,12 +145,12 @@ export function useChapterRegeneration(deps: Deps) {
   )
 
   const failedTargets = useMemo(
-    () => (sourceState.status === 'ready' ? findFailedTargets(chapters, sources, mappings, deps.expectedTotal) : []),
-    [chapters, sources, mappings, sourceState.status, deps.expectedTotal]
+    () => (sourceState.status === 'ready' ? findFailedTargets(chapters, sources, mappings, expectedTotal) : []),
+    [chapters, sources, mappings, sourceState.status, expectedTotal]
   )
   const resumeTargets = useMemo(
-    () => sourceState.status === 'ready' ? findFailedTargets(chapters, sources, mappings, deps.expectedTotal, true) : [],
-    [chapters, sources, mappings, sourceState.status, deps.expectedTotal]
+    () => sourceState.status === 'ready' ? findFailedTargets(chapters, sources, mappings, expectedTotal, true) : [],
+    [chapters, sources, mappings, sourceState.status, expectedTotal]
   )
   const targets = dialog?.type === 'failed' && dialog.resume ? resumeTargets : failedTargets
   /** 本机章节缓存上下文：动作与补跑预估共用，保证预估查的就是补跑会用的键 */
@@ -263,7 +265,7 @@ export function useChapterRegeneration(deps: Deps) {
         if (unchanged) return toast.error(t('regen.failed'), { id: toastId })
         setBookSummary((prev) => (prev && bookKeyOf(prev) === ctx!.bookKey ? result.book : prev))
         setLocalOnly(result.cloud === 'localOnly')
-        const missing = label === 'failed' && chaptersComplete(result.book.chapters, deps.expectedTotal) && missingBookStep(result.book)
+        const missing = (label === 'failed' || result.book.stopReason) && selectedComplete(result.book, expectedTotal) && missingBookStep(result.book)
         if (missing) toast.info(missing === 'connections' ? '章节已补齐，请继续生成关联分析。' : '章节已补齐，请继续生成全书综述。', { id: toastId })
         else if (label === 'failed' && result.book.stopReason) toast.warning(reasons[result.book.stopReason], { id: toastId })
         else if (label === 'failed' && result.book.chapters.some(c => c.failure)) toast.warning(t('regen.failed'), { id: toastId })
@@ -285,7 +287,7 @@ export function useChapterRegeneration(deps: Deps) {
         setRunning(null)
       }
     },
-    [running, generationRef, buildContext, setBookSummary, t, deps.expectedTotal]
+    [running, generationRef, buildContext, setBookSummary, t, expectedTotal]
   )
 
   const regenerate = useCallback(
@@ -313,9 +315,9 @@ export function useChapterRegeneration(deps: Deps) {
         if (!await confirmAction({ title: action, description: t('actions.retryDetail'), action, destructive: false })
           || !generationRef.current.isCurrent(generation)) return
       }
-      return execute('failed', (ctx) => retryFailedAction(ctx, deps.expectedTotal, resume))
+      return execute('failed', (ctx) => retryFailedAction(ctx, expectedTotal, resume))
     },
-    [execute, deps.expectedTotal, bookSummary?.endedWithLimit, generationRef, t]
+    [execute, expectedTotal, bookSummary?.endedWithLimit, generationRef, t]
   )
   const cancel = useCallback(() => abortRef.current?.abort(), [])
 

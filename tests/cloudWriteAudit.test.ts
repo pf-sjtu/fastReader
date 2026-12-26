@@ -8,8 +8,8 @@ import { clearPending, listPending, keepPending, fetchPending, PendingStorageErr
 import { retryUpload, saveWhole } from '@/services/cloudWrite/upload'
 import { useQuestions } from '@/services/cloudWrite/decision'
 import { webdavService } from '@/services/webdavService'
-import { regenerateChapterAction, type ActionContext } from '@/services/regeneration/chapterActions'
-import { emptyRevisionBook } from '@/services/regeneration/revisionStore'
+import { regenerateChapterAction, rollbackChapterAction, type ActionContext } from '@/services/regeneration/chapterActions'
+import { emptyRevisionBook, pinLookupOf, sanitizeRevisionBook } from '@/services/regeneration/revisionStore'
 import { writeLocal } from '@/services/regeneration/cloudWriteback'
 import { baseConfigFp } from '@/services/regeneration/regenerate'
 import { stampRunResult } from '@/services/regeneration/runStamp'
@@ -122,10 +122,21 @@ it('快照旧书首次改章，未改章沿用旧规则，新章严格核对快�
   expect(await lookupResume(resume, { ...first, bookContext: '错误快照' })).toBeUndefined()
   expect((await lookupResume(resume, { ...first, bookContext: '快照' }))?.summary).toBe('新版')
 })
-it.each(['missing', 'weak'])('局部更新不能写入 %s 时不留永久副本', async kind => {
+it('云端缺少目标摘要时不新建局部待传副本', async () => {
   const { io } = server()
-  if (kind === 'weak') io.read = async () => ({ status: 'ok', text: md, etag: 'W/"1"' })
-  expect((await writeLocal(step, io)).status).toBe('local-only')
+  expect(await writeLocal(step, io)).toEqual({ status: 'local-only', reason: 'missing' })
+  expect(await listPending()).toEqual([])
+})
+it('弱 ETag 保留待传步骤，目标恢复强 ETag 后按原任务更新成功才清理', async () => {
+  const { io, files, path } = server()
+  files.set(path, md)
+  const weak = { ...io, read: async () => ({ status: 'ok' as const, text: md, etag: 'W/"1"' }), write: vi.fn() }
+  expect(await writeLocal(step, weak)).toEqual({ status: 'local-only', reason: 'no-etag' })
+  expect(weak.write).not.toHaveBeenCalled()
+  const pending = await listPending()
+  expect(pending).toEqual([expect.objectContaining({ local: step, path, target: io.target })])
+  expect((await writeLocal(pending[0].local!, io, pending[0].id)).status).toBe('saved')
+  expect(files.get(path)).toContain('新综述')
   expect(await listPending()).toEqual([])
 })
 it('手动上传明确选择只留本机后清理新建副本', async () => {
@@ -258,4 +269,42 @@ it('局部写提交前目录变化，明确只留本机后不留下未提交副�
   await answer(false)
   await run
   expect(await listPending()).toEqual([])
+})
+
+it('已存的跨设备回退记录缺指纹且来源为空，无法按标准档自动采用', async () => {
+  const { chapterHash } = await import('@/services/source/chapterHash')
+  const ch = chapters[0]
+  const hash = chapterHash(ch.title, ch.content)
+  const current = { text: '旧设备版本', rolledBack: true, provenance: { model: '', promptFp: '', at: 12 } }
+  const old = sanitizeRevisionBook({ chapters: { [hash]: { title: ch.title, current } } })
+  expect(await pinLookupOf(old)!(ch, 'cfg')).toBeNull()
+})
+
+it.each(['verified', 'unknown', 'same-text', 'wrong-source'])('跨设备重生成再回退，精读版不能作为标准钉选复用 %s', async mode => {
+  const { io, path } = server()
+  const config = await baseConfigFp(cacheCtx)
+  const first = chapters[0]
+  const text = mode === 'same-text' ? first.summary : '另一台设备的精读版本'
+  const remote = { ...book, chapters: [{
+    ...first, summary: text, extractionDepth: 'deep' as const, provenance: { model: 'm', promptFp: 'deep-prompt', at: 10 },
+    content: mode === 'wrong-source' ? '另外一份原文' : first.content,
+  }, ...chapters.slice(1)] }
+  const p = await prepareSummary(head + formatUnifiedMarkdown(remote), remote, mode === 'unknown' ? undefined : config)
+  expect(await commitSummary(io, path, p, { status: 'missing' })).toBe('saved')
+  const ctx: ActionContext = {
+    book, bookKey: 'cross-device-depth', sources: chapters, revisions: emptyRevisionBook(), store: memStore(),
+    mappings: [{ resultId: first.id, sourceId: first.id, by: 'hash' }], ai: countingAI('本机新版').ai,
+    cacheCtx, settings: { ...cacheCtx, model: 'm' }, file, cloudKey: name, artifacts: {} as never, writebackIO: io,
+  }
+  const fresh = (await regenerateChapterAction(ctx, first.id))!
+  const back = (await rollbackChapterAction({
+    ...ctx, book: fresh.book, revisions: sanitizeRevisionBook(fresh.revisions),
+  }, first.id))!
+  expect(back.called).toBe(0)
+  const lookup = pinLookupOf(sanitizeRevisionBook(back.revisions))!
+  expect(await lookup(first, config)).toBeNull()
+  const deep = { ...first, extractionDepth: 'deep' as const }
+  expect(await lookup(deep, 'other-config')).toBeNull()
+  expect(await lookup(deep, config)).toBe(mode === 'verified' || mode === 'same-text' ? text : null)
+  expect(back.book.chapters[0]).toMatchObject({ summary: text, extractionDepth: 'deep', provenance: { promptFp: 'deep-prompt' } })
 })

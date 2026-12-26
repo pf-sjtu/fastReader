@@ -4,6 +4,7 @@
  * 不改动任何文本节点；浏览器不支持时退回给所在元素闪一下（`.link-flash`）。
  */
 import { foldForSearch } from '@/services/search/fold'
+import { revealReadingTarget } from './readingAnchor'
 import type { SearchHit } from '@/services/search/search'
 import { scrollBehavior, CHAPTER_SUMMARY_ID_PREFIX, flashElement, scrollContainerToElement, waitForElement } from '@/utils/scrollTo'
 
@@ -58,7 +59,10 @@ let clearFlash: (() => void) | undefined
 /** 高亮一个 Range 并滚入可视区；到点自动撤销 */
 export function showRange(range: Range): void {
   const el = range.startContainer.parentElement
-  if (el) scrollContainerToElement(el, { offset: 140 })
+  if (el) {
+    revealReadingTarget(el)
+    scrollContainerToElement(el, { offset: 140 })
+  }
   clearTimeout(clearTimer)
   clearFlash?.()
   const registry = (typeof CSS !== 'undefined' ? (CSS as unknown as { highlights?: Map<string, unknown> }).highlights : undefined)
@@ -81,7 +85,7 @@ export async function revealSummaryHit(hit: SearchHit): Promise<boolean> {
   const el = await waitForElement(() => {
     const root = card()
     if (!root) return null
-    found.range = findTextRange(root, needle, context)
+    found.range = findTextRange(root.querySelector<HTMLElement>('.markdown-card-content') ?? root, needle, context)
     return found.range ? root : null
   })
   if (!el || !found.range) return false
@@ -98,6 +102,7 @@ export async function revealNoteMark(chapterId: string, noteId: string, options?
     return chapter?.querySelector<HTMLElement>(sel) ?? null
   })
   if (!mark || (options && !options.isCurrent())) return false
+  revealReadingTarget(mark)
   scrollContainerToElement(mark, { offset: 140, container: options?.container })
   clearFlash?.()
   clearFlash = flashElement(mark)

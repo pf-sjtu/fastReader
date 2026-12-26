@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 export interface Choice {
-  kind: 'conflict' | 'changed' | 'discard' | 'estimate' | 'source' | 'legacyBatch'
+  kind: 'conflict' | 'changed' | 'discard' | 'estimate' | 'source' | 'legacyBatch' | 'downgrade'
   name: string
   detail?: string
   count?: number

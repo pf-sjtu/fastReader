@@ -47,8 +47,9 @@ afterEach(() => vi.restoreAllMocks())
 
 describe('autoSyncService.syncSummary', () => {
   const up = vi.fn(), charts = vi.fn(), metaUp = vi.fn()
+  const files = new Map<string, string>()
   beforeEach(() => {
-    const files = new Map<string, string>()
+    files.clear()
     for (const fn of [up, charts, metaUp]) fn.mockReset().mockResolvedValue(ok)
     vi.spyOn(webdavService, 'getFileContents').mockImplementation(async p => files.has(p) ? { success: true, data: files.get(p)!, etag: '"1"' } : { success: false, status: 404 })
     vi.spyOn(webdavService, 'putFileContents').mockImplementation(async (p, text, overwrite, match, target) => {
@@ -154,6 +155,8 @@ describe('autoSyncService.syncSummary', () => {
     expect(plain.chapters[0]).not.toHaveProperty('meta')
 
     const meta = { oneLine: 'x', takeaways: [], entities: [{ name: 'KKR', aliases: ['K'] }], terms: [] }
+    // 每种旁路独立首建，避免把残缺样本当作覆盖授权。
+    files.clear()
     const withMeta = { ...book, chapters: [book.chapters[0], { ...book.chapters[1], meta }] }
     expect((await autoSyncService.syncSummary(withMeta, 'b.epub', 'auto', options)).outcome).toBe('saved')
     expect(metaUp).toHaveBeenCalledTimes(2)
@@ -164,12 +167,13 @@ describe('autoSyncService.syncSummary', () => {
     expect(sidecar.chapters[1].meta).toEqual(meta)
 
     // 加载来的书（cloud-N id）既无 source 也无 meta → 不写空文件
+    files.clear()
     const loaded = { ...book, chapters: book.chapters.map((c, i) => ({ ...c, id: `cloud-${i}` })) }
     expect((await autoSyncService.syncSummary(loaded, 'b.epub', 'auto', options)).outcome).toBe('saved')
     expect(metaUp).toHaveBeenCalledTimes(2)
 
     metaUp.mockResolvedValue({ success: false, error: 'x' })
-    // 同字节会跳过 PUT，先构造一份真正需要更新的旁路。
+    files.clear()
     expect((await autoSyncService.syncSummary(book, 'b.epub', 'auto', options)).outcome).not.toBe('saved')
     expect(metaUp).toHaveBeenCalledTimes(3)
     expect((await listPending()).at(-1)?.committed).toBe(true)

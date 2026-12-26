@@ -19,6 +19,8 @@ export interface BatchProcessingCallbacks {
 
 /** 单个文件的处理结果 */
 export interface BatchProcessingResult {
+  /** 书库来源或补跑条件发生变化，交由队列暂停，禁止自动重试。 */
+  libraryPause?: string
   stopReason?: import('../services/failure/run').RunStopReason
   uploadOnly?: boolean
   success: boolean

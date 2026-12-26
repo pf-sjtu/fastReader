@@ -1,7 +1,7 @@
 import { toast } from 'sonner'
 import type { Dispatch, SetStateAction } from 'react'
 import type { BookSummary } from '@/types/book'
-import { chaptersComplete, missingBookStep } from '@/utils/chapterResults'
+import { runComplete } from '@/services/regeneration/completion'
 import { stampSteps, type BookStep } from '@/services/regeneration/fingerprint'
 import { clearRun } from '@/services/runRecovery/store'
 import i18n from '@/i18n'
@@ -29,7 +29,7 @@ export function commitBookStep(
       stepsFp: stampSteps(book.stepsFp, source.chapters, [step]),
       stepModels: { ...book.stepModels, [step]: model },
     }
-    const complete = chaptersComplete(next.chapters) && !missingBookStep(next)
+    const complete = runComplete(next)
     if (complete) {
       next.stopReason = undefined
       next.runRecordId = undefined

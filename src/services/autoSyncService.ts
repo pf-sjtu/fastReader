@@ -86,7 +86,7 @@ export class AutoSyncService {
     const md = this.formatUnifiedSummary(bookSummary, fileName, chapterNamingMode, processingOptions, options?.runMetadata)
     const p = await prepareSummary(md, bookSummary, options?.configFp)
     try {
-      report.outcome = await saveWhole(start, fileName, p, { manual: options?.manual, report })
+      report.outcome = await saveWhole(start, fileName, p, { manual: options?.manual, background: !options?.start && !options?.manual, report })
       if (report.outcome === 'saved') useConfigStore.getState().updateWebDAVLastSyncTime()
     } catch (e) {
       if (e instanceof PendingStorageError) report.storageError = e.message

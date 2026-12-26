@@ -1,8 +1,10 @@
 import { loadCloudResume, withCloudResume } from '../pipeline/cloudResume'
+import type { ProcessingFeedback } from '../processingFeedback'
 import { webdavTargetKey } from '../webdavProxyUtils'
 import { startMaps, startSummary, strong } from '../cloudWrite/io'
 import { batchDecision, SOURCE_CONFLICT, type LegacyApprovals } from './source'
-import { compareSource, sourceDigest } from '../source/identity'
+import { compareSource, hasDigest, sourceDigest } from '../source/identity'
+import { pauseLibrary, previousSelection, reusableResult, versionMatches } from '../library/verifyBatch'
 import type { PdfReadReport } from '../pdf/types'
 import { pendingResult, retryBatch } from '../cloudWrite/batch'
 import { asExtractionVersion } from '../extraction/version'
@@ -60,9 +62,7 @@ const STOPPED_ERROR = '用户停止处理'
 const SKIPPED_ERROR = '已跳过（已有缓存）'
 
 export function assertBatchModeSupported(mode: string): void {
-  if (!SUPPORTED_MODES.includes(mode)) {
-    throw new Error(`${BATCH_UNSUPPORTED_MODE_ERROR}: ${mode}`)
-  }
+  if (!SUPPORTED_MODES.includes(mode)) throw new Error(`${BATCH_UNSUPPORTED_MODE_ERROR}: ${mode}`)
 }
 
 /** 批量默认选中章节（1-based），与单书一致：忽略类标题默认不选；全被忽略时回退全选 */
@@ -75,6 +75,7 @@ export function defaultBatchChapterSelection(
 }
 
 interface BatchItemControls {
+  feedback: ProcessingFeedback
   getSignal: () => AbortSignal
   throwIfStopped: (signal: AbortSignal) => void
   isStopped: () => boolean
@@ -144,37 +145,41 @@ export async function processBatchItem(
       controls.callbacks().onItemSkip?.(item, '已有缓存')
       return { success: true, skipped: true, fileName: item.fileName, error: SKIPPED_ERROR }
     }
+    const guard = item.librarySource
+    if (guard && start.base.status === 'ok' && !hasDigest(meta?.source)) return pauseLibrary(item, '旧摘要无法核对原书，请单独打开确认。')
+    if (guard?.retry && start.base.status !== 'ok') return pauseLibrary(item, '找不到原摘要，无法保证只补跑缺失章节。')
     if (decision.conflict) return conflict
     if (decision.legacy && decision.skip) return skipped()
     controls.throwIfStopped(signal)
 
     progress(5, msg('batch.progress.downloading', '下载文件中...'))
-    const download = await downloadBookData(item.filePath, target)
+    const download = await downloadBookData(item.filePath, target, !!guard)
     if (download.changed || target !== configTarget()) return changed()
     if (!download.success || !download.data) {
+      if (guard) return pauseLibrary(item, '无法读取原书版本，请重新核对。')
       throw new Error(download.error || '下载文件失败')
     }
 
-    const source = await sourceDigest(download.data)
+    const source = await sourceDigest(download.data).catch(error => { if (!guard) throw error; return '' })
+    if (!source) return pauseLibrary(item, '无法核验原书内容，请稍后重试。')
+    if (!versionMatches(item, download.etag, source, download.data.byteLength)) return pauseLibrary(item, '原书版本已变化或无法验证，请刷新书库后重新选择。')
     if (compareSource({ fileName: item.fileName, source }, decision.meta) === 'different') return conflict
     if (decision.skip) return skipped()
+    const previous = guard && meta?.isPartial ? previousSelection(meta) : undefined
+    if (guard && meta?.isPartial && !previous) return pauseLibrary(item, '原选章范围不明，请单独打开核对。')
     if (decision.legacy) output.confirmedSource = source
     controls.throwIfStopped(signal)
     progress(10, msg('batch.progress.extracting', '解析章节中...'))
+    controls.feedback.phase('extracting')
     const reports = new Map<number, PdfReadReport>()
     // 提取版本按记录决定（批量不升级旧书，已处理的章节照样命中缓存）
     // 没有标记却有本机章节缓存时，两版各算章节键按本机缓存命中数复核（不调模型）
     const extraction = await extractForBatch(
       item.fileName,
       download.data,
-      (v) => controls.extractChapters(item.fileName, download.data!, { ...extractionOptions, extractionVersion: v ?? undefined }, run, r => reports.set(v ?? 0, r)),
+      (v) => controls.extractChapters(item.fileName, download.data!, { ...extractionOptions, ...(previous && { cacheOnlyToc: true }), extractionVersion: v ?? undefined }, run, r => reports.set(v ?? 0, r)),
       {
-        cacheCtx: {
-          modelId: pipelineModelId(aiConfig),
-          outputLanguage,
-          bookType,
-          promptConfig,
-        },
+        cacheCtx: { modelId: pipelineModelId(aiConfig), outputLanguage, bookType, promptConfig },
         kind: probeKindOf(mode),
         record: start.base.status === 'error' ? { status: 'unknown' } : start.base.status === 'ok' ? { status: 'found', version: asExtractionVersion(meta?.extractionVersion) } : { status: 'missing' },
       }
@@ -187,7 +192,7 @@ export async function processBatchItem(
       pdf: report && { totalPages: report.totalPages, textPages: report.textPages.length, emptyPages: report.emptyPages.length },
       chapters,
       fileName: item.fileName,
-      explicitSelection: item.selectedChapters,
+      explicitSelection: previous ?? item.selectedChapters,
       defaultSelection: defaultBatchChapterSelection(chapters),
       tr: msg,
     })
@@ -210,10 +215,7 @@ export async function processBatchItem(
     // 缓存先于费用预估建好：预估要查本书是否已有冻结的书级快照（只读一条本机缓存）
     const localCache = await createBatchCache(download.data, {
       // 思考强度会改变输出：auto 之外的取值进入缓存键，切换后不会命中旧结果
-      modelId,
-      outputLanguage,
-      bookType,
-      promptConfig,
+      modelId, outputLanguage, bookType, promptConfig,
       bookContext: bookContextOn,
     }, bookId)
     // 刷新或另一台设备接管部分结果时，按同一配置与正文指纹复用已完成章节。
@@ -225,6 +227,10 @@ export async function processBatchItem(
       .map((chapter, i) => ({ chapter, n: i + 1 }))
       .filter(({ n }) => selectedChapters.includes(n))
       .map(({ chapter, n }) => ({ id: chapter.id || `chapter-${n}`, title: chapter.title, content: chapter.content }))
+    if (previous && (previous.length !== selected.length || meta?.chapterCount !== chapters.length || start.base.status !== 'ok' ||
+      !await reusableResult(start.base.text, selected, batchBookContext, cache, resume).catch(() => false))) {
+      return pauseLibrary(item, '已完成章节不能全部复用，请核对模型、切章、快照和哈希旁路。')
+    }
     // 费用上限：提取完成后、调用模型前，「已花费 + 本书预估」超限则不开始
     // 同一份预估也给用量对比用；未设上限时不为此额外估算
     let usageEstimate: RunEstimateInput | null = null
@@ -274,13 +280,8 @@ export async function processBatchItem(
     if (extraction.version && extraction.persist) await writeLocalMark(extraction.bookId, extraction.version)
     // 用量：记下运行前估算；批量没有作者信息，书身份只用书名
     usageRunKey = beginBookRunWith({ title: bookTitle }, usageEstimate)
-    const result = await runBookPipeline({
-      chapters: selected,
-      mode,
-      ai: aiService,
-      bookTitle,
-      bookType,
-      outputLanguage,
+    const result = await runBookPipeline(controls.feedback.observe({
+      chapters: selected, mode, ai: aiService, bookTitle, bookType, outputLanguage,
       bookContext: batchBookContext,
       concurrency: clampConcurrency(extractionOptions.chapterConcurrency ?? 3),
       signal,
@@ -299,7 +300,7 @@ export async function processBatchItem(
         const text = phaseMessage(phase)
         if (text) progress(10 + Math.floor(p * 0.8), text)
       },
-    })
+    }))
     controls.throwIfStopped(signal)
     endBookRun(usageRunKey, { cached: result.stats.cached, total: result.stats.total })
     progress(95, msg('batch.progress.saving', '保存结果...'))
@@ -342,6 +343,7 @@ export async function processBatchItem(
     }
     // 全部停止也保留部分完成状态，禁止用空书覆盖已有的云端结果。
     if (!stats.usable) return { success: true, fileName: item.fileName, metadata: cost, stopReason: result.stopReason }
+    controls.feedback.phase('sync')
     const saved: { outputPath: string; content?: string; outcome?: import('../cloudWrite/commit').Outcome; error?: string } =
       mode === 'summary'
         ? await saveBatchSummary(item.fileName, bookTitle, result, metadata, extractionOptions.chapterNamingMode, cache?.configFp, start, item.id, cost)

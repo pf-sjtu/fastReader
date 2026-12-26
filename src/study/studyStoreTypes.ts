@@ -29,6 +29,8 @@ export interface AskTurn {
 export interface AskDraft {
   selection: AskSelection | null
   prefill: string
+  /** 手写问题优先于下一次选区操作的默认提示。 */
+  edited?: boolean
   seq: number
 }
 

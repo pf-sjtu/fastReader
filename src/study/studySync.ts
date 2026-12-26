@@ -1,4 +1,3 @@
-import type { StoreApi } from 'zustand'
 import { AIService } from '@/services/ai'
 import { useConfigStore } from '@/stores/configStore'
 import { logger } from '@/lib/logger'
@@ -44,10 +43,12 @@ const defaultArtifactSync: StudyArtifactSync = {
 export const studyDeps: { createAI: () => AIService; backend: StudyBackend; artifacts: StudyArtifactSync; now: () => number } = {
   createAI: () => {
     const { aiConfig, aiServiceOptions } = useConfigStore.getState()
+    const source = bookMeta
+    const binding = generation
     return new AIService(aiConfig, () => useConfigStore.getState().promptConfig, {
       ...aiServiceOptions,
-      // 速读 / 自测 / 问书都属于当前绑定的书
-      onUsage: createUsageHandler(() => bookMeta),
+      // 切书后旧请求仍可能回报费用，记在发起时的书上。
+      onUsage: createUsageHandler(() => source, () => binding === generation),
     })
   },
   backend: idbBackend,
@@ -89,7 +90,16 @@ function mergeEnvelope(local: StudyData, env: ArtifactEnvelope<StudyData>, key: 
   return mergeStudyData(local, remote, { remoteStale: isInputsStale(inputsFp, key), newestParts: forUpload })
 }
 
-export function createStudySync(set: StoreApi<StudyState>['setState'], get: StoreApi<StudyState>['getState'], abortAll: () => void) {
+export interface BoundStudyState extends StudyState {
+  /** 已确认本机及云端有无存档。未启用同步时仅需确认本机。 */
+  fillReady: boolean
+}
+
+export function createStudySync(set: (patch: Partial<BoundStudyState>) => void, get: () => BoundStudyState, abortAll: () => void) {
+  let boundTarget = ''
+  const target = () => JSON.stringify([useConfigStore.getState().webdavConfig.enabled, artifactTarget()])
+  const bindingId = () => generation
+  const current = (binding: number) => binding === generation && boundTarget === target()
   /**
    * 只在书没换的前提下写回；本机先落盘（离线也要能用），云端交给节流。
    * `kitFp` / `quizFp` 只在刚生成对应那份时跟着 patch 进来，答题记录不带——答题不改变生成物的上游。
@@ -102,7 +112,8 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
       ...(patch.kit ? { kitUpdatedAt: now } : {}),
       ...(patch.quiz ? { quizUpdatedAt: now } : {}),
     }
-    set({ data, stale: isStudyStale(data, key), staleParts: stalePartsOf(data, key) })
+    set({ data, stale: isStudyStale(data, key), staleParts: stalePartsOf(data, key),
+      sync: get().sync === 'newer' ? 'newer' : 'offline' })
     const meta = bookMeta
     const value = { meta, data }
     protectEdit({ kind: 'study', key, target: artifactTarget(), value },
@@ -155,7 +166,7 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
           const combined = mergeEnvelope(latest, { ...known.env, data: value }, key, true)
           if (combined.changedLocal) await studyDeps.backend.save(key, { ...combined.data, artifactBookKey: meta.bookKey })
         }
-        status('synced')
+        if (get().data === local || get().data === value) status('synced')
         return true
       }
       status('offline')
@@ -173,17 +184,18 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
    * 读云端那份并对齐本机。本机数据先显示（bind 里已经 set 过），这里只做合并：
    * 合并结果与本机不同就刷新界面，与云端不同就排队写回。
    */
-  const pullRemote = async (key: string, binding: number) => {
+  const pullRemote = async (key: string, binding: number, localKnown: boolean) => {
     const ctx = syncCtx()
-    if (!ctx) return set({ sync: 'offline' })
+    if (!ctx) return set({ sync: 'offline', fillReady: localKnown && !useConfigStore.getState().webdavConfig.enabled })
     set({ sync: 'syncing' })
     const parsed = await studyDeps.artifacts.load<StudyData>('study', ctx)
     // 换书了：这次的结果作废（否则会把 A 书的速读包显示在 B 书上）
     if (binding !== generation) return
+    if (!current(binding)) return set({ sync: 'offline' })
     const local = get().data
     if (parsed.status === 'missing') {
       // 云端还没有这份存档：本机内容（离线时生成的）推上去，换设备才看得到
-      set({ sync: 'idle' })
+      set({ sync: 'idle', fillReady: localKnown })
       if (hasStudyContent(local)) scheduleSync(key)
       return
     }
@@ -194,7 +206,7 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
       set({ data: merged.data, stale: isStudyStale(merged.data, key), staleParts: stalePartsOf(merged.data, key) })
       void studyDeps.backend.save(key, { ...merged.data, artifactBookKey: ctx.bookKey }).catch((e) => logger.warn('[study] 保存失败', e))
     }
-    set({ sync: 'synced' })
+    set({ sync: merged.changedRemote ? 'offline' : 'synced', fillReady: localKnown })
     // 本机有云端没有的东西（比如新答的题）：排一次写回
     if (merged.changedRemote) scheduleSync(key)
   }
@@ -213,9 +225,10 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
     // 身份先记住：云端读写要靠它，同一本书重复 bind 也要保证它是最新的
     bookMeta = nextMeta
     // 指纹一样但书不一样（章节 id 与总结长度全撞上）时不能早退：那是两本书，信封都不同
-    if (get().bookKey === key && meta?.bookKey === nextMeta.bookKey) return bindInflight ?? undefined
+    if (get().bookKey === key && meta?.bookKey === nextMeta.bookKey && boundTarget === target()) return bindInflight ?? undefined
     abortAll()
     const binding = ++generation
+    boundTarget = target()
     outbox.schedule()
     // 先切换并清空，再异步加载：避免旧书数据短暂显示在新书上
     set({
@@ -227,29 +240,40 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
       running: { kit: false, quiz: false, ask: false },
       kitProgress: null,
       errors: { kit: null, quiz: null },
-      sync: 'idle',
+      sync: 'syncing',
+      fillReady: false,
       stale: false,
       staleParts: { kit: false, quiz: false },
     })
     // 记下这次加载：同一本书再次 bind（StrictMode / 组件重挂载）会直接早退，
     // 但调用方的 `.then(autoGenerate)` 必须等到本机数据读完——否则它看到的是空数据，会重复生成并清掉答题记录
-    const target = artifactTarget()
+    const storageTarget = artifactTarget()
     const run = (async () => {
-      let loaded = await studyDeps.backend.load(key).catch(() => null)
+      let localKnown = true
+      const read = async (fp: string) => {
+        try {
+          const data = await studyDeps.backend.load(fp)
+          return data?.artifactBookKey && data.artifactBookKey !== nextMeta.bookKey ? null : data
+        } catch {
+          localKnown = false
+          return null
+        }
+      }
+      let loaded = await read(key)
       // 升级迁移：本机数据还存在旧算法键下（指纹算法改成按内容），读出来换到新键，旧键不删
       let migrated = false
       if (!loaded && nextMeta.legacyFp !== key) {
-        const old = await studyDeps.backend.load(nextMeta.legacyFp).catch(() => null)
+        const old = await read(nextMeta.legacyFp)
         if (old) {
           loaded = migrateLegacyFp(sanitizeStudyData(old), nextMeta.legacyFp, key)
           migrated = true
         }
       }
       if (studyDeps.artifacts === defaultArtifactSync) {
-        loaded = await readPendingStudy(nextMeta.bookKey, key, loaded, target)
+        loaded = await readPendingStudy(nextMeta.bookKey, key, loaded, storageTarget)
       }
       if (binding !== generation) return
-      if (target !== artifactTarget()) return set({ sync: 'offline' })
+      if (!current(binding)) return set({ sync: 'offline' })
       const local: StudyData = loaded ? { ...sanitizeStudyData(loaded) } : emptyStudyData()
       if (migrated) void studyDeps.backend.save(key, { ...local, artifactBookKey: nextMeta.bookKey }).catch((e) => logger.warn('[study] 迁移保存失败', e))
       if (loaded) {
@@ -259,11 +283,13 @@ export function createStudySync(set: StoreApi<StudyState>['setState'], get: Stor
         set({ data: local, stale: isStudyStale(local, key), staleParts: stalePartsOf(local, key) })
       }
       // 本机数据已经能用了，云端那份只是可能更全 / 更新：异步对齐，不阻塞界面
-      await pullRemote(key, binding)
-    })()
+      await pullRemote(key, binding, localKnown)
+    })().catch(() => {
+      if (binding === generation) set({ sync: 'offline', fillReady: false })
+    })
     bindInflight = run
     await run
   }
 
-  return { bind, commit, syncCtx }
+  return { bind, commit, syncCtx, bindingId, current }
 }

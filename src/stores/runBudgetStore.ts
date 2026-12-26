@@ -3,12 +3,14 @@ import { createRoot } from 'react-dom/client'
 import { RunBudgetDialog } from '@/components/sections/RunEstimateNote'
 import { parseRunLimit, type RunBudgetState, type RunLimitDraft } from '@/services/runBudget'
 import type { PipelineEstimate } from '@/services/runEstimate'
+import { setRunDepths } from '@/services/extractionDepth'
 import type { RunConfig } from '@/services/runConfig'
 
 // 选章和开跑之间可能有旧提取规则确认框。按 File 实例保留至下一次明确选章，不写共享状态。
 const setups = new WeakMap<File, { draft?: RunLimitDraft; estimate: PipelineEstimate; config?: RunConfig }>()
 
 export function prepareRunSetup(file: File, estimate: PipelineEstimate, draft?: RunLimitDraft, config?: RunConfig) {
+  setRunDepths(file, config?.depths)
   setups.set(file, { draft, estimate, config })
 }
 
@@ -18,7 +20,7 @@ export function getRunLimitDraft(file: File): RunLimitDraft | undefined {
 
 function estimateInputs(config: RunConfig) {
   const { binding, processingOptions, pricing, readingPurpose, customPrompt } = config
-  return JSON.stringify([binding, processingOptions, pricing, readingPurpose, customPrompt])
+  return JSON.stringify([binding, processingOptions, pricing, readingPurpose, customPrompt, config.depthVersion, config.depths])
 }
 
 export class RunSetupError extends Error {}

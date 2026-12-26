@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { offerUndo } from '@/lib/undo'
@@ -53,7 +53,11 @@ export function AskPanel({ bookSummary, onJumpChapter, trace, textIndex }: Props
     })
   }
   const model = useConfigStore((s) => s.aiConfig.model)
-  const [text, setText] = useState('')
+  const text = askDraft?.prefill ?? ''
+  // 草稿随当前书留在内存。关闭抽屉或切换页签会卸载面板，不能只存在组件里。
+  const editDraft = (prefill: string) => useStudyStore.setState({
+    askDraft: { selection: askDraft?.selection ?? null, seq: askDraft?.seq ?? 0, prefill, edited: true },
+  })
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const selection = askDraft?.selection ?? null
@@ -61,8 +65,7 @@ export function AskPanel({ bookSummary, onJumpChapter, trace, textIndex }: Props
   // 选区工具条「问 AI / 解释」：预填（问 AI 为空）并聚焦输入框，不发送
   const draftSeq = askDraft?.seq
   useEffect(() => {
-    if (draftSeq === undefined) return
-    setText(useStudyStore.getState().askDraft?.prefill ?? '')
+    if (!draftSeq) return
     inputRef.current?.focus()
   }, [draftSeq])
 
@@ -98,7 +101,6 @@ export function AskPanel({ bookSummary, onJumpChapter, trace, textIndex }: Props
   const send = () => {
     const q = text.trim()
     if (!q || running.ask) return
-    setText('')
     void ask(bookSummary, q, grounding, selection && selectionMaterial ? { selection, material: selectionMaterial } : null)
     clearAskSelection()
   }
@@ -178,13 +180,15 @@ export function AskPanel({ bookSummary, onJumpChapter, trace, textIndex }: Props
       </ol>
 
       <div className="sticky bottom-0 space-y-1 bg-background/90 pt-1 backdrop-blur">
-        {selection && <AskAttachment selection={selection} onRemove={clearAskSelection} />}
+        {selection && <AskAttachment selection={selection} onRemove={() => useStudyStore.setState({
+          askDraft: { selection: null, seq: 0, prefill: text, edited: askDraft?.edited },
+        })} />}
         {estimate && <RunEstimateLine tokens={estimate.inputTokens + estimate.outputTokens} costRMB={estimate.costRMB} />}
         <div className="flex items-end gap-2">
           <Textarea
             ref={inputRef}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => editDraft(e.target.value)}
             onKeyDown={onKeyDown}
             rows={2}
             placeholder={t('study.ask.placeholder')}

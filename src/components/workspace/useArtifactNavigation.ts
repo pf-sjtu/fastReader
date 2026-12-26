@@ -17,6 +17,7 @@ import {
 } from '@/utils/scrollTo'
 import type { AnchorRect } from './anchor'
 import { rectOf } from './anchor'
+import { revealReadingTarget } from './readingAnchor'
 
 export interface CardTarget {
   kind: 'entity' | 'event'
@@ -160,12 +161,14 @@ export function useArtifactNavigation({ linking, bodyEl, currentChapterId, navig
       if (!alive.current) return
       const mark = first ? pickMark(findMarks(), ordinal) : null
       if (mark) {
+        revealReadingTarget(mark)
         scrollContainerToElement(mark, { container: bodyEl })
         flash(mark)
       } else {
         // 该章没有可定位的标注（标注被关闭 / 索引与 DOM 错位）：退而定位到章节卡
-        scrollContainerToChapter(chapterId, { container: bodyEl })
         const el = document.getElementById(`${CHAPTER_ID_PREFIX}${chapterId}`)
+        if (el) revealReadingTarget(el)
+        scrollContainerToChapter(chapterId, { container: bodyEl })
         if (el) flash(el)
       }
     },

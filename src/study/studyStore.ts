@@ -1,20 +1,22 @@
 /**
  * 学习功能状态：速读包 / 自测 / 问书。
  * - 数据按书的内容指纹存 IndexedDB；换书（指纹变）先加载再显示，生成结果只写回"发起时的那本书"
- * - AI 调用默认在章节总结稳定后自动补齐速读 / 全书自测（autoGenerate，可在界面关掉），也可手动点击；都可取消；价格未知时界面不估价
+ * - AI 调用仅在用户明确授权后自动补齐速读 / 全书自测（autoGenerate，可在界面关掉），也可手动点击；都可取消；价格未知时界面不估价
  * - 问书对话只存内存：不落盘，换书即清空
  */
 import { create } from 'zustand'
+import { bookKeyOf } from '@/services/artifacts/envelope'
+import { DispatchStopped, RunControl } from '@/services/failure/run'
 import { useConfigStore } from '@/stores/configStore'
 import { usableSummaryChapters, promptChapters } from '@/utils/chapterResults'
 import { extractCitations } from './retrieve'
 import { buildAskMaterials } from './askMaterials'
 import { askMaterialsInput } from './askInput'
-import { emptyStudyData, isPartStale, studyKeyOf, type StudyPart } from './persistence'
+import { emptyStudyData, isPartStale, studyKeyOf, type StudyPart, type StudyData } from './persistence'
 import type { ReadingDepth } from './depth'
 import { selectionQuestion } from './selectionAsk'
 import { createAskStream } from './askStream'
-import { createStudySync, studyDeps } from './studySync'
+import { createStudySync, studyDeps, type BoundStudyState } from './studySync'
 import type { AskTurn, StudyState } from './studyStoreTypes'
 
 export { ASK_RETRIEVE_K, ASK_HISTORY_TURNS } from './askInput'
@@ -33,11 +35,12 @@ function readDepth(): ReadingDepth {
   }
 }
 
-function readAuto(): boolean {
+function readAuto(): boolean | null {
   try {
-    return localStorage.getItem(AUTO_STORAGE_KEY) !== 'off'
+    const value = localStorage.getItem(AUTO_STORAGE_KEY)
+    return value === 'on' ? true : value === 'off' ? false : null
   } catch {
-    return true
+    return null
   }
 }
 
@@ -57,9 +60,37 @@ export const resetAutoTried = () => autoTried.clear()
 
 const language = () => useConfigStore.getState().processingOptions.outputLanguage
 
-export const useStudyStore = create<StudyState>()((set, get) => {
-  const { bind, commit, syncCtx } = createStudySync(set, get, abortAll)
+type Book = Parameters<StudyState['bind']>[0]
+interface StudyStore extends BoundStudyState {
+  autoChosen: boolean
+  autoGenerate(book: Book, options?: { once?: boolean; signal?: AbortSignal }): Promise<void>
+}
 
+/** 首次报价、各批派发与回写使用同一条件。 */
+export function needsStudyPart(data: StudyData, part: StudyPart, fp: string) {
+  if (part === 'quiz' && Object.keys(data.answers).length) return false
+  return !data[part] || isPartStale(data, part, fp)
+}
+
+/** 每次实际请求（含重试、参数降级）前复核。撤回只停新请求，在途用量照常结算。 */
+class StudyControl extends RunControl {
+  allowed: () => boolean
+  constructor(allowed: () => boolean) {
+    super()
+    this.allowed = allowed
+  }
+  override check() {
+    if (!this.allowed()) this.stop('settings')
+    super.check()
+  }
+}
+
+export const useStudyStore = create<StudyStore>()((set, get) => {
+  const { bind, commit, bindingId, current } = createStudySync(set, get, abortAll)
+  const preference = readAuto()
+  let consentVersion = 0
+  const matches = (book: Book, key: string) =>
+    get().bookKey === key && get().artifactBookKey === bookKeyOf(book) && studyKeyOf(book) === key
   const begin = (kind: 'kit' | 'quiz' | 'ask') => {
     aborts[kind]?.abort()
     const c = new AbortController()
@@ -67,6 +98,49 @@ export const useStudyStore = create<StudyState>()((set, get) => {
     return c.signal
   }
 
+  const generate = async (book: Book, part: StudyPart, control?: StudyControl, count = QUIZ_DEFAULT_COUNT, scope?: string | null) => {
+    const key = get().bookKey
+    if (!key || !matches(book, key) || get().running[part]) return
+    const binding = bindingId()
+    const all = promptChapters(book.chapters)
+    const chapters = scope ? all.filter(c => c.id === scope) : all
+    if (!chapters.length) {
+      set({ errors: { ...get().errors, [part]: 'noChapters' } })
+      return
+    }
+    const signal = begin(part)
+    const active = () => !signal.aborted && current(binding) && matches(book, key)
+    const canSave = () => active() && (!control || needsStudyPart(get().data, part, key))
+    set({
+      running: { ...get().running, [part]: true },
+      errors: { ...get().errors, [part]: null },
+      ...(part === 'kit' ? { kitProgress: { done: 0, total: 1 } } : {}),
+    })
+    try {
+      control?.check()
+      const ai = studyDeps.createAI()
+      if (part === 'kit') {
+        const kit = await ai.generateStudyKit(book.title || '', chapters, language(), {
+          signal, control,
+          onBatch: (done, total) => {
+            if (active()) set({ kitProgress: { done, total } })
+            if (done < total) control?.check()
+          },
+        })
+        if (canSave()) commit(key, { kit, kitFp: key })
+      } else {
+        const quiz = await ai.generateQuiz(book.title || '', chapters, count, language(), { signal, control })
+        // 手动重新出题会清空旧记录；补齐期间用户刚答过题则保留原卷。
+        if (canSave()) commit(key, { quiz, answers: {}, quizFp: key })
+      }
+    } catch (e) {
+      if (active() && !(e instanceof DispatchStopped)) {
+        set({ errors: { ...get().errors, [part]: e instanceof Error ? e.message : String(e) } })
+      }
+    } finally {
+      if (binding === bindingId()) set({ running: { ...get().running, [part]: false }, ...(part === 'kit' ? { kitProgress: null } : {}) })
+    }
+  }
   return {
     bookKey: null,
     artifactBookKey: null,
@@ -80,10 +154,13 @@ export const useStudyStore = create<StudyState>()((set, get) => {
     sync: 'idle',
     stale: false,
     staleParts: { kit: false, quiz: false },
-    auto: readAuto(),
+    fillReady: false,
+    auto: preference === true,
+    autoChosen: preference !== null,
 
     setAuto: (auto) => {
-      set({ auto })
+      if (!auto) consentVersion++
+      set({ auto, autoChosen: true })
       try {
         localStorage.setItem(AUTO_STORAGE_KEY, auto ? 'on' : 'off')
       } catch {
@@ -91,83 +168,38 @@ export const useStudyStore = create<StudyState>()((set, get) => {
       }
     },
 
-    autoGenerate: async (book) => {
+    autoGenerate: async (book, { once = false, signal } = {}) => {
       const key = get().bookKey
-      if (!get().auto || !key || key !== studyKeyOf(book)) return
-      if (!usableSummaryChapters(book.chapters).length) return
-      // 云端版本更高 / 读不懂 / 这一轮没读成：生成了也写不回去，钱白花；等云端状态恢复再说（手动生成不受限）
-      if (get().sync === 'newer' || (get().sync === 'offline' && syncCtx())) return
-      const busy = () => Object.values(get().running).some(Boolean)
-      // 「按旧总结生成」的速读 / 自测视同没有：总结变了就该用新总结重做一次（失败则保留旧的，界面已标注）
-      const fresh = (kind: StudyPart) => {
-        const d = get().data
-        const product = kind === 'kit' ? d.kit : d.quiz
-        return !!product && !isPartStale(d, kind, key)
+      if (!key || !matches(book, key) || (!once && !get().auto) || !usableSummaryChapters(book.chapters).length) return
+      const binding = bindingId()
+      const version = consentVersion
+      const { model, providerId, provider } = useConfigStore.getState().aiConfig
+      const allowed = () => {
+        const state = get()
+        const config = useConfigStore.getState().aiConfig
+        // offline 也表示本机刚编辑、尚待上传。只有 fillReady 能区分已核清与读取失败。
+        return !signal?.aborted && consentVersion === version && (once || state.auto) &&
+          current(binding) && matches(book, key) && state.fillReady && state.sync !== 'syncing' &&
+          state.sync !== 'newer' &&
+          model === config.model && providerId === config.providerId && provider === config.provider
       }
-      // 要在动手前一次性问清「哪几份要重做」：重做第一份会把数据里那份的指纹刷成当前值，
-      // 之后再问第二份就会被误判成「已经按当前总结做过」（这正是当初漏掉旧自测的原因）。
-      const need: Record<StudyPart, boolean> = { kit: !fresh('kit'), quiz: !fresh('quiz') }
-      for (const kind of ['kit', 'quiz'] as const) {
-        const tried = `${key}:${kind}`
-        // 书换了 / 用户关掉开关 / 用户正在做别的：停下（下次进入时再看）
-        if (get().bookKey !== key || !get().auto || busy()) return
-        if (autoTried.has(tried) || !need[kind]) continue
-        // 过时的自测若已有答题记录：重做会把记录清掉（不可恢复），自动生成不碰，留给用户手动决定（与清理侧「含答题记录默认不勾选」同一原则）
-        if (kind === 'quiz' && get().data.quiz && Object.keys(get().data.answers ?? {}).length) continue
-        autoTried.add(tried)
-        await (kind === 'kit' ? get().generateKit(book) : get().generateQuiz(book))
-        // 速读没成功就不接着烧自测：多半是模型 / 网络问题，等用户处理
-        if (kind === 'kit' && !get().data.kit) return
+      if (get().sync === 'syncing') await bind(book)
+      for (const part of ['kit', 'quiz'] as const) {
+        if (!allowed() || Object.values(get().running).some(Boolean)) return
+        if (!needsStudyPart(get().data, part, key)) continue
+        const tried = JSON.stringify([bookKeyOf(book), key, part])
+        if (!once && autoTried.has(tried)) return
+        if (!once) autoTried.add(tried)
+        const control = new StudyControl(() => allowed() && needsStudyPart(get().data, part, key))
+        await generate(book, part, control)
+        // 失败、撤回或取消后不接着出题，旧速读包也不能当成本轮成功。
+        if (control.reason || needsStudyPart(get().data, part, key)) return
       }
     },
 
     bind,
-
-    generateKit: async (book) => {
-      const key = get().bookKey
-      if (!key || get().running.kit) return
-      const chapters = promptChapters(book.chapters)
-      if (!chapters.length) {
-        set({ errors: { ...get().errors, kit: 'noChapters' } })
-        return
-      }
-      const signal = begin('kit')
-      set({ running: { ...get().running, kit: true }, errors: { ...get().errors, kit: null }, kitProgress: { done: 0, total: 1 } })
-      try {
-        const kit = await studyDeps.createAI().generateStudyKit(book.title || '', chapters, language(), {
-          signal,
-          onBatch: (done, total) => get().bookKey === key && set({ kitProgress: { done, total } }),
-        })
-        commit(key, { kit, kitFp: key })
-      } catch (e) {
-        if (!signal.aborted && get().bookKey === key) set({ errors: { ...get().errors, kit: e instanceof Error ? e.message : String(e) } })
-      } finally {
-        if (get().bookKey === key) set({ running: { ...get().running, kit: false }, kitProgress: null })
-      }
-    },
-
-    generateQuiz: async (book, count = QUIZ_DEFAULT_COUNT, scopeChapterId = null) => {
-      const key = get().bookKey
-      if (!key || get().running.quiz) return
-      const all = promptChapters(book.chapters)
-      const chapters = scopeChapterId ? all.filter((c) => c.id === scopeChapterId) : all
-      if (!chapters.length) {
-        set({ errors: { ...get().errors, quiz: 'noChapters' } })
-        return
-      }
-      const signal = begin('quiz')
-      set({ running: { ...get().running, quiz: true }, errors: { ...get().errors, quiz: null } })
-      try {
-        const quiz = await studyDeps.createAI().generateQuiz(book.title || '', chapters, count, language(), { signal })
-        // 新一轮自测：旧答题记录对不上新题目，一并清掉
-        commit(key, { quiz, answers: {}, quizFp: key })
-      } catch (e) {
-        if (!signal.aborted && get().bookKey === key) set({ errors: { ...get().errors, quiz: e instanceof Error ? e.message : String(e) } })
-      } finally {
-        if (get().bookKey === key) set({ running: { ...get().running, quiz: false } })
-      }
-    },
-
+    generateKit: (book) => generate(book, 'kit'),
+    generateQuiz: (book, count, scope) => generate(book, 'quiz', undefined, count, scope),
     recordAnswer: (questionId, picked, correct) => {
       const key = get().bookKey
       if (!key || get().data.answers[questionId]) return // 同一题只记第一次作答
@@ -183,6 +215,7 @@ export const useStudyStore = create<StudyState>()((set, get) => {
       const key = get().bookKey
       const q = question.trim()
       if (!key || !q || get().running.ask) return
+      const binding = bindingId()
       const id = ++turnSeq
       const chapters = promptChapters(book.chapters)
       const refs = chapters.map((c) => ({ id: c.id, title: c.title }))
@@ -207,14 +240,19 @@ export const useStudyStore = create<StudyState>()((set, get) => {
         else stream.stop()
         patchTurn({ error: signal.aborted ? 'aborted' : e instanceof Error ? e.message : String(e), retrying: false, ...(signal.aborted ? {} : { partial: undefined }) })
       } finally {
-        if (get().bookKey === key) set({ running: { ...get().running, ask: false } })
+        if (binding === bindingId()) set({ running: { ...get().running, ask: false } })
       }
     },
 
     clearChat: () => set({ chat: [] }),
 
-    attachSelection: (selection, prefill = '') => set({ askDraft: { selection, prefill, seq: (get().askDraft?.seq ?? 0) + 1 } }),
-    // 草稿整个清掉：输入框里已有的文字是面板自己的状态，不受影响；面板重挂载也不会再预填一次
+    attachSelection: (selection, prefill = '') => set(({ askDraft }) => {
+      // 重新选区只换附件。用户已经编辑过的问题优先，空稿仍可按「解释」预填。
+      const seq = (askDraft?.seq ?? 0) + 1
+      if (askDraft?.edited && askDraft.prefill.trim()) return { askDraft: { ...askDraft, selection, seq } }
+      return { askDraft: { selection, prefill, seq } }
+    }),
+    // 发送后清空问题与附件。单独移除附件时面板保留问题文本。
     clearAskSelection: () => set({ askDraft: null }),
 
     setDepth: (depth) => {

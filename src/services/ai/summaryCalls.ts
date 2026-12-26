@@ -29,6 +29,7 @@ import {
 import { logger } from '../../lib/logger'
 import { splitByBudget, type resolvePostProcessLimits } from './outputBudget'
 import { JSON_MODE } from './structured'
+import { sha256Hex } from '../pipeline/cacheKeys'
 
 export interface AICallContext {
   generateContent(prompt: string, outputLanguage?: SupportedLanguage, opts?: AICallOptions): Promise<string>
@@ -82,7 +83,8 @@ export async function generateForLongContent(
   chapterContent: string,
   outputLanguage: SupportedLanguage | undefined,
   opts: AICallOptions | undefined,
-  depth = 0
+  depth = 0,
+  children: { text: string; hash: string }[] = []
 ): Promise<string> {
   const budget = calls.inputBudget()
   // 书级上下文快照（开关开启时才有）：分段总结的每一段都带同一快照
@@ -90,21 +92,33 @@ export async function generateForLongContent(
   // 提示词模板本身也占输入：从预算里扣掉模板长度（含快照块）
   const room = budget ? Math.max(budget - basePrompt.length - (block?.length ?? 0), 1000) : undefined
   // 到达递归上限时不再切分，交给服务商（超窗会报错，由上层计为失败章节）
-  if (!room || chapterContent.length <= room || depth >= MAX_SEGMENT_DEPTH) {
+  const merge = !room || chapterContent.length <= room || depth >= MAX_SEGMENT_DEPTH
+  if (merge && (!depth || !opts?.segment)) {
     return calls.generateContent(renderChapterPrompt(basePrompt, chapterVars(chapterTitle, chapterContent), block), outputLanguage, opts)
   }
 
-  const parts = splitByBudget(chapterContent, room)
-  logger.info(`[AIService] 「${chapterTitle}」${chapterContent.length} 字超出模型输入预算 ${room}，分 ${parts.length} 段总结后合并`)
-  const partials: string[] = []
+  const parts = merge ? [chapterContent] : splitByBudget(chapterContent, room!)
+  if (!merge) logger.info(`[AIService] 「${chapterTitle}」${chapterContent.length} 字超出模型输入预算 ${room}，分 ${parts.length} 段总结后合并`)
+  const dependencies = children.length ? childDependencies(children, parts) : []
+  const partials: typeof children = []
   for (let i = 0; i < parts.length; i++) {
-    const title = `${chapterTitle}（第 ${i + 1}/${parts.length} 部分）`
-    const partial = await calls.generateContent(renderChapterPrompt(basePrompt, chapterVars(title, parts[i]), block), outputLanguage, opts)
-    partials.push(stripRichBlocks(splitChapterMeta(partial).text))
+    const title = merge ? chapterTitle : `${chapterTitle}（第 ${i + 1}/${parts.length} 部分）`
+    const prompt = renderChapterPrompt(basePrompt, chapterVars(title, parts[i]), block)
+    const partial = opts?.segment
+      ? await opts.segment({
+          depth, part: i, total: parts.length, room: room!, prompt, language: outputLanguage,
+          rewrite: !!opts.rewriteHint, children: dependencies[i] ?? [],
+        }, beforeSegmentSend => calls.generateContent(prompt, outputLanguage, { ...opts, beforeSegmentSend }))
+      : await calls.generateContent(prompt, outputLanguage, opts)
+    if (partial === undefined) continue // 只读核对：继续检查同层兄弟，不推测上层输入。
+    if (merge) return partial
+    const text = `【第 ${i + 1}/${parts.length} 部分总结】\n${stripRichBlocks(splitChapterMeta(partial).text)}`
+    partials.push({ text, hash: opts?.segment ? await sha256Hex(partial) : '' })
   }
+  if (partials.length !== parts.length) return ''
   // 合并：把分段总结当作「章节内容」再走一次同一提示词，保证输出格式与普通章节一致。
   // 分段总结合起来仍超预算（极长章节）时递归再分段，每层都显著变短；最多 3 层
-  const merged = partials.map((s, i) => `【第 ${i + 1}/${parts.length} 部分总结】\n${s}`).join('\n\n')
+  const merged = partials.map(s => s.text).join('\n\n')
   return generateForLongContent(
     calls,
     basePrompt,
@@ -112,7 +126,8 @@ export async function generateForLongContent(
     merged,
     outputLanguage,
     opts,
-    depth + 1
+    depth + 1,
+    opts?.segment ? partials : []
   )
 }
 
@@ -244,4 +259,26 @@ export async function generateKeyCharts(
     throw new Error('关键图表 JSON 解析失败或无有效数据')
   }
   return charts
+}
+
+/** 合并文本可能再次被按段落切开。只绑定落在本块中的子节点，顺序与原文一致。
+ * splitByBudget 会归一化段落空白并略去块首分隔符，以非空白字符位置对齐。 */
+function childDependencies(children: { text: string; hash: string }[], parts: string[]) {
+  const width = (s: string) => s.replace(/\s/g, '').length
+  let end = 0
+  const spans = children.map(child => {
+    const start = end
+    end += width(child.text)
+    return { start, end, hash: child.hash }
+  })
+  let offset = 0
+  let cursor = 0
+  return parts.map(part => {
+    const start = offset
+    offset += width(part)
+    while (cursor < spans.length && spans[cursor].end <= start) cursor++
+    const hashes = []
+    for (let i = cursor; i < spans.length && spans[i].start < offset; i++) hashes.push(spans[i].hash)
+    return hashes
+  })
 }

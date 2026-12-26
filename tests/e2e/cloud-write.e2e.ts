@@ -1,3 +1,4 @@
+import { verifiedDav } from './fixtures/verifiedDav'
 import { expect, test } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -12,6 +13,7 @@ test('同源整书收到两次 412 都要重新确认，窄屏没有溢出，拒
       username: 'fixture', password: { hasSecret: true }, syncPath: '/fixture', browsePath: '/books'
     }, processing: { processingMode: 'summary' }
   })
+  await verifiedDav(page, 'fixture', ['/fixture'])
   const epub = await makeEpub()
   const source = 'sha256-' + createHash('sha256').update(await readFile(epub.file)).digest('hex')
   const ai = await installAiStub(context)

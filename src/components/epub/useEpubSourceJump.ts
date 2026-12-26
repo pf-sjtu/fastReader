@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react'
 import { findTargetElements, flashElement, type SourceJumpTarget } from '@/services/source/jumpDom'
+import { SOURCE_VIEWPORT_EVENT } from '@/services/traceback/events'
 
 /**
  * EPUB 阅读器的「跳到原文位置」：章节内容写入 Shadow DOM 后，滚到目标块并高亮。
@@ -14,14 +15,20 @@ export function useEpubSourceJump(
 ): void {
   const handledNonce = useRef(0)
   useEffect(() => {
-    if (!target || target.kind !== 'block' || target.chapterId !== chapterId || !contentReady) return
-    if (handledNonce.current === target.nonce) return
+    if (!contentReady) return
+    const viewport = hostRef.current?.closest<HTMLElement>('[data-radix-scroll-area-viewport]')
+    if (viewport) viewport.dataset.readingSource = chapterId
     let cancelFlash: (() => void)[] | undefined
     let raf2 = 0
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
         const root = hostRef.current?.shadowRoot
         if (!root) return
+        if (viewport && !window.dispatchEvent(new CustomEvent(SOURCE_VIEWPORT_EVENT, { detail: viewport, cancelable: true }))) {
+          handledNonce.current = target?.nonce ?? 0
+          return
+        }
+        if (!target || target.kind !== 'block' || target.chapterId !== chapterId || handledNonce.current === target.nonce) return
         handledNonce.current = target.nonce
         // 总结溯源的窗口是连续几块：整段高亮，滚到起点
         const els = findTargetElements(root, target)
@@ -31,6 +38,7 @@ export function useEpubSourceJump(
       })
     })
     return () => {
+      if (viewport) delete viewport.dataset.readingSource
       cancelAnimationFrame(raf1)
       cancelAnimationFrame(raf2)
       cancelFlash?.forEach((c) => c())

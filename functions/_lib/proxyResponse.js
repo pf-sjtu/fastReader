@@ -61,6 +61,9 @@ function dataContentType(upstreamType, davMethod, status) {
 /** 只复制允许的协议元数据，保持原始数据流。 */
 export function proxyDataResponse(upstream, cors, davMethod, body = upstream.body) {
   const headers = new Headers(cors)
+  // 仅告知目录快照不可用于选名，不转发上游 Link 地址或分页令牌。
+  if (davMethod === 'PROPFIND' && ['link', 'x-next-page', 'x-next-marker', 'x-continuation-token', 'x-has-more', 'x-truncated']
+    .some(name => upstream.headers.has(name))) headers.set('X-Dav-Incomplete', '1')
   const encoding = upstream.headers.get('content-encoding')?.trim().toLowerCase()
   const allow = davMethod ? DAV_RESPONSE_HEADERS : AI_RESPONSE_HEADERS
   for (const [key, value] of upstream.headers) {

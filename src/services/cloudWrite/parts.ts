@@ -4,7 +4,7 @@ import { sha256Hex } from '../pipeline/cacheKeys'
 export const kinds = ['hash', 'charts', 'meta'] as const
 export type Kind = typeof kinds[number]
 export type Parts = Partial<Record<Kind, string>>
-export interface Packet { md: string; data: Parts; partial?: boolean }
+export interface Packet { md: string; data: Parts; partial?: boolean; incomplete?: boolean }
 export const pathOf = (md: string, kind: Kind) => md.replace(/\.md$/i, kind === 'charts' ? '.json' : '.' + kind + '.json')
 const header = (md: string) => md.slice(0, md.length - stripMetadataFromContent(md).length)
 const field = /^[ \t]*parts[ \t]*:[ \t]*(.*)$/gm

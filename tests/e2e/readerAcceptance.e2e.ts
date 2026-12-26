@@ -1,3 +1,4 @@
+import { verifiedDav } from './fixtures/verifiedDav'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test as base, type Locator, type Page } from '@playwright/test'
@@ -97,6 +98,7 @@ const test = base.extend<{ reader: Locator; kind: 'epub' | 'pdf' | 'missing'; wr
       return route.fulfill({ status: 404 })
     })
     try {
+      if (writable) await verifiedDav(page, cfg.username, [cfg.syncPath])
       await page.addInitScript(() => localStorage.setItem('juhua.study.auto', 'off'))
       await page.goto(server.origin)
       await seedBook(page, ext, bytes.length)

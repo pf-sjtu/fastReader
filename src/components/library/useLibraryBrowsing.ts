@@ -3,10 +3,13 @@ import { browsingKey as key, lastListId, parseLocation } from '@/lib/appLocation
 import type { LibraryFilter, LibrarySort } from '@/services/library/libraryIndex'
 import type { GroupBy } from '@/services/library/libraryOrganize'
 import type { CollectionsDoc } from '@/services/library/collections'
+import { stages, syncStates, type Stage, type Sync } from '@/services/library/dashboard'
 
 interface Browsing {
   query: string
   filter: LibraryFilter
+  stage: Stage | 'all'
+  sync: Sync | 'all'
   sort: LibrarySort
   group: GroupBy
   category: string | null
@@ -15,6 +18,7 @@ interface Browsing {
   shownCount: number
 }
 const defaults: Browsing = {
+  stage: 'all', sync: 'all',
   query: '', filter: 'all', sort: 'recent', group: 'none', category: null, tag: null, expanded: false, shownCount: 24,
 }
 const choose = <T extends string>(value: T, allowed: readonly T[], fallback: T) => allowed.includes(value) ? value : fallback
@@ -25,6 +29,8 @@ function read() {
     return {
       query: typeof s.query === 'string' ? s.query : '',
       filter: choose<LibraryFilter>(s.filter, ['all', 'done', 'todo'], 'all'),
+      stage: choose<Stage | 'all'>(s.stage, ['all', ...Object.keys(stages) as Stage[]], 'all'),
+      sync: choose<Sync | 'all'>(s.sync, ['all', ...Object.keys(syncStates) as Sync[]], 'all'),
       sort: choose<LibrarySort>(s.sort, ['recent', 'name', 'author', 'status', 'size', 'modified', 'progress', 'year'], 'recent'),
       group: choose<GroupBy>(s.group, ['none', 'status', 'format', 'author', 'folder', 'category', 'year', 'publisher', 'tag'], 'none'),
       category: typeof s.category === 'string' ? s.category : null,
@@ -95,7 +101,9 @@ export function useLibraryBrowsing(doc: CollectionsDoc, ready: boolean) {
   return {
     ...state, listId, setListId, sectionRef,
     setQuery: (query: string) => update({ query }),
-    setFilter: (filter: LibraryFilter) => update({ filter }),
+    setFilter: (filter: LibraryFilter) => update({ filter, stage: 'all' }),
+    setStage: (stage: Stage | 'all') => update({ stage, filter: 'all' }),
+    setSync: (sync: Sync | 'all') => update({ sync }),
     setSort: (sort: LibrarySort) => update({ sort }),
     setGroup: (group: GroupBy) => update({ group }),
     setCategory: (category: string | null) => update({ category }),

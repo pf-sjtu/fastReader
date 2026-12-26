@@ -29,6 +29,7 @@ export interface ChapterChange {
   summary: string
   meta?: ChapterMeta | null
   provenance?: ChapterProvenance
+  extractionDepth?: MetaSidecarEntry['extractionDepth']
   source?: SourceRef
 }
 
@@ -69,6 +70,7 @@ interface CloudChapter {
   meta?: ChapterMeta
   source?: SourceRef
   provenance?: ChapterProvenance
+  extractionDepth?: MetaSidecarEntry['extractionDepth']
 }
 
 export interface MergedCloud {
@@ -76,6 +78,8 @@ export interface MergedCloud {
   sidecar: MetaSidecar
   /** 被替换掉的云端旧版（章节总结 + 旁路拼接文本），键 = 变更在 changes 里的下标；新插入的章没有 */
   replaced: Map<number, string>
+  /** 原 MD 序号用于和写入前已验证的哈希旁路对齐。 */
+  replacedOrigins: Map<number, { index: number; chapter: CloudChapter }>
   /** 有没有插入云端原本没有的章（插入会让旁路下标整体移动） */
   inserted: boolean
   order: Array<{ old?: number; change?: number }>
@@ -131,6 +135,7 @@ export function mergeIntoCloud(
   const chapters = [...original]
   const changed = new Map<CloudChapter, number>()
   const replaced = new Map<number, string>()
+  const replacedOrigins: MergedCloud['replacedOrigins'] = new Map()
   const edits: Edit[] = []
   /** 插入：锚点（原云端章下标，-1 = 最前）→ 按本机顺序排好的新章 */
   const inserts: Array<{ anchor: number; order: number; change: CloudChapter }> = []
@@ -142,11 +147,13 @@ export function mergeIntoCloud(
       summary: change.summary.trim(),
       ...(change.meta ? { meta: change.meta } : {}),
       ...(change.source ? { source: change.source } : {}),
+      ...(change.extractionDepth ? { extractionDepth: change.extractionDepth } : {}),
       ...(change.provenance ? { provenance: change.provenance } : {}),
     }
     const at = locate(original, { title: change.title, hash: change.source?.hash, id: change.source?.id })
     if (at >= 0) {
       const old = original[at]
+      replacedOrigins.set(ci, { index: at, chapter: old })
       replaced.set(ci, joinChapterMeta(old.summary, old.meta ?? null))
       // 只换正文：云端标题可能是「第01章」这类编号命名，标题行原样保留
       edits.push({ start: scan.chapters[at].body.start, end: scan.chapters[at].body.end, text: next.summary })
@@ -207,14 +214,15 @@ export function mergeIntoCloud(
   for (const e of edits.sort((a, b) => b.start - a.start)) md = md.slice(0, e.start) + e.text + md.slice(e.end)
 
   const entries: MetaSidecarEntry[] = logical.flatMap((c, index) =>
-    c.meta || c.source || c.provenance
-      ? [{ index, title: c.title, ...(c.meta ? { meta: c.meta } : {}), ...(c.source ? { source: c.source } : {}), ...(c.provenance ? { provenance: c.provenance } : {}) }]
+    c.meta || c.source || c.provenance || c.extractionDepth
+      ? [{ index, title: c.title, ...(c.extractionDepth ? { extractionDepth: c.extractionDepth } : {}), ...(c.meta ? { meta: c.meta } : {}), ...(c.source ? { source: c.source } : {}), ...(c.provenance ? { provenance: c.provenance } : {}) }]
       : []
   )
   return {
     md: clearPartial ? clearPartialIfComplete(md) : md,
     sidecar: { version: META_SIDECAR_VERSION, count: logical.length, chapters: entries, ...(sidecar?.steps ? { steps: sidecar.steps } : {}), ...(sidecar?.stepModels ? { stepModels: sidecar.stepModels } : {}) },
     replaced,
+    replacedOrigins,
     order: logical.map(c => changed.has(c) ? { change: changed.get(c) } : { old: original.indexOf(c) }),
     inserted: inserts.length > 0,
   }

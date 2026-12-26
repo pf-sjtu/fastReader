@@ -12,12 +12,15 @@
  * 本文件是纯函数 + 可替换的存储后端。
  */
 import { createStore, get, set } from 'idb-keyval'
+import { depthFingerprint, isCustomDepth, type ExtractionDepth } from '../extractionDepth'
 import { paidWrite } from '../localData/status'
 import type { ChapterProvenance } from '@/types/book'
 import { chapterHash } from '@/services/source/chapterHash'
 import type { PinLookup } from '@/services/pipeline/persistence'
 
 export const REVISIONS_VERSION = 1
+// 保留非空的不可匹配值。旧客户端对缺失指纹有兼容逻辑，也不能把未核实的云端版本当成标准钉选。
+export const UNVERIFIED_CLOUD_CONFIG = 'unverified:cloud'
 /** 墓碑保留期：过了这段时间不再有人拿旧副本复活它 */
 export const REVISION_TOMBSTONE_TTL_MS = 30 * 24 * 3600 * 1000
 
@@ -30,6 +33,7 @@ export interface ChapterVersion {
    * 缺失 = 不知道（第三波写下的钉选，或重生成前屏幕上那版）：整书重跑时照常采用，不算「配置不同」。
    */
   configFp?: string
+  extractionDepth?: ExtractionDepth
   /** 已回退的版本只供本机采用，不登记成默认配置的整书结果。 */
   rolledBack?: true
 }
@@ -119,7 +123,12 @@ export function pinLookupOf(
     // configFp 缺失：第三波写下的钉选（当时还不记指纹），或回退到「重生成前屏幕上那版」。
     // 两者都是用户明确采用的版本，且不一定能按默认键查到（带指示重写 / 默认键已被 LRU 淘汰），
     // 忽略它会在整书重跑时把采用版换掉并覆盖云端、甚至重新付费——所以沿用旧语义照常采用。
-    if (hit.configFp && hit.configFp !== configFp) {
+    const depth = depthFingerprint(ch.extractionDepth)
+    const expected = depth ? configFp + ':' + depth : configFp
+    // 旧版跨设备替换只留下空来源。回退会刷新时间，因此不能再用时间戳识别它。
+    const unknownRollback = hit.rolledBack && !hit.configFp && !hit.provenance.model && !hit.provenance.promptFp
+    if (unknownRollback || hit.configFp === UNVERIFIED_CLOUD_CONFIG ||
+        depth !== depthFingerprint(hit.extractionDepth) || (hit.configFp && hit.configFp !== expected && hit.configFp !== depth)) {
       onMismatch?.(ch.id, hit)
       return null
     }
@@ -167,6 +176,7 @@ function coerceVersion(raw: unknown): ChapterVersion | null {
   if (!v || typeof v.text !== 'string' || !v.text || !p || typeof p.at !== 'number') return null
   return {
     text: v.text,
+    ...(isCustomDepth(v.extractionDepth) ? { extractionDepth: v.extractionDepth } : {}),
     provenance: {
       model: typeof p.model === 'string' ? p.model : '',
       promptFp: typeof p.promptFp === 'string' ? p.promptFp : '',

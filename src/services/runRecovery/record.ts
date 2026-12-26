@@ -8,6 +8,7 @@ import { detectBookFormat, fileToArrayBuffer, isPlainTextBook } from '@/utils/fi
 import { sha256Hex } from '../pipeline/cacheKeys'
 import { chapterContentHash } from '../cloudWrite/hashes'
 import { webdavTargetToken } from '../webdavProxyUtils'
+import { DEPTH_VERSION, isCustomDepth, type DepthPlan, type ExtractionDepth } from '../extractionDepth'
 
 export type RunSource = { kind: 'local' } | { kind: 'webdav'; path: string; targetToken: string }
 export interface RunConfigDigest {
@@ -37,6 +38,7 @@ export interface SavedChapter {
   hash: string
   completed: boolean
   duplicate: boolean
+  extractionDepth?: ExtractionDepth
 }
 
 export interface RunRecord {
@@ -55,6 +57,9 @@ export interface RunRecord {
   extra: string
   config: RunConfigDigest
   budget: RunBudgetState | null
+  /** 仅作清理与恢复索引。分段输出另存，不参与每次预算快照。 */
+  segmentChapters?: { index: number; bookId: string; slot: string }[]
+  depthVersion?: number
 }
 
 export interface RunRecordInput extends Pick<RunRecord,
@@ -64,6 +69,7 @@ export interface RunRecordInput extends Pick<RunRecord,
   dav?: { path: string; target: string }
   chapters: readonly ChapterData[]
   selectedIds: ReadonlySet<string>
+  depths?: DepthPlan
 }
 
 export const fileBytes = (file: File) => file.arrayBuffer?.() ?? fileToArrayBuffer(file)
@@ -102,7 +108,9 @@ export async function createRunRecord(input: RunRecordInput): Promise<RunRecord>
   for (const hash of hashes) counts.set(hash, (counts.get(hash) ?? 0) + 1)
   const selected = chapters.flatMap(({ id, title }, index) => {
     const hash = hashes[index]
-    return selectedIds.has(id) ? [{ index, title, hash, completed: false, duplicate: counts.get(hash)! > 1 }] : []
+    const depth = mode === 'summary' && input.depths?.[id]
+    return selectedIds.has(id) ? [{ index, title, hash, completed: false, duplicate: counts.get(hash)! > 1,
+      ...(isCustomDepth(depth) ? { extractionDepth: depth } : {}) }] : []
   })
   if (!selected.length || selected.length !== selectedIds.size) throw new Error('选章与原目录不一致。')
   return {
@@ -110,5 +118,6 @@ export async function createRunRecord(input: RunRecordInput): Promise<RunRecord>
     source: dav && targetToken ? { kind: 'webdav', path: dav.path, targetToken } : { kind: 'local' },
     extraction: extractionSnapshot(input.extraction), extractionVersion, selected, mode, purpose, extra,
     config: { model: config.model, prompts: config.prompts, options: config.options }, budget,
+    ...(selected.some(ch => ch.extractionDepth) ? { depthVersion: DEPTH_VERSION } : {}),
   }
 }

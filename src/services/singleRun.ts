@@ -1,6 +1,7 @@
 import { toast } from 'sonner'
 import { askRunBudget } from '@/stores/runBudgetStore'
 import { isUsableText } from '@/utils/resultStatus'
+import { splitChapterMeta } from './prompts/chapterMeta'
 import { RunControl } from './failure/run'
 import { reasons } from './failure/describe'
 import { runBookPipeline, type PipelineCache, type RunBookPipelineInput } from './pipeline/bookPipeline'
@@ -19,6 +20,8 @@ import { createUsageHandler } from './usage/recorder'
 import { AIService } from './ai'
 import type { Start } from './cloudWrite/io'
 import { logger } from '@/lib/logger'
+import { segmentIndices, segmentSession } from './runRecovery/segments'
+import { observeSinglePipeline } from './processingFeedback'
 
 export function singleRunAI(config: RunConfig, usageBook: { title: string; author: string }, current: () => boolean) {
   const { aiConfig, aiServiceOptions, promptConfig } = config
@@ -73,16 +76,20 @@ export async function singleRunCache(s: Session, author: string, bookId: string,
 }
 
 // 网络恢复与提高额度仍属同一轮。即使 IndexedDB 写入失败，也不重做刚生成的章或书级步骤。
-function rememberWrites(cache?: PipelineCache | null): PipelineCache {
+function rememberWrites(cache?: PipelineCache | null, release?: (slot: string) => Promise<void>): PipelineCache {
   const values = new Map<string, unknown>()
   return {
     configFp: cache?.configFp,
     async getChapter(kind, ch) {
-      return values.get(JSON.stringify([kind, ch.id, ch.bookContext])) ?? cache?.getChapter(kind, ch)
+      const replay = values.get(JSON.stringify([kind, ch.id, ch.bookContext]))
+      if (replay !== undefined) return replay
+      const hit = await cache?.getChapter(kind, ch)
+      if (kind === 'summary' && typeof hit === 'string' && isUsableText(splitChapterMeta(hit).text)) await release?.(ch.id)
+      return hit
     },
     async setChapter(kind, ch, value) {
       values.set(JSON.stringify([kind, ch.id, ch.bookContext]), value)
-      await cache?.setChapter(kind, ch, value)
+      if (await cache?.setChapter(kind, ch, value) === true && kind === 'summary') await release?.(ch.id)
     },
     async getBook(kind, input) {
       return values.get(kind + ':' + input) ?? cache?.getBook(kind, input)
@@ -100,7 +107,7 @@ function confirmNetworkResume(signal: AbortSignal) {
     const stop = () => finish(false)
     const id = toast.warning(reasons.network, {
       duration: Infinity,
-      description: '已保留完成的章节。请检查连接，继续时沿用本轮设置和剩余额度。',
+      description: '已保留完成的章节。请检查连接，继续时沿用本轮设置和剩余额度。未确认返回的分段可能再次计费。',
       action: { label: '继续', onClick: () => finish(true) },
       cancel: { label: '结束', onClick: stop },
       onDismiss: stop,
@@ -124,8 +131,10 @@ export async function runSinglePipeline(
     persist: record && persistRunBudget(record.id),
     onStop: () => control.stop('budget'),
   })
-  const cache = rememberWrites(input.cache)
-  const indices = s.resume?.originalIndex ?? new Map(s.chapters.map((ch, i) => [ch.id, i]))
+  const indices = s.resume?.originalIndex ?? new Map(s.chapters.flatMap((ch, i) => s.selectedIds.has(ch.id) ? [[ch.id, i] as const] : []))
+  const segments = record && input.mode === 'summary'
+    ? segmentSession(record, s.config, s.file, segmentIndices(s.chapters, indices)) : undefined
+  const cache = rememberWrites(input.cache, segments?.release)
   const generated = new Set<string>()
   let replayed = 0
   const completed = new Set<number>()
@@ -145,7 +154,9 @@ export async function runSinglePipeline(
     replayed = 0
     control.budget = budget
     control.pricing = s.config.pricing
-    const result = await runBookPipeline({ ...input, cache, control, onChapter })
+    const result = await runBookPipeline(observeSinglePipeline({
+      ...input, cache, control, onChapter, segmentForChapter: id => segments?.chapter(id),
+    }, s.startedAt))
     // 同一轮内重放的付费章不计作开跑前的缓存命中。
     result.stats.cached -= replayed
     await Promise.all(writes)

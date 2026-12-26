@@ -37,6 +37,7 @@ let charts: ReturnType<typeof useKeyCharts>
 let summary: BookSummary | null
 let failure: 'auth' | 'upstream' | undefined
 let chartFailure: 'auth' | 'upstream' | undefined
+let withPartial = false
 let observed: Awaited<ReturnType<typeof records.readRun>>
 const getBookId = async () => null
 const resolveUploadKey = () => null
@@ -61,6 +62,7 @@ function Harness({ file }: { file: File }) {
 
 beforeEach(() => {
   requests.length = 0
+  withPartial = false
   failure = undefined
   chartFailure = undefined
   observed = null
@@ -75,6 +77,10 @@ beforeEach(() => {
     const request = JSON.parse(String(init.body))
     requests.push(request.model)
     observed = await records.readRun()
+    if (withPartial && observed && requests.length === 2) {
+      await records.saveSegment([observed.id, 1, 0, 0, 0], { index: 1, bookId: 'book', slot: 'second' },
+        { input: 'part', total: 2, output: '已完成第一段' })
+    }
     if (failure && requests.length === 2) return Response.json({ error: { code: 'unauthorized' } },
       { status: 401, headers: { 'X-Juhua-Error-Source': failure } })
     if (chartFailure && request.response_format) {
@@ -236,12 +242,21 @@ it.each(['auth', 'upstream'] as const)('图表阶段 %s 停派后，补图只发
   expect(await records.readRun()).toBeNull()
 })
 
+it('上游拒绝第二章时，保留部分完成的分段记录和结果的续跑关联', async () => {
+  withPartial = true
+  failure = 'upstream'
+  await start('100000')
+  const current = await records.readRun()
+  expect(current?.segmentChapters).toHaveLength(1)
+  expect(summary?.runRecordId).toBe(current!.id)
+})
+
 it('已有更新任务时按内存上限停派，不覆盖新记录，补跑仍需确认', async () => {
   const newer = { ...await fixture(), startedAt: Date.now() + 60000 }
   await records.saveNewRun(newer)
   const warning = vi.spyOn(toast, 'warning')
   await start('1')
-  expect(warning).toHaveBeenCalledWith('已有更新的处理任务，本轮照常运行但刷新后无法恢复。')
+  expect(warning).toHaveBeenCalledWith('已有更新的处理任务，本轮照常运行但刷新后无法恢复，重新处理未完成的分段可能再次计费。')
   expect(summary).toMatchObject({ stopReason: 'budget', endedWithLimit: true })
   expect(requests).toEqual([])
   expect((await records.readRun())?.id).toBe(newer.id)

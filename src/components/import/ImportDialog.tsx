@@ -21,6 +21,7 @@ import { webdavTargetKey, webdavTargetToken } from '@/services/webdavProxyUtils'
 import type { OpenFileOptions } from '@/services/runRecovery/execution'
 import { useConfigStore } from '@/stores/configStore'
 import { useLibraryStore } from '@/services/library/libraryStore'
+import { triggerTextDownload } from '@/utils/download'
 
 const PREVIEW_CHARS = 2000
 
@@ -137,16 +138,23 @@ export function ImportDialog({ open, onOpenChange, onOpen }: Props) {
     const { dir, target } = destination
     return perform(async (_, check) => {
       const token = await webdavTargetToken(target)
+      let snapshot: Promise<Set<string> | null> | undefined
       const io: ImportSaveIO = {
+        listNames: async folder => {
+          check()
+          if (folder !== dir) return null
+          return snapshot ??= webdavService.listNames(dir, token)
+        },
         exists: (path) => {
           check()
           return webdavService.existsStatus(path, token)
         },
         create: async (path, data) => {
           check()
-          const result = await webdavService.putFileContents(path, data, false, undefined, token)
+          const result = await webdavService.putFileContents(path, data, false, undefined, token, { directory: dir, interactive: true })
           if (result.success) return 'ok'
           if (result.status === 409) throw new Error(t('docImport.checkUnknown'))
+          if (result.status === 428) throw new Error(t('davSafety.blocked'))
           return result.status === 412 ? 'conflict' : { error: result.error ?? 'PUT failed' }
         },
       }
@@ -160,6 +168,7 @@ export function ImportDialog({ open, onOpenChange, onOpen }: Props) {
       if (stage.kind === 'conflict') {
         if (!stage.alt) return
         path = stage.alt
+        renamed = true
       } else {
         const resolved = await resolveImportTarget(io, dir, stem, t(source === 'url' ? 'docImport.suffixWeb' : 'docImport.suffixFile'))
         check()
@@ -177,8 +186,7 @@ export function ImportDialog({ open, onOpenChange, onOpen }: Props) {
       }
       if (stage.kind === 'conflict') return setError(result.kind === 'conflict' ? t('docImport.conflictAgain') : result.error)
       if (result.kind === 'conflict') return conflict(path, name)
-      toast.error(t('docImport.saveFailed', { error: result.error }))
-      finish(name, markdown)
+      setError(t('docImport.saveFailed', { error: result.error }))
     }, destination)
   }
 
@@ -273,6 +281,11 @@ export function ImportDialog({ open, onOpenChange, onOpen }: Props) {
           <Button variant="ghost" onClick={() => close(false)} disabled={busy}>
             {t('common.cancel')}
           </Button>
+          {stage.kind !== 'input' && <Button variant="outline" disabled={busy} onClick={() =>
+            triggerTextDownload(stage.markdown, (sanitizeImportTitle(title) || 'untitled') + '.md', 'text/markdown;charset=utf-8', false)
+          }>{t('davSafety.download')}</Button>}
+          {stage.kind !== 'input' && stage.destination && error && <Button variant="outline" disabled={busy}
+            onClick={() => finish(sanitizeImportTitle(title) || 'untitled', stage.markdown)}>{t('docImport.openOnly')}</Button>}
           {stage.kind === 'preview' && (
             <Button onClick={() => void save(stage)} disabled={busy || !sanitizeImportTitle(title)} data-testid="import-confirm">
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}

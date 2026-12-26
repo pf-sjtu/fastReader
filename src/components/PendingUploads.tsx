@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { triggerTextDownload } from '@/utils/download'
 import { confirmAction } from '@/lib/confirmAction'
 import { Button } from './ui/button'
 import { clearPending, listPending, onPendingChanged, type Pending } from '@/services/cloudWrite/pending'
@@ -37,12 +38,12 @@ export function PendingUploads() {
       if (job.committed && !job.local && job.packet) {
         // 旧目录已提交的整书仅补旁路，不再提供跨目录覆盖入口。
         if (targetKey() !== job.target) return
-        const r = await sendParts(fixedIO(job.target), job.path, job.packet)
+        const r = await sendParts(fixedIO(job.target, true), job.path, job.packet)
         if (r === 'changed') await refreshTarget(job.target)
         ok = delivered(r)
         if (ok) await clearPending(job.id)
       } else if (job.local && !job.committed && targetKey() === job.target) {
-        const r = await writeLocal(job.local, fixedIO(), job.id)
+        const r = await writeLocal(job.local, fixedIO(undefined, true), job.id)
         ok = r.status === 'saved' && r.sidecar === 'saved'
       } else ok = delivered(await retryUpload(job))
       if (ok) toast.success(t('cloudWrite.done'))
@@ -62,6 +63,11 @@ export function PendingUploads() {
           {elsewhere && <div>{t(job.batch ? 'cloudWrite.queueFolder' : 'cloudWrite.returnFolder', { folder })}</div>}
         </div>
       </div>
+      <Button size="sm" variant="outline" onClick={() => {
+        const { name, packet, local, maps } = job
+        triggerTextDownload(JSON.stringify({ name, packet, local, maps }, null, 2),
+          name + '.pending.json', 'application/json;charset=utf-8', false)
+      }}>{t('cloudWrite.downloadPending')}</Button>
       {!queued && (!elsewhere || job.local) &&
         <Button size="sm" variant="outline" disabled={busy} onClick={() => void retry(job)}>
           {t(elsewhere ? 'cloudWrite.mergeHere' : 'cloudWrite.upload')}

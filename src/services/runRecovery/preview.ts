@@ -7,6 +7,8 @@ import { commitRecovery } from './store'
 
 /** 由共享运行入口提供只读检查；应用与正式运行相同的缓存、钉选、云端和书级预估规则。 */
 export interface RecoveryInspection {
+  segments?: import('./segments').SegmentReview[]
+  segmentWarnings?: string[]
   checkTarget?: () => void
   config: RunConfigDigest
   estimate: Pick<RunEstimate, 'inputTokens' | 'outputTokens' | 'costRMB'> & {

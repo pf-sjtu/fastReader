@@ -525,7 +525,7 @@ describe('执行租约（同一时刻只允许一个客户端跑队列）', () =
     expect(useBatchQueueStore.getState().runner).toBeNull()
   })
 
-  it('heartbeatRunner 只刷新持有者自己的心跳', () => {
+  it('heartbeatRunner 不改变其他人的租约，自己的续租也要等待服务端确认', () => {
     const stale = lease('other-client', 5000)
     useBatchQueueStore.setState({ runner: stale })
     useBatchQueueStore.getState().heartbeatRunner()
@@ -538,7 +538,7 @@ describe('执行租约（同一时刻只允许一个客户端跑队列）', () =
     useBatchQueueStore.getState().heartbeatRunner()
     const runner = useBatchQueueStore.getState().runner!
     expect(runner.clientId).toBe(self)
-    expect(Date.parse(runner.heartbeatAt)).toBeGreaterThan(Date.parse(own.heartbeatAt))
+    expect(runner.heartbeatAt).toBe(own.heartbeatAt)
     expect(runner.startedAt).toBe(own.startedAt)
   })
 })

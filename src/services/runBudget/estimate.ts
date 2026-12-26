@@ -1,3 +1,5 @@
+import { depthExtra, isCustomDepth } from '../extractionDepth'
+import { bookSummaryInput } from '../pipeline/cacheKeys'
 import { prepareChapterInput } from '@/utils/chapterInput'
 import { promptChapters } from '@/utils/chapterResults'
 import { flattenMindMapToText } from '@/utils/mindMapText'
@@ -43,8 +45,15 @@ const placeholder = (size: number) => '文'.repeat(size)
 function chapterPlanner(input: PipelineEstimateInput, b: RunBreakdown, system: number) {
   const budget = resolveInputBudget(input.contextWindow, input.maxOutputTokens)
   const extra = withInstruction(composeChapterExtra(input.readingPurpose, input.customPrompt), input.instruction)
-  const templates = resolvePromptTemplates(input.promptConfig, input.bookType, input.mode === 'summary' ? extra : undefined)
+  const base = resolvePromptTemplates(input.promptConfig, input.bookType, input.mode === 'summary' ? extra : undefined)
+  const byDepth = new Map<string, typeof base>()
   return (chapter: ChapterInput, uncertain: boolean) => {
+    const depth = chapter.extractionDepth
+    let templates = base
+    if (input.mode === 'summary' && isCustomDepth(depth)) {
+      templates = byDepth.get(depth) ?? resolvePromptTemplates(input.promptConfig, input.bookType, depthExtra(extra, depth))
+      byDepth.set(depth, templates)
+    }
     const content = prepareChapterInput(chapter.content)
     if (input.mode === 'summary' && content.length < 100) return ''
     const block = chapter.bookContext
@@ -99,6 +108,7 @@ async function planChapters(input: PipelineEstimateInput, result: PipelineEstima
     return { ...ch, reused: false, summary: plan(ch, unknown) }
   }
   const seeds = new Map<string, Planned>()
+  const depths = new Map(input.chapters.map(ch => [ch.id, ch.extractionDepth]))
   if (context && input.chapters.length && !await context.load(cache.frozen)) {
     if (input.chaptersOnly && !input.freezeBookContext) {
       b.warnings.push('snapshot')
@@ -109,7 +119,7 @@ async function planChapters(input: PipelineEstimateInput, result: PipelineEstima
     let tokens = 0
     for (const seed of context.seeds) {
       const before = totals(b)
-      const planned = await chapter(seed, -1)
+      const planned = await chapter({ ...seed, extractionDepth: depths.get(seed.id) }, -1)
       seeds.set(seed.id, planned)
       if (!planned.reused && !selected.has(seed.id)) {
         const after = totals(b)
@@ -137,7 +147,7 @@ async function planBook(input: PipelineEstimateInput, b: RunBreakdown, cache: Ca
   if (input.chaptersOnly || input.mode === 'mindmap') return
   const usable = input.mode === 'summary' ? promptChapters(chapters) : chapters
   if (!usable.length) return
-  const key = JSON.stringify(usable.map(c => [c.id, c.title, c.summary]))
+  const key = bookSummaryInput(usable)
   let known = usable.every(c => c.reused)
   const limits = resolvePostProcessLimits(input.contextWindow, input.maxOutputTokens)
   const templates = resolvePromptTemplates(input.promptConfig, input.bookType)

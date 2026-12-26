@@ -1,3 +1,4 @@
+import { bookSummaryInput } from './cacheKeys'
 import { DispatchStopped } from '@/services/failure/run'
 import type { MindElixirData } from 'mind-elixir'
 import type { BookCharts } from '@/charts'
@@ -64,7 +65,7 @@ export async function runBookStages(
     result.charts = null
     result.chartsError = null
     if (usable.length > 0) {
-      const chapterInput = JSON.stringify(usable.map((c) => [c.id, c.title, c.summary]))
+      const chapterInput = bookSummaryInput(usable)
       const usableStr = (v: unknown) => typeof v === 'string' && isUsableText(v)
 
       input.onPhase?.('connections', 85)

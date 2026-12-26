@@ -13,13 +13,13 @@ import type { SupportedLanguage } from '@/services/prompts/utils'
 import type { ReadingPurpose } from '@/services/prompts/readingPurpose'
 import type { SyncContext } from '@/services/artifacts'
 import { logger } from '@/lib/logger'
-import { chaptersComplete, missingBookStep } from '@/utils/chapterResults'
-import { clearRun } from '@/services/runRecovery/store'
+import { finishRun, runComplete } from './completion'
 import { normalizeInstruction } from './instruction'
-import { baseConfigFp, findFailedTargets, skipSeedsForRetry, mergeRetried, replaceChapter, runChapterRegeneration, sourceRefOf, summaryPromptFp, versionOfChapter, type RegenerateRun } from './regenerate'
+import { depthFingerprint } from '../extractionDepth'
+import { baseConfigFp, runPromptFingerprints, findFailedTargets, skipSeedsForRetry, mergeRetried, replaceChapter, runChapterRegeneration, sourceRefOf, summaryPromptFp, versionOfChapter, type RegenerateRun } from './regenerate'
 import { recordVersion, revisionDeps, rollbackVersion, sourceHashOf, type ChapterVersion, type RevisionBook } from './revisionStore'
 import { pushRevisions } from './revisionSync'
-import { writeChaptersBack, type WritebackIO, type WritebackOutcome } from './cloudWriteback'
+import { writeChaptersBack, type WritebackIO } from './cloudWriteback'
 import type { ChapterChange } from './cloudMerge'
 import { sourceDigest } from '../source/identity'
 
@@ -82,6 +82,7 @@ const changeOf = (c: Chapter): ChapterChange => ({
   summary: c.summary ?? '',
   meta: c.meta ?? null,
   provenance: c.provenance,
+  extractionDepth: c.extractionDepth,
   source: c.source,
 })
 
@@ -95,10 +96,11 @@ async function persist(
   book: BookSummary,
   revisions: RevisionBook,
   changed: Chapter[],
-  clearPartial = false
-): Promise<{ revisions: RevisionBook; cloud: CloudState; outcome: WritebackOutcome | null }> {
+  clearPartial = false,
+  regeneratedHash?: string
+): Promise<{ revisions: RevisionBook; cloud: CloudState }> {
   await revisionDeps.backend.save(ctx.bookKey, revisions).catch((e) => logger.warn('[regeneration] 本机保存上一版失败', e))
-  if (!ctx.artifacts || !ctx.cloudKey) return { revisions, cloud: 'local', outcome: null }
+  if (!ctx.artifacts || !ctx.cloudKey) return { revisions, cloud: 'local' }
   const config = await baseConfigFp(ctx.cacheCtx).catch(() => '')
   const changes = changed.map(c => {
     const src = ctx.sources.find(s => s.id === c.source?.id)
@@ -108,6 +110,15 @@ async function persist(
     { fileName: ctx.cloudKey, source: ctx.file ? await sourceDigest(ctx.file) : undefined, changes, localOrder: localOrder(book.chapters), clearPartial },
     ctx.writebackIO
   )
+  // 用最终条件写命中的旧版本更新上一版，再推送信封。正文相同但档位不同也要保留。
+  if (regeneratedHash && outcome.status === 'saved') {
+    const previous = outcome.replacedVersions.get(0)
+    const entry = revisions.chapters[regeneratedHash]
+    if (previous && entry && (previous.text !== entry.current.text || previous.configFp !== entry.current.configFp)) {
+      revisions = { ...revisions, chapters: { ...revisions.chapters, [regeneratedHash]: { ...entry, previous } } }
+      await revisionDeps.backend.save(ctx.bookKey, revisions).catch((e) => logger.warn('[regeneration] 本机保存被替换版本失败', e))
+    }
+  }
   const pushed = await pushRevisions(ctx.artifacts, revisions, { title: book.title, author: book.author }, ctx.now)
   if (pushed.book !== revisions) await revisionDeps.backend.save(ctx.bookKey, pushed.book).catch(() => {})
   const cloud: CloudState =
@@ -116,7 +127,7 @@ async function persist(
       : outcome.sidecar === 'saved' && pushed.result === 'saved'
         ? 'synced'
         : 'partial'
-  return { revisions: pushed.book, cloud, outcome }
+  return { revisions: pushed.book, cloud }
 }
 
 export async function regenerateChapterAction(ctx: ActionContext, resultId: string, rawInstruction?: string): Promise<ActionResult | null> {
@@ -126,7 +137,7 @@ export async function regenerateChapterAction(ctx: ActionContext, resultId: stri
   const instruction = normalizeInstruction(rawInstruction)
   const now = ctx.now ?? Date.now
   const result = await runChapterRegeneration({
-    chapters: [source],
+    chapters: [{ ...source, extractionDepth: current.extractionDepth }],
     instruction,
     force: !instruction,
     ai: ctx.ai,
@@ -146,7 +157,7 @@ export async function regenerateChapterAction(ctx: ActionContext, resultId: stri
   if (!ch?.processed) return { book: ctx.book, revisions: ctx.revisions, cloud: 'local', called: 1 - result.stats.cached }
   const provenance: ChapterProvenance = {
     model: ctx.settings.model,
-    promptFp: await summaryPromptFp({ ...ctx.settings, instruction }).catch(() => ''),
+    promptFp: await summaryPromptFp({ ...ctx.settings, instruction }, current.extractionDepth).catch(() => ''),
     at: now(),
     ...(instruction ? { instruction } : {}),
   }
@@ -158,24 +169,17 @@ export async function regenerateChapterAction(ctx: ActionContext, resultId: stri
   // 记下生成这一版的配置（不含指示）：整书重跑只在同一配置下采用它
   const configFp = await baseConfigFp(ctx.cacheCtx).catch(() => '')
   edited.excludeFromResume = !!instruction || !configFp || !!ctx.book.configFp && configFp !== ctx.book.configFp
+  const fp = depthFingerprint(current.extractionDepth)
   const next: ChapterVersion = {
     text: versionOfChapter(chapters.find((c) => c.id === resultId)!)!.text,
     provenance,
-    ...(configFp ? { configFp } : {}),
+    ...(fp ? { extractionDepth: current.extractionDepth, configFp: configFp + ':' + fp } : configFp ? { configFp } : {}),
   }
-  let revisions = recordVersion(ctx.revisions, ref.hash, current.title, next, versionOfChapter(current))
-  const saved = await persist(ctx, book, revisions, chapters.filter((c) => c.id === resultId))
-  revisions = saved.revisions
-  // 两台设备改同一章：云端被替换掉的那版若既不是本机的当前版也不是新版，说明是另一台设备写的——它才是「上一版」
-  if (saved.outcome?.status === 'saved') {
-    const replacedText = saved.outcome.replaced.get(0)
-    const entry = revisions.chapters[ref.hash]
-    if (replacedText && entry && replacedText !== next.text && replacedText !== versionOfChapter(current)?.text) {
-      revisions = { ...revisions, chapters: { ...revisions.chapters, [ref.hash]: { ...entry, previous: { text: replacedText, provenance: { model: '', promptFp: '', at: 0 } } } } }
-      await revisionDeps.backend.save(ctx.bookKey, revisions).catch(() => {})
-    }
-  }
-  return { book, revisions, cloud: saved.cloud, called: result.stats.cached ? 0 : 1 }
+  const revisions = recordVersion(ctx.revisions, ref.hash, current.title, next, versionOfChapter(current))
+  const complete = !result.stopReason && runComplete(book)
+  const saved = await persist(ctx, book, revisions, [edited], complete && (!current.processed || !!ctx.book.stopReason), ref.hash)
+  if (complete) await finishRun(book)
+  return { book, revisions: saved.revisions, cloud: saved.cloud, called: result.stats.cached ? 0 : 1 }
 }
 
 /** 回退到上一版：只换本机与云端的文本，不发任何模型请求 */
@@ -196,6 +200,7 @@ export async function rollbackChapterAction(ctx: ActionContext, resultId: string
   })
   const book: BookSummary = { ...ctx.book, chapters }
   const restoredChapter = chapters.find(c => c.id === resultId)!
+  restoredChapter.extractionDepth = restored.extractionDepth
   restoredChapter.excludeFromResume = true
   const saved = await persist(ctx, book, revisions, [restoredChapter])
   return { book, revisions: saved.revisions, cloud: saved.cloud, called: 0 }
@@ -203,6 +208,7 @@ export async function rollbackChapterAction(ctx: ActionContext, resultId: string
 
 /** 只补跑失败章：只把失败章送进章节阶段，按章合并，不清空、不跑书级步骤，不依赖本机缓存 */
 export async function retryFailedAction(ctx: ActionContext, expectedTotal?: number | null, includeUnprocessed = false): Promise<ActionResult | null> {
+  expectedTotal = ctx.book.selectedChapterIds?.length ?? expectedTotal
   const targets = findFailedTargets(ctx.book.chapters, ctx.sources, ctx.mappings, expectedTotal, includeUnprocessed)
   if (!targets.length) return null
   const selected = targets.map(t => t.source)
@@ -225,11 +231,12 @@ export async function retryFailedAction(ctx: ActionContext, expectedTotal?: numb
     freezeBookContext: true,
   })
   const at = (ctx.now ?? Date.now)()
-  const promptFp = await summaryPromptFp(ctx.settings).catch(() => '')
+  const { promptFp, depthPrompts } = await runPromptFingerprints(ctx.settings,
+    Object.fromEntries(selected.filter(c => c.extractionDepth).map(c => [c.id, c.extractionDepth!])))
   const retried = result.chapters.map((ch, i) => ({
     resultId: targets[i].resultId,
     sourceOrder: targets[i].sourceOrder,
-    chapter: ch.processed ? { ...ch, provenance: { model: ctx.settings.model, promptFp, at }, source: sourceRefOf(targets[i].source) } : ch,
+    chapter: ch.processed ? { ...ch, provenance: { model: ctx.settings.model, promptFp: ch.extractionDepth ? depthPrompts[ch.extractionDepth] ?? '' : promptFp, at }, source: sourceRefOf(targets[i].source) } : ch,
   }))
   const chapters = mergeRetried(ctx.book.chapters, retried, ctx.mappings, ctx.sources.map((s) => s.id))
   // 再次失败时显示这一轮的原因，保留结果章 id 与云端来源。
@@ -238,18 +245,12 @@ export async function retryFailedAction(ctx: ActionContext, expectedTotal?: numb
     const i = chapters.findIndex(c => c.id === resultId)
     if (i >= 0) chapters[i] = { ...chapters[i], failure: chapter.failure, summary: chapter.summary }
   }
-  const missing = missingBookStep(ctx.book)
-  const complete = !result.stopReason && !missing && chaptersComplete(chapters, expectedTotal ?? ctx.book.chapters.length)
-  // 先补失败章、再继续未处理章时，中间一轮也要保留书级步骤的入口。
-  const stopReason = result.stopReason ?? (missing ? ctx.book.stopReason : undefined)
-  const book: BookSummary = { ...ctx.book, chapters, stopReason }
+  const book: BookSummary = { ...ctx.book, chapters, stopReason: result.stopReason ?? ctx.book.stopReason }
+  const complete = !result.stopReason && runComplete(book, expectedTotal ?? ctx.book.chapters.length)
   const changed = chapters.filter((c) => retried.some((r) => r.chapter.processed && (r.resultId ? c.id === r.resultId : c.id === r.chapter.id)))
   const config = await baseConfigFp(ctx.cacheCtx).catch(() => '')
   for (const c of changed) c.excludeFromResume = !config || !!ctx.book.configFp && config !== ctx.book.configFp
   const saved = changed.length ? await persist(ctx, book, ctx.revisions, changed, complete) : { revisions: ctx.revisions, cloud: 'local' as CloudState }
-  if (complete && book.runRecordId) {
-    void clearRun(book.runRecordId).catch(() => {})
-    book.runRecordId = undefined
-  }
+  if (complete) await finishRun(book)
   return { book, revisions: saved.revisions, cloud: saved.cloud, called: targets.length - result.stats.cached }
 }

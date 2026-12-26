@@ -1,0 +1,22 @@
+/* 只折叠展示层。搜索、笔记及溯源仍然使用完整正文及原来的文本节点。 */
+[data-click-delegate="workspace-body"] [data-slot="card-content"]:has([data-reading-fold][aria-expanded="false"]) > .markdown-card-content > :is(:not(:first-child), :only-child) {
+  display: none;
+}
+
+.reading-focus-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding-block: 0.25rem;
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
+}
+
+.reading-controls button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+[data-reading-focus] [data-click-delegate="card-toolbar"] {
+  display: none;
+}

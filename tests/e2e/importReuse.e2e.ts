@@ -1,3 +1,4 @@
+import { verifiedDav } from './fixtures/verifiedDav'
 import { readFile } from 'node:fs/promises'
 import { expect, test as base, type Locator, type Page } from '@playwright/test'
 import { makeDocx } from '../fixtures/doc-import/make-docx'
@@ -15,6 +16,7 @@ const test = base.extend<{ cloud: boolean; site: { origin: string; ai: Awaited<R
     })
     const ai = await installAiStub(context)
     try {
+      if (cloud) await verifiedDav(page, davConfig.username, [davConfig.syncPath, davConfig.browsePath])
       await page.addInitScript(() => localStorage.setItem('juhua.study.auto', 'off'))
       await provide({ origin: server.origin, ai })
     } finally {
@@ -82,6 +84,26 @@ async function reopenResult(page: Page, title: string, site: { origin: string; a
 
 test.describe('本机 DAV 书库', () => {
   test.use({ cloud: true })
+
+  test('按目录验证写入的入口可键盘访问，打开设置不触发写入', async ({ page, site }) => {
+    const writes: string[] = []
+    page.on('request', r => {
+      if (r.url().includes('/api/dav') && ['PUT', 'DELETE', 'MKCOL'].includes(r.method())) writes.push(r.method())
+    })
+    await installImportDav(page, site.origin)
+    await login(page, site.origin)
+    await page.getByRole('button', { name: '检查 WebDAV 设置', exact: true }).press('Enter')
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('tab', { name: /WebDAV/ }).press('Enter')
+    for (const dir of ['/results', '/books']) {
+      const verify = dialog.getByRole('button', { name: '验证写入 ' + dir })
+      await expect(verify).toBeEnabled()
+      await verify.focus()
+      await expect(verify).toBeFocused()
+    }
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+    expect(writes).toEqual([])
+  })
 
   test('网页首次导入后中断，续跑自动下载原文，无需选择本地文件', async ({ page, site }) => {
     const dav = await installImportDav(page, site.origin)

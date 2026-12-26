@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { confirmAction } from '@/lib/confirmAction'
 import { canRetryBatchItem, useBatchQueueStore, type BatchSectionData } from '../../../stores/batchQueueStore'
+import { activeLease } from '../../../stores/batchQueueState'
 import { useConfigStore } from '../../../stores/configStore'
 import { batchProcessingEngine, assertBatchModeSupported } from '../../../services/batchProcessingEngine'
 import { checkPendingConfig, getBatchItemConfig } from '../batchQueueRunner'
@@ -58,7 +59,7 @@ export function useBatchQueueControls() {
       const saved = await flushSection('batch').catch(() => false)
       const current = store()
       const holdsLease = current.runner?.clientId === current.clientId && current.runner.startedAt === proposed?.startedAt
-      if (!saved || !holdsLease) {
+      if (!saved || !holdsLease || !activeLease(current.runner) || current.ledger.round !== state.ledger.round) {
         current.stopHeartbeat()
         if (holdsLease) {
           const confirmed = getSavedSection('batch') as BatchSectionData | undefined
@@ -163,8 +164,8 @@ export function useBatchQueueControls() {
     }
     batchProcessingEngine.stop()
     store().stopProcessing()
-    store().releaseRunner()
     if (clear) store().clearQueue()
+    store().releaseRunner()
     const key = clear ? 'batch.toast.cleared' : 'batch.toast.stopped'
     toast(t(key), { description: t(`${key}Desc`) })
   }

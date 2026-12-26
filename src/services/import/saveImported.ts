@@ -65,6 +65,8 @@ export function composeImportedMarkdown(markdown: string, meta: { author?: strin
 /* ---------- 留存 ---------- */
 
 export interface ImportSaveIO {
+  /** 单次选名内复用完整快照，分页、失败均返回 null。 */
+  listNames(dir: string): Promise<ReadonlySet<string> | null>
   /** 'unknown' 表示查不清（网络 / 权限），调用方不能把它当「不存在」 */
   exists(path: string): Promise<'exists' | 'missing' | 'unknown'>
   /** 不覆盖写入：目标已存在时返回 conflict */
@@ -79,13 +81,8 @@ export const importPath = (dir: string, stem: string) => `${dir.replace(/\/+$/, 
  */
 export const BOOK_EXTS = ['epub', 'pdf', 'txt', 'md', 'markdown'] as const
 
-/** 主干名在书目录里的占用情况：任一扩展名查不清就是 unknown（不能当「不存在」） */
-async function stemStatus(io: ImportSaveIO, dir: string, stem: string, exts: readonly string[]): Promise<'free' | 'taken' | 'unknown'> {
-  const base = dir.replace(/\/+$/, '')
-  const all = await Promise.all(exts.map((ext) => io.exists(`${base}/${stem}.${ext}`)))
-  if (all.includes('unknown')) return 'unknown'
-  return all.includes('exists') ? 'taken' : 'free'
-}
+const taken = (names: ReadonlySet<string>, stem: string, includeMd = true) =>
+  BOOK_EXTS.some(ext => (includeMd || ext !== 'md') && names.has(stem.toLowerCase() + '.' + ext))
 
 export type ImportTarget =
   /** 可以写：stem 是最终主干；renamed 表示因与别的书同主干而强制改了名 */
@@ -100,30 +97,25 @@ export type ImportTarget =
  * 只有同名 `.md` 时走原来的询问；任何一步查不清都返回 unknown。
  */
 export async function resolveImportTarget(io: ImportSaveIO, dir: string, stem: string, suffix: string): Promise<ImportTarget> {
-  const others = BOOK_EXTS.filter((e) => e !== 'md')
-  const clash = await stemStatus(io, dir, stem, others)
-  if (clash === 'unknown') return { kind: 'unknown' }
-  if (clash === 'free') {
-    const md = await io.exists(importPath(dir, stem))
-    if (md === 'unknown') return { kind: 'unknown' }
-    return md === 'exists' ? { kind: 'md-exists', stem } : { kind: 'ok', stem, renamed: false }
+  const names = await io.listNames(dir)
+  if (!names) return { kind: 'unknown' }
+  if (!taken(names, stem, false)) {
+    return taken(names, stem) ? { kind: 'md-exists', stem } : { kind: 'ok', stem, renamed: false }
   }
   const renamed = `${stem}${suffix}`
-  for (let n = 1; n <= 20; n++) {
+  for (let n = 1; n <= names.size + 1; n++) {
     const candidate = n === 1 ? renamed : `${renamed} (${n})`
-    const s = await stemStatus(io, dir, candidate, BOOK_EXTS)
-    if (s === 'unknown') return { kind: 'unknown' }
-    if (s === 'free') return { kind: 'ok', stem: candidate, renamed: true }
+    if (!taken(names, candidate)) return { kind: 'ok', stem: candidate, renamed: true }
   }
   return { kind: 'unknown' }
 }
 
-/** `标题 (2).md`、`标题 (3).md`……找第一个各扩展名都没被占用的；查不清或 20 次都占用时返回 null */
+/** 在本次快照中找第一个各扩展名都没被占用的后缀。 */
 export async function alternatePath(io: ImportSaveIO, dir: string, stem: string): Promise<string | null> {
-  for (let n = 2; n <= 20; n++) {
-    const s = await stemStatus(io, dir, `${stem} (${n})`, BOOK_EXTS)
-    if (s === 'free') return importPath(dir, `${stem} (${n})`)
-    if (s === 'unknown') return null
+  const names = await io.listNames(dir)
+  if (!names) return null
+  for (let n = 2; n <= names.size + 2; n++) {
+    if (!taken(names, `${stem} (${n})`)) return importPath(dir, `${stem} (${n})`)
   }
   return null
 }
@@ -132,6 +124,9 @@ export type SaveOutcome = { kind: 'saved'; path: string } | { kind: 'conflict'; 
 
 /** 写入导入物；不覆盖（If-None-Match: *），冲突交给界面询问 */
 export async function saveImported(io: ImportSaveIO, path: string, markdown: string): Promise<SaveOutcome> {
+  const status = await io.exists(path)
+  if (status === 'unknown') return { kind: 'failed', error: '无法核对目标文件' }
+  if (status === 'exists') return { kind: 'conflict', path }
   const bytes = new TextEncoder().encode(markdown)
   const r = await io.create(path, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
   if (r === 'ok') return { kind: 'saved', path }

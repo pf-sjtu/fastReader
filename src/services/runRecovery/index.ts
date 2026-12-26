@@ -4,7 +4,7 @@ import type { RunConfig } from '../runConfig'
 import { createRunBudget, type RunLimit } from '../runBudget'
 import { createRunRecord, type RunRecord } from './record'
 import { canRecoverRun, withRunLock } from './lock'
-import { clearRun, saveNewRun } from './store'
+import { finishRun, saveNewRun } from './store'
 import { recoveryConfigDigest, type RecoverySource, type ResumeBookInput } from './execution'
 
 export { recoveryConfigDigest }
@@ -33,7 +33,7 @@ export async function withSingleRun(s: Session, execute: (record?: RunRecord) =>
     try {
       return await execute(s.resume.record)
     } finally {
-      if (s.signal.aborted) await clearRun(s.resume.record.id)
+      if (s.signal.aborted) await finishRun(s.resume.record.id)
     }
   }
   const unavailable = '无法保存任务记录。请检查本机存储或取消上限后继续。'
@@ -45,14 +45,14 @@ export async function withSingleRun(s: Session, execute: (record?: RunRecord) =>
   try {
     record = await createRunRecord({
       ...s.source, file: s.file, title: s.title, chapters: s.chapters, selectedIds: s.selectedIds,
-      mode: s.config.processingOptions.processingMode, extra: s.config.customPrompt ?? '',
+      mode: s.config.processingOptions.processingMode, extra: s.config.customPrompt ?? '', depths: s.config.depths,
       purpose: s.config.readingPurpose, config: await recoveryConfigDigest(s.config),
       budget: s.limit ? createRunBudget(s.limit).snapshot() : null,
     })
     if (s.startedAt !== undefined) record.startedAt = s.startedAt
   } catch {
     if (s.limit) throw new Error(unavailable)
-    toast.warning('未能保存任务记录，刷新后无法恢复。')
+    toast.warning('未能保存任务记录，刷新后无法恢复，重新处理未完成的分段可能再次计费。')
     return execute()
   }
   if (s.signal.aborted) return
@@ -63,15 +63,15 @@ export async function withSingleRun(s: Session, execute: (record?: RunRecord) =>
       saved = await saveNewRun(record)
     } catch {
       if (s.limit) throw new Error(unavailable)
-      toast.warning('未能保存任务记录，刷新后无法恢复。')
+      toast.warning('未能保存任务记录，刷新后无法恢复，重新处理未完成的分段可能再次计费。')
       if (!s.signal.aborted) await execute()
       return
     }
-    if (!saved) toast.warning('已有更新的处理任务，本轮照常运行但刷新后无法恢复。')
+    if (!saved) toast.warning('已有更新的处理任务，本轮照常运行但刷新后无法恢复，重新处理未完成的分段可能再次计费。')
     try {
       if (!s.signal.aborted) await execute(saved ? record : undefined)
     } finally {
-      if (saved && s.signal.aborted) await clearRun(record.id)
+      if (saved && s.signal.aborted) await finishRun(record.id)
     }
   })
 }

@@ -26,6 +26,7 @@ vi.mock('webdav', () => ({ createClient: h.createClient }))
 
 import { WebDAVService, classifyExistsStatus, describeConnectionError } from '../src/services/webdavService'
 import { resetConfirmedDirs } from '../src/services/webdav/transfer'
+import { webdavTargetKey } from '../src/services/webdavProxyUtils'
 import { defaultWebDAVConfig } from '../src/stores/webdav'
 import {
   describeProxyError,
@@ -54,6 +55,7 @@ async function ready() {
 }
 
 beforeEach(() => {
+  localStorage.setItem('juhua-dav-capability:' + webdavTargetKey(cfg), JSON.stringify({ create: 'verified', replace: 'verified' }))
   resetConfirmedDirs() // 目录确认缓存是模块级的：用例间必须隔离
   vi.stubGlobal('fetch', fetchMock)
   fetchMock.mockReset()
@@ -167,9 +169,10 @@ describe('下载/上传遇到代理错误', () => {
     const svc = await ready()
     fetchMock.mockResolvedValueOnce(new Response('', { status: 207 })) // /fastReader 已存在
     fetchMock.mockResolvedValueOnce(new Response('', { status: 404 })) // /fastReader/sub 缺失 → MKCOL
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 201 }))
     fetchMock.mockResolvedValueOnce(proxyRes(413)) // PUT
-    const r = await svc.putFileContents('/fastReader/sub/a.md', 'x')
-    expect(h.client.createDirectory).toHaveBeenCalledTimes(1)
+    const r = await svc.putFileContents('/fastReader/sub/a.md', 'x', false)
+    expect(fetchMock.mock.calls[2][1].method).toBe('MKCOL')
     expect(r.error).toBe('上传文件失败: 代理拒绝：请求体过大')
 
     // 413 是业务拒绝，不清「已确认目录」缓存：第二个文件不再探测，直接 PUT
@@ -179,18 +182,25 @@ describe('下载/上传遇到代理错误', () => {
     expect(init.headers['If-None-Match']).toBe('*')
   })
 
+  it('PUT 上游 428 保留状态供条件写入降级处理', async () => {
+    const svc = await ready()
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 207 }))
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 428 }))
+    expect(await svc.putFileContents('/fastReader/a.md', 'x', true, '"a"')).toMatchObject({ success: false, status: 428 })
+  })
+
   it('PUT 上游 507 带响应体；fetch 抛错被捕获', async () => {
     const svc = await ready()
     fetchMock.mockResolvedValueOnce(new Response('', { status: 207 }))
     fetchMock.mockResolvedValueOnce(new Response('full', { status: 507 }))
-    expect((await svc.putFileContents('/fastReader/a.md', 'x')).error).toContain('507')
+    expect((await svc.putFileContents('/fastReader/a.md', 'x', true, '"a"')).error).toContain('507')
     fetchMock.mockRejectedValueOnce(new Error('offline'))
-    expect((await svc.putFileContents('/a.md', 'x')).error).toContain('offline')
+    expect((await svc.putFileContents('/fastReader/a.md', 'x', false)).error).toContain('offline')
   })
 })
 
 describe('库直连路径（非浏览器代理模式）', () => {
-  it('getFileContents / putFileContents / exists 走 webdav 库', async () => {
+  it('直连库可读，无法核对目标时拒绝写入', async () => {
     const svc = await ready()
     const proto = WebDAVService.prototype as unknown as { isBrowserProxyMode(): boolean }
     const spy = vi.spyOn(proto, 'isBrowserProxyMode').mockReturnValue(false)
@@ -201,10 +211,8 @@ describe('库直连路径（非浏览器代理模式）', () => {
       h.client.getFileContents.mockRejectedValueOnce(new Error('Invalid response: 404'))
       expect((await svc.getFileContents('/a.md')).success).toBe(false)
 
-      h.client.stat.mockRejectedValueOnce(Object.assign(new Error('nf'), { status: 404 }))
-      expect((await svc.putFileContents('/fastReader/sub/a.md', 'x')).success).toBe(true)
-      expect(h.client.createDirectory).toHaveBeenCalledTimes(1)
-      expect(h.client.putFileContents).toHaveBeenCalledTimes(1)
+      expect((await svc.putFileContents('/fastReader/sub/a.md', 'x', false)).success).toBe(false)
+      expect(h.client.putFileContents).not.toHaveBeenCalled()
 
       h.client.stat.mockResolvedValueOnce({})
       expect(await svc.existsStatus('/x')).toBe('exists')

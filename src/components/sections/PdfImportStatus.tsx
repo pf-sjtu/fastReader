@@ -35,7 +35,7 @@ export function PdfImportStatus({ state, chinese, ocrEntry }: { state: PdfImport
 
   return (
     <div className="space-y-1 text-sm">
-      <p role="status">{title}{progress && (chinese
+      <p><span role="status">{title}</span>{progress && (chinese
         ? ` · 已尝试 ${progress.attemptedPages}/${progress.totalPages} 页`
         : ` · ${progress.attemptedPages}/${progress.totalPages} pages attempted`)}</p>
       <p className="t-note text-muted-foreground">{chinese ? `耗时 ${elapsed} 秒` : `Elapsed ${elapsed}s`}</p>

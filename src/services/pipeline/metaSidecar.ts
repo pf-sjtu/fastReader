@@ -5,6 +5,7 @@
  * 从云端 / 历史加载的书会丢失规范实体名，正文标注退回只认图表里的名字。
  * 纯函数，不依赖 WebDAV / React；读写在 cloudCacheService。
  */
+import { isCustomDepth, type ExtractionDepth } from '../extractionDepth'
 import { coerceMeta, type ChapterMeta } from '@/services/prompts/chapterMeta'
 import { chapterHash } from '@/services/source/chapterHash'
 import { titlesCompatible } from '@/services/source/chapterMatch'
@@ -27,6 +28,7 @@ export interface MetaSidecarEntry {
   source?: SourceRef
   /** 逐章来源（同样是向后兼容的可选字段，版本号不变） */
   provenance?: ChapterProvenance
+  extractionDepth?: ExtractionDepth
 }
 
 export interface MetaSidecar {
@@ -40,7 +42,7 @@ export interface MetaSidecar {
 }
 
 type SidecarChapter = Pick<Chapter, 'title'> &
-  Partial<Pick<Chapter, 'id' | 'meta' | 'content' | 'processed' | 'summary' | 'provenance'>> & { source?: SourceRef }
+  Partial<Pick<Chapter, 'id' | 'meta' | 'content' | 'processed' | 'summary' | 'provenance' | 'extractionDepth'>> & { source?: SourceRef }
 
 /**
  * 刚处理完的章 id 是原文章 id（`chapter-N`）且带正文，按内容算 source；
@@ -60,12 +62,13 @@ export function buildMetaSidecar(chapters: ReadonlyArray<SidecarChapter>, steps?
   const written = chapters.filter((c) => writtenChapter(c.summary))
   const entries = written.flatMap((c, index): MetaSidecarEntry[] => {
     const source = sourceOf(c)
-    if (!c.meta && !source && !c.provenance) return []
+    if (!c.meta && !source && !c.provenance && !isCustomDepth(c.extractionDepth)) return []
     return [{
       index,
       title: c.title,
       ...(c.meta ? { meta: c.meta } : {}),
       ...(source ? { source } : {}),
+      ...(isCustomDepth(c.extractionDepth) ? { extractionDepth: c.extractionDepth } : {}),
       ...(c.provenance ? { provenance: c.provenance } : {}),
     }]
   })
@@ -104,12 +107,14 @@ export function parseMetaSidecar(text: string | null | undefined): MetaSidecar |
       const meta = coerceMeta(c?.meta) ?? undefined
       const source = coerceSource((c as { source?: unknown } | null)?.source)
       const provenance = coerceProvenance((c as { provenance?: unknown } | null)?.provenance)
-      return (meta || source || provenance) && Number.isInteger(c.index) && c.index >= 0
+      const depth = isCustomDepth(c?.extractionDepth) ? c.extractionDepth : undefined
+      return (meta || source || provenance || depth) && Number.isInteger(c.index) && c.index >= 0
         ? [{
             index: c.index,
             title: typeof c.title === 'string' ? c.title : '',
             ...(meta ? { meta } : {}),
             ...(source ? { source } : {}),
+            ...(depth ? { extractionDepth: depth } : {}),
             ...(provenance ? { provenance } : {}),
           }]
         : []
@@ -134,7 +139,7 @@ export function parseMetaSidecar(text: string | null | undefined): MetaSidecar |
 export function applyMetaSidecar<T extends Pick<Chapter, 'title' | 'meta'>>(
   chapters: readonly T[],
   sidecar: MetaSidecar | null
-): Array<T & { source?: SourceRef; provenance?: ChapterProvenance }> {
+): Array<T & { source?: SourceRef; provenance?: ChapterProvenance; extractionDepth?: ExtractionDepth }> {
   if (!sidecar) return [...chapters]
   const sameShape = sidecar.count === chapters.length
   const byIndex = new Map(sidecar.chapters.map((c) => [c.index, c]))
@@ -144,6 +149,7 @@ export function applyMetaSidecar<T extends Pick<Chapter, 'title' | 'meta'>>(
     if (!sameShape && !titlesCompatible(hit.title, ch.title)) return ch
     const withMeta = hit.meta && !ch.meta ? { ...ch, meta: hit.meta } : ch
     const withSource = hit.source ? { ...withMeta, source: hit.source } : withMeta
-    return hit.provenance ? { ...withSource, provenance: hit.provenance } : withSource
+    const withDepth = hit.extractionDepth ? { ...withSource, extractionDepth: hit.extractionDepth } : withSource
+    return hit.provenance ? { ...withDepth, provenance: hit.provenance } : withDepth
   })
 }

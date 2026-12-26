@@ -4,6 +4,7 @@
  */
 
 import { DispatchStopped, fatalReason, type RunControl } from '../failure/run'
+import { providerWait, reportedUsage } from '../processingFeedback'
 import { estimateRequest } from '../runEstimate'
 import { failureFrom, httpEvidence } from '../failure/classify'
 import { rejectsImageInput } from '../ocr/visionError'
@@ -27,6 +28,7 @@ import {
   classifyError,
   DEFAULT_RETRY_BASE_MS,
   getServerRetryAfterMs,
+  getProviderCooldownRemaining,
   parseRetryAfterBody,
   parseRetryAfterHeader,
   RETRY_MAX_DELAY_MS,
@@ -72,17 +74,11 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
     this.onUsage = options?.onUsage
   }
 
-  /**
-   * 子类实现的具体生成逻辑
-   */
   protected abstract doGenerateContent(
     request: GenerateContentRequest,
     opts?: AICallOptions
   ): Promise<AIGenerateResult>
 
-  /**
-   * 生成内容（带重试逻辑）
-   */
   async generateContent(request: GenerateContentRequest, opts?: AICallOptions): Promise<AIGenerateResult> {
     let attempt = 0
     const result = await this.executeWithRetry(
@@ -115,9 +111,6 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
     return result
   }
 
-  /**
-   * 测试连接（默认实现，子类可覆盖）
-   */
   async testConnection(): Promise<{ success: boolean; error?: string }> {
     try {
       const response = await this.generateContent({
@@ -156,16 +149,19 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
     const maxAttempts = Math.max(1, this.options.maxRetries)
 
     const waitSignal = control && signal ? AbortSignal.any([signal, control.signal]) : control?.signal ?? signal
-    const wait = async (promise: Promise<void>) => {
+    const wait = async (promise: Promise<void>, done?: () => void) => {
       try { await promise } catch (error) {
         throwIfAborted(signal)
         control?.check()
         throw error
+      } finally {
+        done?.()
       }
     }
     for (let attempt = 1; ; attempt++) {
       // 其他并发请求刚收到 429：冷却结束前不发出
-      await wait(waitProviderCooldown(this.cooldownKey, waitSignal))
+      const cooldown = getProviderCooldownRemaining(this.cooldownKey)
+      await wait(waitProviderCooldown(this.cooldownKey, waitSignal), providerWait(control, 'rate', cooldown))
       control?.check()
       throwIfAborted(signal)
 
@@ -211,7 +207,7 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
             message
           )
         }
-        await wait(abortableSleep(delay, waitSignal))
+        await wait(abortableSleep(delay, waitSignal), providerWait(control, kind === 'rateLimit' ? 'rate' : 'retry', delay))
       }
     }
   }
@@ -304,6 +300,7 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
       sent = true
     }
     try {
+      if (opts?.beforeSegmentSend) await opts.beforeSegmentSend()
       if (this.type === 'ollama') beforeFetch() // 直连覆盖了代理包装器
       return await this.fetchWithProxy(url, options, beforeFetch)
     } catch (error) {
@@ -334,6 +331,7 @@ export abstract class BaseAIProvider implements CancellableAIProvider {
     if (opts?.reservation) opts.reservation.usage = report
     this.recordTokenUsage(report.total)
     this.onUsage?.(report)
+    reportedUsage(opts?.control, report.total)
   }
 
   /** 上游接口地址（服务商 baseUrl）。子类可覆盖默认值。 */

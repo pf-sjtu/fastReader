@@ -24,9 +24,11 @@ afterEach(async () => {
 it('导图目录与文件使用同一目标，首个 PUT 返回代理 409 后停止', async () => {
   const put = vi.fn().mockResolvedValue({ success: false, status: 409 })
   const host = { getConfig: () => config, isInitialized: () => true, putFileContents: put,
+    getFileContents: vi.fn(async () => ({ success: false, status: 404 })),
     exists: vi.fn(async () => ({ success: true, data: true })) } as unknown as DavSyncHost
   const r = await syncFiles(host, files, undefined, target)
   expect(put).toHaveBeenCalledOnce()
+  expect(put.mock.calls[0][2]).toBe(false)
   expect(put.mock.calls[0][4]).toBe(await webdavTargetToken(target))
   expect(r.status).toBe(409)
   expect(host.exists).not.toHaveBeenCalled()

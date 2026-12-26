@@ -120,7 +120,8 @@ beforeEach(() => {
   studyDeps.now = () => ++clock
   studyDeps.createAI = () => ({}) as never
   useStudyStore.setState({
-    auto: true,
+    auto: false,
+    autoChosen: false,
     bookKey: null,
     data: emptyStudyData(),
     chat: [],
@@ -364,7 +365,10 @@ it('旧指纹后台任务重试时，保留云端较新的速读和自测', () =
   expect(merged).toMatchObject({ kit: newerKit, kitFp: 'new', quiz, answers: remote.answers })
 })
 
-describe('autoGenerate：过时的速读 / 自测视同没有', () => {
+describe('autoGenerate：明确授权后补齐过时的速读 / 自测', () => {
+  beforeEach(() => useStudyStore.getState().setAuto(true))
+  afterEach(() => localStorage.removeItem('juhua.study.auto'))
+
   it('云端那份是按旧总结生成的：自动用当前总结重做一次', async () => {
     const key = studyKeyOf(mkBook())
     seedRemote({ kit, quiz: null, answers: {}, kitFp: 'study:old', updatedAt: 500 }, 'study:old', 500)
@@ -382,7 +386,7 @@ describe('autoGenerate：过时的速读 / 自测视同没有', () => {
     expect(useStudyStore.getState().stale).toBe(false)
   })
 
-  it('两份都过时：重做完第一份之后，第二份仍要重做（不能在循环里二次判新鲜）', async () => {
+  it('两份都过时：速读待上传时仍要补齐旧自测', async () => {
     const key = studyKeyOf(mkBook())
     mem.set(key, { kit, quiz, answers: {}, kitFp: 'study:old', quizFp: 'study:old', updatedAt: 500 })
     const generateStudyKit = vi.fn(async () => kit)

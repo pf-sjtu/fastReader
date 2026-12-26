@@ -6,7 +6,8 @@ import { useConfigStore } from '@/stores/configStore'
 import { commitSummary, sendParts, type Outcome } from './commit'
 import { fixedIO, mdPath, refreshTarget, targetKey, type Start, type WritebackIO } from './io'
 import { clearPending, fetchPending, keepPending, isVolatile, type Pending } from './pending'
-import type { Packet } from './parts'
+import { kinds, type Packet } from './parts'
+import { checkCoverage } from './coverage'
 import { ask, type Choice } from './decision'
 import { parseMetadataFromContent } from '../metadataHeader'
 import { writeLocal } from '../regeneration/cloudWriteback'
@@ -31,8 +32,14 @@ async function retain(job: Pending, report?: SummaryReport) {
 /** 每次确认只授权刚刚读到的那一版，确认后服务端又变了就重新展示。 */
 export async function upload(job: Pending, start: Start, prompt?: Prompt, confirmExisting = false, moved = false, report?: SummaryReport): Promise<Outcome> {
   const { io, path } = start
-  const p = job.packet!
-  let base = start.base
+  const original = job
+  const p = { ...job.packet!, data: { ...job.packet!.data } }
+  job = { ...job, packet: p }
+  const unchanged = () => original.target === job.target && original.path === path && start.path === path &&
+    (!io.target || job.target === io.target) && original.packet?.md === p.md &&
+    kinds.every(kind => original.packet?.data[kind] === p.data[kind])
+  if (!unchanged()) return 'conflict'
+  let base = { ...start.base }
   let conflicted = false
   const source = parseMetadataFromContent(p.md)?.source
   if (job.committed) return finish(job, await sendParts(io, path, p, report))
@@ -43,20 +50,28 @@ export async function upload(job: Pending, start: Start, prompt?: Prompt, confir
       compareSource({ fileName: job.name, source }, saved) !== 'same'
     if (checkSource) {
       if (job.batch || !prompt || !await confirmSource(job.name, saved, prompt)) return 'conflict'
-    } else if (confirmExisting && base.status === 'ok') {
-      if (!conflicted && base.text === p.md) {
+    }
+    if (base.status === 'ok') {
+      if (confirmExisting && !p.incomplete && !conflicted && base.text === p.md && !checkSource) {
         await retain({ ...job, committed: true }, report)
         return finish(job, await sendParts(io, path, p, report))
       }
-      const detail = [path, saved?.processedAt, saved?.model, base.etag].filter(Boolean).join(' · ')
-      if (!await prompt?.({ kind: 'conflict', name: job.name, detail })) return 'conflict'
+      const diff = await checkCoverage(io, path, base.text, p)
+      if (diff.status !== 'ok') return diff.status
+      if (diff.warning) {
+        if (job.batch || !await prompt?.({ kind: 'downgrade', name: job.name, detail: path + '\n' + diff.warning })) return 'conflict'
+      } else if (confirmExisting && !checkSource) {
+        const detail = [path, saved?.processedAt, saved?.model, base.etag].filter(Boolean).join(' · ')
+        if (!await prompt?.({ kind: 'conflict', name: job.name, detail })) return 'conflict'
+      }
     }
+    if (!unchanged()) return 'conflict'
     // 用户确认同名覆盖以后、首次 PUT 以前再持久化新目录。拒绝时保留原记录。
     if (moved && !conflicted) await retain(job, report)
     const result = await commitSummary(io, path, p, base, () => keepPending({ ...job, committed: true }), report)
     if (result !== 'conflict' || !prompt) return finish(job, result)
     conflicted = true
-    base = await io.read(path)
+    base = { ...await io.read(path) }
     if (base.status === 'missing' && !await prompt({ kind: 'conflict', name: job.name })) return 'conflict'
     confirmExisting = true
   }
@@ -67,7 +82,7 @@ async function finish(job: Pending, r: Outcome) {
   return r
 }
 
-export async function saveWhole(start: Start, name: string, packet: Packet, options: { manual?: boolean; report?: SummaryReport; destination?: Destination; batch?: Pending['batch']; id?: string } = {}): Promise<Outcome> {
+export async function saveWhole(start: Start, name: string, packet: Packet, options: { manual?: boolean; background?: boolean; report?: SummaryReport; destination?: Destination; batch?: Pending['batch']; id?: string } = {}): Promise<Outcome> {
   const job: Pending = { name, id: options.id ?? crypto.randomUUID(), target: start.io.target!, path: start.path, packet, batch: options.batch }
   startReport(options.report, undefined, packet)
   await retain(job, options.report)
@@ -80,21 +95,22 @@ export async function saveWhole(start: Start, name: string, packet: Packet, opti
     }
     return accepted
   }
-  const r = await upload(job, start, options.id ? undefined : firstUpload, options.manual, false, options.report)
-  if (r === 'changed' && !options.id) return retryUpload(job, true, start.io, firstUpload, options.destination, options.report)
+  const prompt = options.id || options.batch || options.background ? undefined : firstUpload
+  const r = await upload(job, start, prompt, options.manual, false, options.report)
+  if (r === 'changed' && prompt) return retryUpload(job, true, start.io, prompt, options.destination, options.report)
   options.destination?.(start.io, start.path)
   return r
 }
 
 /** 显式重传才允许切换目录。换目标后必须读取新路径，旧目录的 ETag 不能复用。 */
-export async function retryUpload(job: Pending, changed = false, io: WritebackIO = fixedIO(), prompt: Prompt = ask, destination?: Destination, report?: SummaryReport): Promise<Outcome> {
+export async function retryUpload(job: Pending, changed = false, io: WritebackIO = fixedIO(undefined, true), prompt: Prompt = ask, destination?: Destination, report?: SummaryReport): Promise<Outcome> {
   let newCopy = false
   if (changed || job.target !== (io.target ?? targetKey())) {
     // 提交回调可能已写入 committed，调用者还握着提交前的对象。
     const latest = await fetchPending(job.id)
     if (latest?.committed && latest.target === job.target) job = latest
     if (!await prompt({ kind: 'changed', name: job.name })) return 'changed'
-    io = await refreshTarget(job.target)
+    io = await refreshTarget(job.target, true)
     if (!io.target || io.target === job.target) return 'changed'
     changed = true
     if (job.local) {

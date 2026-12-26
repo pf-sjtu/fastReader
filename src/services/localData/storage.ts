@@ -2,11 +2,14 @@ import { clear, createStore, type UseStore } from 'idb-keyval'
 
 // 混合库按保护要求最高的内容登记（study 还含手写答案）。
 export const databases = {
+  'juhua-arguments': ['results', 'paid'],
+  'juhua-quality-review': ['ignored', 'personal'],
   'juhua-notes': ['books', 'personal'],
   'juhua-study': ['books', 'personal'],
   'juhua-review': ['books', 'personal'],
   'juhua-artifact-outbox': ['pending', 'personal'],
   'juhua-pending-uploads': ['results', 'personal'],
+  // current 为任务与预算，数组键为已付费的分段断点。同事务清理，不进备份或空间自动回收。
   'juhua-run': ['runs', 'personal'],
   'juhua-extraction': ['marks', 'paid'],
   'fastReader-cache': ['entries', 'paid'],

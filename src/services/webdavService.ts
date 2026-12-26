@@ -5,7 +5,10 @@ import { createDavClient, probeDavConnection } from './webdav/connection'
 import { logger } from '../lib/logger'
 import { existsDetail } from './webdav/exists'
 import { getDirectoryContents, filterSupportedFiles, getStat } from './webdav/browse'
-import { getFileContents, putFileContents } from './webdav/transfer'
+import { getFileContents } from './webdav/transfer'
+import { guardedPut, type DavWriteOptions } from './webdav/writePolicy'
+import { probeCapabilities } from './webdav/capabilities'
+import { completeList } from './webdav/completeList'
 import { bindWebDAVServiceToStore } from './webdav/bind'
 import { ensureSyncDirectory, syncFiles, downloadFileAsFile } from './webdav/sync'
 import type { ProgressOptions } from './webdav/progress'
@@ -191,6 +194,14 @@ export class WebDAVService {
     return this.runExclusive(() => probeDavConnection(this.ctx()))
   }
 
+  testWriteCapabilities(target: string, directory: string) {
+    return this.runExclusive(() => probeCapabilities(this.ctx(), target, directory))
+  }
+
+  listNames(directory: string, token: string) {
+    return completeList(this.ctx(), directory, token)
+  }
+
   /**
    * 获取目录内容
    * @param path 目录路径
@@ -238,9 +249,10 @@ export class WebDAVService {
     overwrite: boolean = true,
     ifMatch?: string,
     target?: string,
+    options?: DavWriteOptions,
   ): Promise<WebDAVOperationResult<boolean>> {
     if (!this.config && !this.client) return { success: false, error: NOT_INITIALIZED }
-    return putFileContents(this.ctx(), filePath, data, overwrite, ifMatch, target)
+    return guardedPut(this.ctx(), filePath, data, overwrite, ifMatch, target, options)
   }
 
   /** 上传文件（putFileContents的别名方法） */
@@ -315,9 +327,10 @@ export class WebDAVService {
   async syncFiles(
     localFiles: Array<{ name: string, content: string | ArrayBuffer, path: string }>,
     onProgress?: UploadProgressCallback,
-    target?: string
+    target?: string,
+    interactive = false,
   ): Promise<WebDAVOperationResult<boolean>> {
-    return syncFiles(this, localFiles, onProgress, target)
+    return syncFiles(this, localFiles, onProgress, target, interactive)
   }
 
   /** 下载文件并转换为File对象（fileName 可选，用于避免特殊字符问题） */

@@ -1,0 +1,17 @@
+[
+  {"id":"同义改写","rule":"duplicate","summary":"清晨出发是为了赶在正午之前抵达。\n\n他们为了在中午前赶到，一早便动身。","source":"清晨出发。","expect":"clear"},
+  {"id":"整段重复","rule":"duplicate","summary":"库房中的铜器会因潮湿而加快生锈。\n\n库房中的铜器会因潮湿而加快生锈。","source":"铜器生锈。","expect":"review"},
+  {"id":"百分比","rule":"number","summary":"本月利润上升了３０％。","source":"前一个月波动很大。\n本月利润上升了三成。","expect":"clear","block":1},
+  {"id":"数值不同","rule":"number","summary":"这个村镇有常住人口150人。","source":"这个村镇有常住人口120人。","expect":"review","block":0},
+  {"id":"单位换算","rule":"number","summary":"该隧道长1500米。","source":"该隧道长1.5公里。","expect":"unavailable"},
+  {"id":"引文命中","rule":"quote","summary":"> “第一场霜降之后，村民才开始摘柿子。”","source":"村庄坐落在海边。\n第一场霜降之后，村民才开始摘柿子。","expect":"clear","block":1},
+  {"id":"引文未找到","rule":"quote","summary":"> 清晨的码头已经挤满了商贩。","source":"林中一片静谧。","expect":"review"},
+  {"id":"跨语言引文","rule":"quote","summary":"> 种子落进了潮湿的土壤。","source":"The seed fell on damp soil.","expect":"unavailable"},
+  {"id":"无原文章","rule":"number","summary":"当天的参观者有112人。","source":null,"expect":"unavailable"},
+  {"id":"标题人工复核","rule":"title","title":"第一章 深海发光生物","summary":"这些生活在海底的鱼有自身的光源。","source":"深海发光生物。","expect":"review"},
+  {"id":"标题已出现","rule":"title","title":"第二章 驯化的历史","summary":"驯化的历史非常漫长。","source":"驯化的历史。","expect":"clear"},
+  {"id":"旁路破损","rule":"meta","summary":"正文。\n<!--juhua:meta-->\n{bad}","source":"正文。","expect":"error"},
+  {"id":"完整旁路","rule":"meta","summary":"正文。\n<!--juhua:meta-->\n{\"oneLine\":\"主张\",\"takeaways\":[\"要点\"],\"entities\":[],\"terms\":[]}","source":"正文。","expect":"clear"},
+  {"id":"只有译名","rule":"entity","summary":"亚瑟走进了森林。","source":"Arthur entered the forest.","name":"亚瑟","expect":"unavailable"},
+  {"id":"可靠别名","rule":"entity","summary":"约翰带着行李。","source":"John carried his luggage.","name":"约翰","alias":"John","expect":"clear"}
+]

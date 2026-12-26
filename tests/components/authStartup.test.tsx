@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '@/i18n'
 import { AuthGate } from '@/components/auth/AuthGate'
-import { sharedApi } from '@/services/shared/api'
+import { act } from 'react'
+import { SESSION_EXPIRED_EVENT, sharedApi } from '@/services/shared/api'
 import { mount, waitFor, type Mounted } from '../uiTestUtils'
 
 let view: Mounted | undefined
@@ -47,6 +48,27 @@ describe('认证后的共享状态启动', () => {
       enabled: true,
       serverUrl: 'https://example.com/books',
     })
+  })
+
+  it('会话失效后停止焦点刷新，重新登录只安装一次刷新', async () => {
+    vi.spyOn(sharedApi, 'me').mockResolvedValue(true)
+    vi.spyOn(sharedApi, 'login').mockResolvedValue()
+    const load = vi.spyOn(sharedApi, 'getState').mockResolvedValue({ initialized: true, sections: {}, missing: [] })
+    view = mount(<AuthGate><div data-app-ready /></AuthGate>)
+    const ready = () => waitFor(() => expect(view?.container.querySelector('[data-app-ready]')).toBeTruthy(), startupTimeout)
+    const focus = () => act(async () => { window.dispatchEvent(new Event('focus')) })
+    await ready()
+    await focus()
+    expect(load).toHaveBeenCalledTimes(2)
+    act(() => { window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT)) })
+    await focus()
+    expect(load).toHaveBeenCalledTimes(2)
+    const form = view.container.querySelector('form')!
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    await ready()
+    expect(load).toHaveBeenCalledTimes(3)
+    await focus()
+    expect(load).toHaveBeenCalledTimes(4)
   })
 
   it('服务器没有共享状态时进入初始化向导', async () => {

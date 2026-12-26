@@ -35,6 +35,7 @@ const LocalDataWarning = lazy(() =>
 const RunRecoveryEntry = lazy(() =>
   import('@/components/runRecovery/RunRecoveryEntry').then(m => ({ default: m.RunRecoveryEntry }))
 )
+const ReviewTools = lazy(() => import('./components/workspace/ReviewTools'))
 const ReaderWorkspace = lazy(() =>
   import('@/components/workspace/ReaderWorkspace').then((m) => ({ default: m.ReaderWorkspace }))
 )
@@ -132,6 +133,7 @@ function App() {
   )
   const workspaceTopStatus = (
     <StatusProgress
+      onOpenChapter={book.handleChapterSummaryNavigation}
       processingStartedAt={book.processingStartedAt}
       currentView={statusBarProps.currentView}
       processing={processing}
@@ -273,6 +275,17 @@ function App() {
                   }
                   topNav={workspaceTopNav}
                   topStatus={workspaceTopStatus}
+                  workspaceTools={
+                    <Suspense fallback={null}>
+                      <ReviewTools bookSummary={bookSummary} trace={traceSource} processing={processing}
+                        onJumpChapter={id => {
+                          book.handleChapterExpandChange(id, true)
+                          book.setCurrentViewingChapterSummary(id)
+                        }}
+                        onNavigateChapter={book.handleChapterSummaryNavigation}
+                        onRegenerate={chapterId => book.regen.setDialog({ type: 'chapter', chapterId })} />
+                    </Suspense>
+                  }
                   onNavigateChapter={book.handleChapterSummaryNavigation}
                   onViewingChapterChange={book.setCurrentViewingChapterSummary}
                   onClearChapterCache={book.clearChapterCache}

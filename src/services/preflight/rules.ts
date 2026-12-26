@@ -101,10 +101,11 @@ export const PREFLIGHT_THRESHOLDS = {
 
 type Thresholds = typeof PREFLIGHT_THRESHOLDS
 
-const CJK_CLASS = '[\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff]'
-const CJK_G = new RegExp(CJK_CLASS, 'g')
-/** 「CJK + 可选单个空格」且后面紧跟 CJK：一次匹配 = 一个相邻字对 */
-const CJK_PAIR_G = new RegExp(`${CJK_CLASS}( ?)(?=${CJK_CLASS})`, 'g')
+/** 保持与 CLI 相同的三个 BMP 区间，不把增补平面、标点等算成 CJK。 */
+function isCjk(code: number): boolean {
+  return (code >= 0x3040 && code <= 0x30ff) || (code >= 0x3400 && code <= 0x4dbf) ||
+    (code >= 0x4e00 && code <= 0x9fff)
+}
 const MOJIBAKE_G = /锟斤拷|烫烫烫|屯屯屯|ï¿½|â€[™œ\u009d"]|Ã[©¨¤¶¼]/g
 const LETTER = /\p{L}/u
 const SENTENCE_END = /[.。!！?？…”’"」』]$/
@@ -131,14 +132,23 @@ function analyze(content: string): ChapterStats {
   const nws = content.replace(/\s/g, '').length
   let spaced = 0
   let pairs = 0
-  for (const m of content.matchAll(CJK_PAIR_G)) {
-    pairs++
-    if (m[1] === ' ') spaced++
+  // 一次扫描同时数汉字及重叠字对，避免 matchAll 为正文中每个字分配两次数组。
+  let cjk = 0
+  let previous = -3
+  for (let i = 0; i < content.length; i++) {
+    if (!isCjk(content.charCodeAt(i))) continue
+    cjk++
+    if (i === previous + 1) pairs++
+    else if (i === previous + 2 && content[previous + 1] === ' ') {
+      pairs++
+      spaced++
+    }
+    previous = i
   }
   const trimmed = content.trim()
   return {
     nws,
-    cjk: countMatches(CJK_G, content),
+    cjk,
     words: trimmed ? trimmed.split(/\s+/).length : 0,
     fffd: content.split('�').length - 1,
     mojibake: countMatches(MOJIBAKE_G, content),

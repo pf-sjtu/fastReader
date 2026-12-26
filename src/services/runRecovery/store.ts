@@ -1,9 +1,10 @@
-import { createStore, get, type UseStore } from 'idb-keyval'
+import { get } from 'idb-keyval'
+import { openStore } from '../localData/storage'
+import { isCustomDepth } from '../extractionDepth'
 import type { RunBudgetState } from '@/services/runBudget'
 import { extractionSnapshot, type RunRecord } from './record'
 
-let db: UseStore | undefined
-const store = () => db ??= createStore('juhua-run', 'runs')
+const store = () => openStore('juhua-run')
 const KEY = 'current'
 
 /** 持久层只接收预算字段，不能把价格来源对象或请求上下文整个写入。 */
@@ -22,7 +23,7 @@ export async function readRun(): Promise<RunRecord | null> {
 }
 
 /** 所有条件判断与修改必须在同一个读写事务内完成。undefined 表示不动，null 表示删除。 */
-function modify(change: (current?: RunRecord) => RunRecord | null | undefined): Promise<boolean> {
+function modify(change: (current: RunRecord | undefined, db: IDBObjectStore) => RunRecord | null | undefined): Promise<boolean> {
   return store()('readwrite', objectStore => new Promise<boolean>((resolve, reject) => {
     const tx = objectStore.transaction
     let changed = false
@@ -31,8 +32,10 @@ function modify(change: (current?: RunRecord) => RunRecord | null | undefined): 
     const request = objectStore.get(KEY)
     request.onsuccess = () => {
       try {
-        const next = change(request.result)
+        const current = request.result as RunRecord | undefined
+        const next = change(current, objectStore)
         if (next === undefined) return
+        if (current && current.id !== next?.id) objectStore.delete(segmentRange(current.id))
         if (next === null) objectStore.delete(KEY)
         else objectStore.put(next, KEY)
         changed = true
@@ -53,7 +56,10 @@ export function saveNewRun(run: RunRecord) {
       : { kind: 'webdav', path: source.path, targetToken: source.targetToken },
     config: { model: config.model, prompts: config.prompts, options: config.options },
     extraction: extractionSnapshot(run.extraction),
-    selected: run.selected.map(({ index, title, hash, duplicate }) => ({ index, title, hash, duplicate, completed: false })),
+    selected: run.selected.map(({ index, title, hash, duplicate, extractionDepth }) => ({
+      index, title, hash, duplicate, completed: false, ...(isCustomDepth(extractionDepth) ? { extractionDepth } : {}),
+    })),
+    ...(typeof run.depthVersion === 'number' ? { depthVersion: run.depthVersion } : {}),
     budget: run.budget && budgetSnapshot(run.budget),
   }
   return modify(current => current && (current.startedAt > startedAt || current.id === id) ? undefined : record)
@@ -61,6 +67,57 @@ export function saveNewRun(run: RunRecord) {
 
 export function clearRun(id: string) {
   return modify(current => current?.id === id ? null : undefined)
+}
+
+/** 整章尚未持久化时保留恢复入口。明确放弃才走 clearRun。 */
+export function finishRun(id: string) {
+  return modify(current => current?.id === id && !current.segmentChapters?.length ? null : undefined)
+}
+
+type Ref = NonNullable<RunRecord['segmentChapters']>[number]
+export type SegmentKey = [run: string, chapter: number, rewrite: number, depth: number, part: number]
+export interface SegmentRow {
+  input: string
+  total: number
+  output?: string
+  checksum?: string
+}
+
+// 数组键的尾项都是数字，空数组排序在所有数字之后。与字符串键 current 隔离。
+const segmentRange = (...prefix: (string | number)[]) => IDBKeyRange.bound(prefix, [...prefix, []])
+export const readSegment = (key: SegmentKey) => get<SegmentRow>(key, store())
+
+export function saveSegment(key: SegmentKey, ref: Ref, row: SegmentRow) {
+  return modify((current, db) => {
+    if (!current || current.id !== key[0]) return
+    const refs = current.segmentChapters ??= []
+    if (!refs.some(r => r.index === ref.index)) refs.push(ref)
+    db.put(row, key)
+    current.revision++
+    return current
+  })
+}
+
+function releaseSegments(match: (r: Ref, id: string) => boolean) {
+  return modify((current, db) => {
+    if (!current?.segmentChapters?.length) return
+    const removed = current.segmentChapters.filter(r => match(r, current.id))
+    if (!removed.length) return
+    for (const r of removed) db.delete(segmentRange(current.id, r.index))
+    current.segmentChapters = current.segmentChapters.filter(r => !removed.includes(r))
+    if (!current.segmentChapters.length) delete current.segmentChapters
+    current.revision++
+    return current
+  })
+}
+
+export const releaseChapter = (id: string, index: number) =>
+  releaseSegments((r, run) => run === id && r.index === index)
+
+export async function clearBookSegments(bookId: string | null, slot?: string) {
+  if (bookId && typeof indexedDB !== 'undefined') {
+    await releaseSegments(r => r.bookId === bookId && (slot === undefined || r.slot === slot))
+  }
 }
 
 /** 确认后再更新配置摘要，落下已扣除在途预留的预算，并使旧确认框失效。 */

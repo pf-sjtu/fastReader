@@ -7,6 +7,7 @@
  * 同步哈希（cyrb53，复用原文章哈希的实现），只用于识别变化，不是安全用途。
  */
 import type { BookStepsFp, BookSummary, Chapter } from '@/types/book'
+import { depthFingerprint } from '../extractionDepth'
 import { chapterHash } from '@/services/source/chapterHash'
 import { promptChapters } from '@/utils/chapterResults'
 import { isUsableText } from '@/utils/resultStatus'
@@ -14,15 +15,18 @@ import { isUsableText } from '@/utils/resultStatus'
 export type BookStep = keyof BookStepsFp
 
 /** 喂给书级步骤的章节（与流水线同一口径：可用章、剔除富内容块）的内容指纹 */
-export function summariesFp(chapters: ReadonlyArray<Pick<Chapter, 'title' | 'summary'>>): string {
-  const list = promptChapters(chapters).map((c) => [c.title, c.summary ?? ''])
+export function summariesFp(chapters: ReadonlyArray<Pick<Chapter, 'title' | 'summary' | 'extractionDepth'>>): string {
+  const list = promptChapters(chapters).map(c => {
+    const fp = depthFingerprint(c.extractionDepth)
+    return [c.title, c.summary ?? '', ...(fp ? [fp] : [])]
+  })
   return `s1:${chapterHash('', JSON.stringify(list))}`
 }
 
 /** 本次生成了哪些书级产物，就给哪些记上当前指纹（其余沿用旧值） */
 export function stampSteps(
   prev: BookStepsFp | undefined,
-  chapters: ReadonlyArray<Pick<Chapter, 'title' | 'summary'>>,
+  chapters: ReadonlyArray<Pick<Chapter, 'title' | 'summary' | 'extractionDepth'>>,
   steps: readonly BookStep[]
 ): BookStepsFp | undefined {
   if (!steps.length) return prev

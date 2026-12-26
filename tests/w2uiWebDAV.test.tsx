@@ -240,10 +240,11 @@ describe('WebDAVFileBrowser', () => {
 })
 
 describe('WebDAVConfig', () => {
-  it('启用开关、字段写入 store、显示/隐藏密码', () => {
+  it('启用开关、字段写入 store、显示/隐藏密码', async () => {
     m = mount(<WebDAVConfig />)
     expect(byId('server-url')).toBeNull()
     click(byId('webdav-enabled'))
+    await flush()
     typeInto(byId('server-url')!, 'https://d/')
     typeInto(byId('username')!, 'me')
     typeInto(byId('app-name')!, 'app')
@@ -260,11 +261,12 @@ describe('WebDAVConfig', () => {
     expect(document.body.textContent).toContain(t('webdav.config.status.disconnected'))
   })
 
-  it('凭据不完整时手动测试只提示', () => {
+  it('凭据不完整时手动测试只提示', async () => {
     cfg().setWebDAVEnabled(true)
     m = mount(<WebDAVConfig />)
     click(findButton(t('config.testConnection')))
     expect(document.body.textContent).toContain(t('webdav.config.fillAll'))
+    await flush()
     expect(dav.initialize).not.toHaveBeenCalled()
   })
 

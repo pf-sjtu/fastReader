@@ -6,7 +6,7 @@ import { webdavTargetKey, webdavTargetToken } from '@/services/webdavProxyUtils'
 import { click, findButton, flush, mount, pressKey, stubDomForRadix, typeInto, waitFor, type Mounted } from '../uiTestUtils'
 
 const dav = vi.hoisted(() => ({
-  isInitialized: () => true, existsStatus: vi.fn(), putFileContents: vi.fn(), downloadFileAsFile: vi.fn(),
+  isInitialized: () => true, listNames: vi.fn(), existsStatus: vi.fn(), putFileContents: vi.fn(), downloadFileAsFile: vi.fn(),
 }))
 const config = vi.hoisted(() => ({ enabled: true, serverUrl: 'https://dav.invalid', username: 'fixture', syncPath: '/results', browsePath: '/books' }))
 const refresh = vi.hoisted(() => vi.fn())
@@ -32,6 +32,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('zh')
   Object.assign(config, { enabled: true, browsePath: '/books', syncPath: '/results', username: 'fixture' })
   dav.existsStatus.mockResolvedValue('missing')
+  dav.listNames.mockResolvedValue(new Set())
   dav.putFileContents.mockResolvedValue({ success: true })
   dav.downloadFileAsFile.mockResolvedValue({ success: false })
 })
@@ -49,6 +50,7 @@ async function preview() {
 }
 
 async function conflict() {
+  dav.listNames.mockResolvedValue(new Set(['笔记.md']))
   dav.existsStatus.mockImplementation(async p => p === path ? 'exists' : 'missing')
   await preview()
   click(confirm())
@@ -70,11 +72,14 @@ it.each(['新建', '打开已有的', '另存为'] as const)('%s 将实际文件
   }
   await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1))
   expect(onOpen).toHaveBeenCalledWith(kind === '打开已有的' ? existing : expect.objectContaining({ name: saved.slice(7) }), { dav: { path: saved, target } })
-  expect(dav.existsStatus).toHaveBeenCalledWith(path, token)
+  expect(dav.listNames).toHaveBeenCalledWith('/books', token)
   if (kind === '打开已有的') {
     expect(dav.downloadFileAsFile).toHaveBeenCalledWith(path, '笔记.md', expect.objectContaining({ target: token }))
     expect(dav.putFileContents).not.toHaveBeenCalled()
-  } else expect(dav.putFileContents).toHaveBeenCalledWith(saved, expect.anything(), false, undefined, token)
+  } else {
+    expect(dav.existsStatus).toHaveBeenCalledWith(saved, token)
+    expect(dav.putFileContents).toHaveBeenCalledWith(saved, expect.anything(), false, undefined, token, { directory: '/books', interactive: true })
+  }
 })
 
 it.each(['未配置', '写入失败'])('%s 仅在本机打开，不伪造来源', async kind => {
@@ -82,6 +87,11 @@ it.each(['未配置', '写入失败'])('%s 仅在本机打开，不伪造来源'
   dav.putFileContents.mockResolvedValue({ success: false, error: 'failed' })
   await preview()
   click(confirm())
+  if (kind === '写入失败') {
+    await waitFor(() => expect(document.querySelector('[role=alert]')).toBeTruthy())
+    expect(findButton(i18n.t('davSafety.download'))).toBeTruthy()
+    click(findButton(i18n.t('docImport.openOnly')))
+  }
   await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1))
   expect(onOpen.mock.calls[0][1]?.dav).toBeUndefined()
   expect(refresh).not.toHaveBeenCalled()

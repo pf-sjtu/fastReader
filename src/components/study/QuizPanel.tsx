@@ -144,7 +144,7 @@ export function QuizPanel({ bookSummary, currentChapterId, onJumpChapter }: Prop
   const field = 'h-8 rounded-md border bg-background px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring'
   return (
     <div className="space-y-3">
-      <AutoStudyToggle />
+      <AutoStudyToggle book={bookSummary} />
       <SyncNote part="quiz" />
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1 text-xs text-muted-foreground">

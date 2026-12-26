@@ -7,6 +7,7 @@ import { cloudCacheService } from '@/services/cloudCacheService'
 import { useConfigStore } from '@/stores/configStore'
 import { coverRemotePath, legacyLibraryIndexPath, libraryIndexPath, type LibraryIO } from './libraryService'
 import { gunzipToText, gzipText, isGzip } from './gzip'
+import { isStrongTag } from '../webdav/capabilities'
 
 let kv: ReturnType<typeof createStore> | null = null
 const store = () => (kv ??= createStore('juhua-library', 'index'))
@@ -68,7 +69,13 @@ export function createLibraryIO(): LibraryIO | null {
       return null
     },
     writeRemote: async (text) => {
-      const r = await webdavService.putFileContents(path, await gzipText(text), true)
+      // 显式重建索引同样不能无条件覆盖。
+      checkTarget()
+      const id = await token()
+      const current = await webdavService.getFileContents(path, 'binary', { versioned: true, target: id })
+      if (current.status !== 404 && (!current.success || !isStrongTag(current.etag))) throw new Error('无法核对书库索引版本')
+      checkTarget()
+      const r = await webdavService.putFileContents(path, await gzipText(text), current.status !== 404, current.etag, id, { interactive: true })
       if (!r.success) throw new Error(r.error ?? '写入书库索引失败')
     },
     readRemoteVersion: async () => {
@@ -110,8 +117,9 @@ export function createLibraryIO(): LibraryIO | null {
       return r.data
     },
     writeBinary: async (p, data) => {
-      const r = await webdavService.putFileContents(p, await data.arrayBuffer(), true)
-      if (!r.success) throw new Error(r.error ?? '上传失败')
+      checkTarget()
+      const r = await webdavService.putFileContents(p, await data.arrayBuffer(), false, undefined, await token())
+      if (!r.success && r.status !== 412) throw new Error(r.error ?? '上传失败')
     },
     getLocalCover: async (key) => (await get(`cover|${scopeKey}|${key}`, store())) ?? null,
     putLocalCover: async (key, blob) => {

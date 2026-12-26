@@ -18,6 +18,10 @@ export interface BatchQueueItem extends Partial<BatchRunBinding> {
   id: string
   fileName: string
   filePath: string
+  /** 书库确认时固定的原书版本。没有强 ETag 时使用完整内容摘要。 */
+  librarySource?: { etag?: string; digest?: string; retry: boolean }
+  /** 目录返回的文件 ETag。大小与时间不足以证明是同一版。 */
+  sourceVersion?: string
   /** 供切换模型时离线重估，不为估算访问可能已经切换的 WebDAV。 */
   fileSize?: number
   status: QueueItemStatus
@@ -79,7 +83,14 @@ export interface BatchProcessingConfig {
 /**
  * 批量处理状态
  */
+export interface BatchMergeReview {
+  reason: 'round' | 'lease' | 'config' | 'processing'
+  pending: BatchQueueItem[]
+}
+
 export interface BatchProcessingState {
+  /** 只在当前页面保留，不和共享队列一起写回。 */
+  review?: BatchMergeReview
   // 队列
   queue: BatchQueueItem[]
   ledger: BatchLedger
@@ -180,6 +191,14 @@ export interface BatchRunnerLease {
 
 /** 心跳超过该时长视为执行者已失效，允许他人接管 */
 export const RUNNER_TIMEOUT_MS = 2 * 60 * 1000
+
+export function activeLease(runner?: BatchRunnerLease | null): runner is BatchRunnerLease {
+  return !!runner?.clientId && Date.now() - Date.parse(runner.heartbeatAt) <= RUNNER_TIMEOUT_MS
+}
+
+export function observingBatch({ runner, clientId }: Pick<BatchProcessingState, 'runner' | 'clientId'>) {
+  return activeLease(runner) && runner.clientId !== clientId
+}
 
 /** 续租间隔：必须远小于 RUNNER_TIMEOUT_MS（后台标签页的定时器会被节流到约 1 分钟） */
 export const RUNNER_HEARTBEAT_MS = 30 * 1000

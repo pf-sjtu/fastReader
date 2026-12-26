@@ -57,7 +57,7 @@ export async function sendMaps(name: string, maps: MapBundle, target: string, in
   // 新建时才能得知服务端是否提供强 ETag。不能无条件删除或完成占位，以免覆盖并发作者。
   if (!strong(reserved.etag)) return failed('unsupported')
   if (maps.files.length) {
-    const sync = await webdavService.syncFiles(maps.files, undefined, target)
+    const sync = await webdavService.syncFiles(maps.files, undefined, target, io.interactive)
     if (sync.status === 409 || target !== targetKey()) return targetChanged
     if (!sync.success) return { success: false, error: sync.error }
   }

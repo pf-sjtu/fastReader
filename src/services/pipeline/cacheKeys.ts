@@ -2,6 +2,7 @@
  * 版本化缓存键：内容指纹 + 模型 + prompt + 语言 + bookType + 处理类型 共同决定，
  * 任何一项变化都不会命中旧结果。
  */
+import { depthFingerprint, type ExtractionDepth } from '../extractionDepth'
 import { CACHE_KEY_PREFIX } from '@/services/cacheService'
 
 /** 键结构版本：缓存语义变化时递增，旧条目自然失效（随 LRU 淘汰） */
@@ -131,6 +132,14 @@ export async function buildEntryKey(
 ): Promise<string> {
   const digest = await sha256Hex(JSON.stringify([CACHE_SCHEMA_VERSION, kind, ...parts]))
   return `${entryPrefix(bookId, kind, slot)}${digest.slice(0, 40)}`
+}
+
+/** 书级步骤与预估复用同一键。即使摘要恰巧同文，改档也会使依赖项失效。 */
+export function bookSummaryInput(chapters: readonly { id: string; title: string; summary?: string; extractionDepth?: ExtractionDepth }[]) {
+  return JSON.stringify(chapters.map(c => {
+    const fp = depthFingerprint(c.extractionDepth)
+    return [c.id, c.title, c.summary, ...(fp ? [fp] : [])]
+  }))
 }
 
 /** 无本地文件（云端 / 历史加载）时按云端文件名分组的书 id */

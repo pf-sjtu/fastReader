@@ -43,12 +43,13 @@ export function phaseMessage(phase: string): string | null {
 }
 
 export async function downloadBookData(
-  filePath: string, target?: string
-): Promise<{ success: boolean; data?: ArrayBuffer; error?: string; changed?: boolean }> {
+  filePath: string, target?: string, versioned = false
+): Promise<{ success: boolean; data?: ArrayBuffer; error?: string; changed?: boolean; etag?: string }> {
   try {
-    const result = await webdavService.getFileContents(filePath, 'binary', target ? { target: await webdavTargetToken(target) } : undefined)
+    const result = await webdavService.getFileContents(filePath, 'binary', target
+      ? { target: await webdavTargetToken(target), ...(versioned && { versioned: true }) } : undefined)
     if (result.status === 409) return { success: false, changed: true, error: batchMsg('cloudWrite.changed', '同步目录已更改') }
-    return { success: result.success, data: result.data as ArrayBuffer | undefined, error: result.error }
+    return { success: result.success, data: result.data as ArrayBuffer | undefined, error: result.error, etag: result.etag }
   } catch (error) {
     logger.error(`[batch] 下载文件失败: ${filePath}`, error)
     return { success: false, error: error instanceof Error ? error.message : '下载文件失败' }

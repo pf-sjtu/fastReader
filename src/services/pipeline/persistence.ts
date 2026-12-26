@@ -27,6 +27,8 @@ import { useProcessingHistoryStore } from '@/stores/processingHistory'
 import type { ProcessingMode } from '@/types/book'
 import { logger } from '@/lib/logger'
 import { cacheResult } from '@/services/localData/status'
+import { clearBookSegments } from '../runRecovery/store'
+import { depthFingerprint } from '../extractionDepth'
 import {
   bookPrefix,
   buildEntryKey,
@@ -143,6 +145,7 @@ export async function createLocalPipelineCache(
     await sha256Hex(`${ch.title}\n${ch.content}`),
     ...common(kind, hash),
     ...(kind === 'summary' && ch.bookContext ? [await sha256Hex(ch.bookContext)] : []),
+    ...(kind === 'summary' && depthFingerprint(ch.extractionDepth) ? [depthFingerprint(ch.extractionDepth)] : []),
   ]
   const bookParts = async (kind: BookCacheKind, input: string) => [await sha256Hex(input), ...common(kind)]
   const legacyIds = ctx.legacyBookIds ?? legacyBookIdsOf(ctx.bookId)
@@ -181,12 +184,15 @@ export async function createLocalPipelineCache(
         kind,
         ch.id,
         await chapterParts(kind, ch),
-        kind === 'summary' && legacySummaryHash ? await chapterParts(kind, ch, legacySummaryHash) : undefined
+        kind === 'summary' && legacySummaryHash && !depthFingerprint(ch.extractionDepth)
+          ? await chapterParts(kind, ch, legacySummaryHash) : undefined
       )
     },
     setChapter: async (kind, ch, value) => {
       const key = await buildEntryKey(ctx.bookId, kind, ch.id, await chapterParts(kind, ch))
-      cacheResult(key, await store.set(key, value))
+      const ok = await store.set(key, value)
+      cacheResult(key, ok)
+      return ok
     },
     getBook: async (kind, input) => lookup(kind, '_', await bookParts(kind, input)),
     setBook: async (kind, input, value) => {
@@ -222,6 +228,7 @@ export async function clearChapterEntries(
   store: CacheStore = defaultStore
 ): Promise<number> {
   suppressCloudResume(bookId, chapterId)
+  if (kind === 'summary') await clearBookSegments(bookId, chapterId)
   let n = 0
   for (const id of allIds(bookId)) n += await store.deleteByPrefix(entryPrefix(id, kind, chapterId))
   return n
@@ -235,6 +242,7 @@ export async function clearKindEntries(
   store: CacheStore = defaultStore
 ): Promise<number> {
   suppressCloudResume(bookId)
+  if (kind === 'summary') await clearBookSegments(bookId)
   let n = 0
   for (const id of allIds(bookId)) n += await store.deleteByPrefix(entryPrefix(id, kind))
   if (kind === 'key_charts' && canHash()) {
@@ -252,6 +260,7 @@ export async function clearBookEntries(
   store: CacheStore = defaultStore
 ): Promise<number> {
   suppressCloudResume(bookId)
+  await clearBookSegments(bookId)
   let n = 0
   for (const id of allIds(bookId)) n += await store.deleteByPrefix(bookPrefix(id))
   if (canHash()) {

@@ -32,6 +32,9 @@ export interface Chapter {
 /** AI 调用选项（C1）：取消信号一路传到 provider 的 fetch 与重试 sleep */
 export interface AICallOptions {
   control?: import('../failure/run').RunControl
+  segment?: import('../runRecovery/segments').SegmentRunner
+  /** 预算已获准、实际发送前落下在途标记；命中断点不进入 provider。 */
+  beforeSegmentSend?: () => Promise<void>
   /** 仅由 BaseAIProvider 在每次 operation 的私有副本中设置，调用者的 opts 可被并发复用。 */
   reservation?: {
     estimate: { inputTokens: number; outputTokens: number }

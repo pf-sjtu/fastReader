@@ -11,3 +11,6 @@ import '@/stores/collections'
 import { installPricingProviders } from '@/services/pricingBridge'
 
 installPricingProviders()
+
+// 共享状态合并和落盘仅在认证通过后加载。
+export { installAutoFlush, loadAll } from './sharedState'

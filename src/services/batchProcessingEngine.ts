@@ -3,6 +3,7 @@
  */
 
 import { AIService } from './ai'
+import { ProcessingFeedback } from './processingFeedback'
 import { cloudCacheService } from './cloudCacheService'
 import type { ChapterData } from './epubProcessor'
 import { useConfigStore } from '../stores/configStore'
@@ -34,6 +35,7 @@ export {
 
 export class BatchProcessingEngine {
   private isRunning = false
+  private readonly feedback = new Set<ProcessingFeedback>()
   private isPaused = false
   private shouldStop = false
   /** stop() 时 abort：进行中的 AI 请求与并发池立即停止 */
@@ -165,11 +167,13 @@ export class BatchProcessingEngine {
 
   pause(): void {
     this.isPaused = true
+    this.feedback.forEach(run => run.pause(true))
     logger.info('[BatchEngine] 处理已暂停')
   }
 
   resume(): void {
     this.isPaused = false
+    this.feedback.forEach(run => run.pause(false))
     logger.info('[BatchEngine] 处理已继续')
   }
 
@@ -178,6 +182,7 @@ export class BatchProcessingEngine {
     this.shouldStop = true
     this.isPaused = false
     this.abortController?.abort()
+    this.feedback.forEach(run => run.pause(true))
     logger.info('[BatchEngine] 正在停止处理...')
   }
 
@@ -200,16 +205,25 @@ export class BatchProcessingEngine {
     spent?: Spent,
     approvals?: LegacyApprovals
   ): Promise<BatchProcessingResult> {
-    return processBatchItem({
-      getSignal: () => this.getSignal(),
-      throwIfStopped: (signal) => this.throwIfStopped(signal),
-      isStopped: () => this.shouldStop,
-      callbacks: () => this.callbacks,
-      createAIService: (...args) => this.createAIService(...args),
-      extractChapters: (...args) => this.extractChapters(...args),
-      getRequestThrottleMs: (options) => this.getRequestThrottleMs(options),
-      sleep: (ms) => this.sleep(ms),
-    }, item, config, cachedFileNames, spent, approvals)
+    const feedback = new ProcessingFeedback(item.id)
+    this.feedback.add(feedback)
+    try {
+      if (item.uploadOnly) feedback.phase('sync')
+      return await processBatchItem({
+        feedback,
+        getSignal: () => this.getSignal(),
+        throwIfStopped: (signal) => this.throwIfStopped(signal),
+        isStopped: () => this.shouldStop,
+        callbacks: () => this.callbacks,
+        createAIService: (...args) => this.createAIService(...args),
+        extractChapters: (...args) => this.extractChapters(...args),
+        getRequestThrottleMs: (options) => this.getRequestThrottleMs(options),
+        sleep: (ms) => this.sleep(ms),
+      }, item, config, cachedFileNames, spent, approvals)
+    } finally {
+      this.feedback.delete(feedback)
+      feedback.close()
+    }
   }
 
   /** 提取章节（解析器按格式动态加载，用完即释放） */

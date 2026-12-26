@@ -1,6 +1,8 @@
 import { memo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Elapsed, ProgressAnnouncement } from './ProgressFeedback'
+import { ProcessingDetails } from './ProcessingDetails'
+import { useProcessingDetails } from './useProcessingDetails'
 import { Progress } from '@/components/ui/progress'
 import { ModelSwitcher } from './ModelSwitcher'
 import { UsagePanelButton } from '@/components/usage/UsagePanelButton'
@@ -32,6 +34,7 @@ const MODE_LABEL_KEY: Record<string, string> = {
 }
 
 interface StatusProgressProps {
+  onOpenChapter?: (id: string) => void
   currentView: 'config' | 'processing'
   processing?: boolean
   processingStartedAt?: number
@@ -55,6 +58,7 @@ interface StatusProgressProps {
  * 经典布局里由状态栏就地渲染。历史入口只在配置视图出现（结果视图没有「最近处理」）。
  */
 export const StatusProgress = memo(function StatusProgress({
+  onOpenChapter,
   currentView,
   processing = false,
   processingStartedAt,
@@ -68,6 +72,7 @@ export const StatusProgress = memo(function StatusProgress({
   className,
 }: StatusProgressProps) {
   const { t } = useTranslation()
+  const { details, phase } = useProcessingDetails(processing ? processingStartedAt : undefined)
   const records = useProcessingHistoryStore((s) => s.records)
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false)
   const [loadingFileName, setLoadingFileName] = useState<string | null>(null)
@@ -101,11 +106,12 @@ export const StatusProgress = memo(function StatusProgress({
     return null /* 没有进度也没有历史时留白：「准备就绪 / 查看处理结果」这类复述界面状态的文字没有信息量 */
   }
 
-  const step = currentStep || t(processing ? 'batch.status.processing' : 'statusBar.completed')
+  const step = details?.stage === 'sync' ? t('batch.progress.saving')
+    : currentStep || t(processing ? 'batch.status.processing' : 'statusBar.completed')
   const label = t('workspace.progress')
   return (
     <>
-      {showProgress && <ProgressAnnouncement step={step} chapterStage={t('progress.generatingSummaries')} progress={progress} running={processing} />}
+      {showProgress && <ProgressAnnouncement step={step} phase={phase} chapterStage={t('progress.generatingSummaries')} running={processing} />}
       <div className={cn('min-w-0', className)}>
         {showProgress ? (
           compact ? (
@@ -198,6 +204,7 @@ export const StatusProgress = memo(function StatusProgress({
             />
           </div>
         )}
+        {details && phase && <ProcessingDetails details={details} phase={phase} onOpenChapter={onOpenChapter} />}
       </div>
 
       <AlertDialog open={abortToConfigConfirmOpen} onOpenChange={setAbortToConfigConfirmOpen}>

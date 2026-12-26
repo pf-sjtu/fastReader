@@ -1,6 +1,7 @@
 import type { ConfigState } from '../../stores/configStore'
 import type { BatchProcessingConfig } from '../../stores/batchQueueState'
 import type { AIProviderConfig, ProcessingOptions, PromptConfig } from '../../stores/types'
+import { DEPTH_VERSION, freezeDepths, type DepthPlan } from '../extractionDepth'
 import type { ReadingPurpose } from '../prompts/readingPurpose'
 import { mergePromptOverrides } from '../prompts/overrides'
 import { DEFAULT_PROMPT_CONFIG } from '../prompts/templates'
@@ -18,6 +19,7 @@ type RunState = Pick<ConfigState,
 interface RunOptions {
   batchConfig?: BatchProcessingConfig
   customPrompt?: string
+  depths?: DepthPlan
   readingPurpose?: ReadingPurpose
 }
 
@@ -68,7 +70,9 @@ export function captureRunConfig(state: RunState, options: RunOptions = {}) {
     }),
     outputLanguage,
   }
+  const depths = !batch && processingOptions.processingMode === 'summary' ? freezeDepths(options.depths) : undefined
   return Object.freeze({
+    ...(depths ? { depths, depthVersion: DEPTH_VERSION } : {}),
     aiConfig: freezeAI(state.aiConfig),
     promptConfig,
     aiServiceOptions: Object.freeze({ maxRetries, baseRetryDelay }),

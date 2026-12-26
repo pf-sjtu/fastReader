@@ -7,9 +7,10 @@
  */
 import { create } from 'zustand'
 import { logger } from '@/lib/logger'
-import { webdavService } from '@/services/webdavService'
+import { waitForWebdav } from './libraryReady'
 import { createLibraryIO, readLibraryMirror } from './libraryIO'
 import { webdavTargetKey } from '@/services/webdavProxyUtils'
+import { shelfScope } from './dashboard'
 import { useConfigStore } from '@/stores/configStore'
 import { adoptCloudCovers, persistIndex, rebuildLibrary, recordMetadataBatch, recordOpened, recordProgressByFileName, recordReviewSummary, recordStatusByFileName, recordStudyFp, recordStudyFpByKey, refreshLibrary } from './libraryService'
 import { emptyIndex, mergeIndexes, migrateIndex, patchEntry } from './libraryIndex'
@@ -29,6 +30,9 @@ export type Resolved =
 
 interface LibraryState {
   index: LibraryIndex
+  indexScope?: string
+  failedAt?: number
+  catalogFailedAt?: number
   /** 云端书目（KV）；catalogLoaded 之前书架可能是空的，界面应显示「加载中」而不是「没有书」 */
   catalog: CoverIndex
   catalogLoaded: boolean
@@ -77,24 +81,6 @@ let fillAbort: AbortController | null = null
 let inflight: Promise<void> | null = null
 let catalogInflight: Promise<void> | null = null
 
-/** 等 WebDAV 连上（首屏连接可能要几十秒）。没启用 / 超时返回 false */
-function waitForWebdav(timeoutMs = 15000): Promise<boolean> {
-  if (createLibraryIO()) return Promise.resolve(true)
-  if (!useConfigStore.getState().webdavConfig.enabled) return Promise.resolve(false)
-  return new Promise((resolve) => {
-    let off = () => {}
-    const timer = setTimeout(() => {
-      off()
-      resolve(false)
-    }, timeoutMs)
-    off = webdavService.onInitialized(() => {
-      clearTimeout(timer)
-      off()
-      resolve(true)
-    })
-  })
-}
-
 /** 扫描结果的有效期：超过它就在「判断书是否还在」之前重扫一次 */
 const SCAN_TTL_MS = 2 * 60_000
 /** 云端条目的 updatedAt 与扫描时间的容差（两端时钟、上传与扫描的先后） */
@@ -131,13 +117,16 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       .catch(() => { catalogFailed = true })
       .finally(() => {
         catalogInflight = null
-        set({ catalogLoaded: true, catalogFailed })
+        set({ catalogLoaded: true, catalogFailed, catalogFailedAt: catalogFailed ? Date.now() : undefined })
       })
     return catalogInflight
   },
 
   loadMirror: async () => {
     const cfg = useConfigStore.getState().webdavConfig
+    const scope = shelfScope(cfg)
+    if (get().indexScope && get().indexScope !== scope) set({ index: emptyIndex(0), fresh: false, scannedAt: 0, error: null })
+    set({ indexScope: scope })
     if (!cfg.enabled) {
       set({ unavailable: true, connecting: false })
       return
@@ -145,6 +134,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
     set({ unavailable: false, mirrorLoading: true, mirrorFailed: false })
     try {
       const raw = await readLibraryMirror()
+      if (get().indexScope !== scope) return
       const cached = migrateIndex(raw)
       if (raw && !cached) set({ mirrorFailed: true })
       if (cached && Object.keys(get().index.entries).length === 0) set({ index: cached })
@@ -167,20 +157,28 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       set({ unavailable: false, connecting: true })
       return get().loadMirror()
     }
-    set({ refreshing: true, unavailable: false, connecting: false })
+    const scope = shelfScope(useConfigStore.getState().webdavConfig)
+    if (get().indexScope && get().indexScope !== scope) set({ index: emptyIndex(0), fresh: false })
+    set({ refreshing: true, unavailable: false, connecting: false, indexScope: scope })
     const startedAt = Date.now()
-    inflight = Promise.all([refreshLibrary(io, { onUpdate: (index) => set({ index }) }), get().loadCatalog()])
+    const current = () => get().indexScope === scope
+    const update = (index: LibraryIndex) => {
+      if (current()) set({ index: mergeIndexes(index, get().index) })
+    }
+    inflight = Promise.all([refreshLibrary(io, { onUpdate: update }), get().loadCatalog()])
       .then(async ([r]) => {
-        set({ index: r.index, fresh: r.scanned, scannedAt: r.scanned ? startedAt : 0, error: r.error ?? null })
+        if (!current()) return
+        const index = r.scanned ? r.index : mergeIndexes(r.index, get().index)
+        set({ index, fresh: r.scanned, scannedAt: r.scanned ? startedAt : 0, error: r.error ?? null, failedAt: r.error ? Date.now() : undefined })
         // 扫描成功后把云端 metadata 固化进真实条目（stale 的书直接补齐，镜像离线也有）；失败静默
         if (r.scanned) {
           const next = await adoptCloudCovers(io, get().catalog).catch(() => null)
-          if (next) set({ index: next })
+          if (next && current()) set({ index: next })
         }
       })
       .catch((e) => {
         logger.error('[library] 刷新失败', e)
-        set({ error: e instanceof Error ? e.message : String(e), fresh: false })
+        if (current()) set({ error: e instanceof Error ? e.message : String(e), fresh: false, failedAt: Date.now() })
       })
       .finally(() => {
         inflight = null
@@ -197,7 +195,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       const r = await rebuildLibrary(io)
       set({ index: r.index, fresh: true, error: null })
     } catch (e) {
-      set({ error: e instanceof Error ? e.message : String(e) })
+      set({ error: e instanceof Error ? e.message : String(e), fresh: false, failedAt: Date.now() })
     } finally {
       set({ refreshing: false })
     }
@@ -244,7 +242,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
         const entriesMap = { ...cur.entries }
         for (const p of realPaths) delete entriesMap[p]
         const next = await persistIndex(io, { ...cur, entries: entriesMap }, realPaths).catch(() => null)
-        if (next) set({ index: next })
+        if (next && createLibraryIO()?.scopeKey === io.scopeKey) set({ index: next })
       }
       void io.deleteCovers(gone.map((e) => e.coverKey).filter((k): k is string => !!k && !isCloudCoverKey(k))).catch(() => {})
     }
@@ -267,7 +265,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
         signal: fillAbort.signal,
         onProgress: (done, total) => set({ fillProgress: { done, total } }),
       })
-      if (r.index) set({ index: r.index })
+      if (r.index && createLibraryIO()?.scopeKey === io.scopeKey) set({ index: r.index })
       // 补传已完成：重新读云端目录（带 ETag，几乎零成本），否则「大小不一致」的标记还在，补全按钮不会消失
       if (r.filled) await get().loadCatalog()
       return r
@@ -303,7 +301,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       const next = await recordMetadataBatch(io, [
         { path: entry.path, patch: { title: cm.title, author: cm.author, pages: cm.pages, ...(wantCover ? { coverKey: id } : {}), stale: false } },
       ]).catch(() => null)
-      if (next) set({ index: next })
+      if (next && createLibraryIO()?.scopeKey === io.scopeKey) set({ index: next })
     } catch (e) {
       logger.warn('[library] 打开时解析封面失败', e)
     }
@@ -313,7 +311,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
     const io = createLibraryIO()
     if (!io) return
     const next = await recordOpened(io, entry.path, meta).catch(() => null)
-    if (next) set({ index: next })
+    if (next && createLibraryIO()?.scopeKey === io.scopeKey) set({ index: next })
     else void get().refresh()
   },
 
@@ -328,7 +326,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
     const cur = get().index
     if (cur.entries[path]?.studyFp !== fp) set({ index: patchEntry(cur, path, { studyFp: fp }, Date.now()) })
     const next = await recordStudyFp(io, path, fp).catch(() => null)
-    if (next) set({ index: next })
+    if (next && createLibraryIO()?.scopeKey === io.scopeKey) set({ index: next })
   },
 
   /**
@@ -350,7 +348,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
     if (!io) return
     void recordStudyFpByKey(io, bookKey, fp)
       .then((idx) => {
-        if (idx) set({ index: idx })
+        if (idx && createLibraryIO()?.scopeKey === io.scopeKey) set({ index: idx })
       })
       .catch((e) => logger.warn('[library] 记录章节总结指纹失败', e))
   },
@@ -377,7 +375,7 @@ export function syncLibraryProgress(fileName: string, chapterId: string, pct: nu
   if (!io) return
   void recordProgressByFileName(io, fileName, chapterId, pct)
     .then((idx) => {
-      if (idx) useLibraryStore.setState({ index: idx })
+      if (idx && createLibraryIO()?.scopeKey === io.scopeKey) useLibraryStore.setState({ index: idx })
     })
     .catch((e) => logger.warn('[library] 进度同步失败', e))
 }
@@ -387,7 +385,7 @@ export function syncLibraryStatus(fileName: string, status: BookStatus): void {
   if (!io) return
   void recordStatusByFileName(io, fileName, status)
     .then((idx) => {
-      if (idx) useLibraryStore.setState({ index: idx })
+      if (idx && createLibraryIO()?.scopeKey === io.scopeKey) useLibraryStore.setState({ index: idx })
     })
     .catch((e) => logger.warn('[library] 状态同步失败', e))
 }

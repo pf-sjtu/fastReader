@@ -31,6 +31,10 @@ import type { CrossBookTarget } from '@/services/crossBook/match'
 import { WorkspaceLayout } from './WorkspaceLayout'
 import { useWorkspaceContent } from './useWorkspaceContent'
 import { useWorkspaceTabs } from './useWorkspaceTabs'
+import { ReadingControls } from './ReadingControls'
+import { useReadingExtras } from './useReadingExtras'
+import { useFocusAnchor } from './readingAnchor'
+import { useSourceReturn } from './useSourceReturn'
 
 const ResultsSection = lazy(() =>
   import('@/components/sections/ResultsSection').then((m) => ({ default: m.ResultsSection }))
@@ -64,6 +68,7 @@ export interface ReaderWorkspaceProps {
   stepRunning?: BookStepKind | null
   /** 正文列顶部左侧：三阶段导航（书库 / 设置 / 处理） */
   topNav?: ReactNode
+  workspaceTools?: ReactNode
   /** 正文列顶部中间：处理进度 */
   topStatus?: ReactNode
   /** 提取出的完整章节清单（书目录）：处理中目录按它渲染，未开始的章节也能看到 */
@@ -82,7 +87,7 @@ function isTypingTarget(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null
   if (!el) return false
   const tag = el.tagName
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable || !!el.closest?.('[role="dialog"]')
 }
 
 export function ReaderWorkspace(props: ReaderWorkspaceProps) {
@@ -156,6 +161,8 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
 
   const [bodyEl, setBodyEl] = useState<HTMLElement | null>(null)
   const notesKey = notesKeyOf(bookSummary)
+  useFocusAnchor(bodyEl, focusMode)
+  useSourceReturn(compact, notesKey, trace, sourceKey?.replace(/#\d+$/, ''))
   useEffect(() => {
     void useNotesStore.getState().bind(notesKey)
   }, [notesKey])
@@ -212,16 +219,17 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
   // 点「读原文」后：桌面端自动展开对照栏并切到原文页签
   useEffect(() => {
     if (!sourceKey || isMobile) return
+    if (useReadingFocusStore.getState().focusMode) toggleFocusMode()
     setCompanionTab('source')
     setCompanionOpen(true)
     // 紧凑布局里对照栏是抽屉，不打开的话点「读原文」没有任何反馈
     if (narrow) setDockSheetOpen(true)
-  }, [sourceKey, isMobile, narrow, setCompanionTab, setCompanionOpen, setDockSheetOpen])
+  }, [sourceKey, isMobile, narrow, setCompanionTab, setCompanionOpen, setDockSheetOpen, toggleFocusMode])
 
   // 快捷键 \：专注模式（只留正文）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '\\' || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return
+      if (e.key !== '\\' || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return
       e.preventDefault()
       toggleFocusMode()
     }
@@ -236,11 +244,12 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
   }
   const openTab = useCallback(
     (tab: CompanionTab) => {
+      if (useReadingFocusStore.getState().focusMode) toggleFocusMode()
       setCompanionTab(tab)
       setCompanionOpen(true)
       if (compact) setDockSheetOpen(true)
     },
-    [setCompanionTab, setCompanionOpen, compact, setDockSheetOpen]
+    [setCompanionTab, setCompanionOpen, compact, setDockSheetOpen, toggleFocusMode]
   )
   const openNotes = useCallback(() => openTab('notes'), [openTab])
   // 选区「问 AI / 解释」（总结正文与原文页签）：带着选区打开问书页签，不发送
@@ -261,6 +270,13 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
   const selectionToolbar = <SelectionToolbar bodyEl={bodyEl} chapters={chapters} onOpenNotes={openNotes} />
 
   const tabs = useWorkspaceTabs(tabsOptions)
+  const readingExtras = useReadingExtras(displaySummary.chapters, trace, regenExtras)
+  const canFollow = !compact && !focusMode && !processing && companionOpen && companionTab === 'source'
+    && trace?.sourceState.status === 'ready' && displaySummary === bookSummary
+  useEffect(() => {
+    if (!canFollow && useReadingFocusStore.getState().followSource) useReadingFocusStore.getState().setFollowSource(false)
+    return () => { if (useReadingFocusStore.getState().followSource) useReadingFocusStore.getState().setFollowSource(false) }
+  }, [canFollow, notesKey])
 
   // 命令面板（Ctrl/⌘+K）、j/k [ ] ? 快捷键、断点续读
   const commandLayer = useReadingCommands({
@@ -280,12 +296,19 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
     search: trace ? { sourceState: trace.sourceState, sources: trace.sources, textIndex, jumpToSource: trace.jumpToSource } : undefined,
   })
 
+  const index = Math.max(0, navChapters.findIndex(c => c.id === currentViewingChapter))
+  const controls = <ReadingControls hasEntities={!!link.linking} canFollow={canFollow}
+    title={navChapters[index]?.title ?? bookSummary.title} position={`${navChapters.length ? index + 1 : 0}/${totalChapters}`}
+    openSearch={commandLayer.openSearch} />
   const body = (
     <RegenContext.Provider value={regenCtx}>
       {/* 顶部一行：左侧导航，右侧搜索、导出、字号与更多。
           原来这些挤在结果卡头部，正文列一窄就被截断（书名、作者都显示不全）。
           「全文 / 要点 / 一句话」只留在右侧速读面板——两处控制的是同一个全局档位，重复摆没有意义 */}
-      <div className="@container mb-2">
+      {focusMode ? <div className="reading-focus-bar">
+        {controls}
+        {processing && topStatus}
+      </div> : <div className="@container mb-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           {topNav}
           <ResultActions
@@ -296,11 +319,13 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
             className="ml-auto"
             commands={commandLayer}
           />
+          {props.workspaceTools}
+          {controls}
         </div>
-      </div>
+      </div>}
       {/* 处理进度单独一条（紧凑单行）：和导航、操作区挤在一行会把操作区顶到第二行 */}
-      {topStatus && <div className="mb-2 empty:hidden">{topStatus}</div>}
-      {regen && <RegenerationBar regen={regen} processing={processing} chartsGenerating={chartsGenerating}
+      {!focusMode && topStatus && <div className="mb-2 empty:hidden">{topStatus}</div>}
+      {!focusMode && regen && <RegenerationBar regen={regen} processing={processing} chartsGenerating={chartsGenerating}
         onGenerateCharts={bookSummary.charts ? undefined : onRegenerateKeyCharts} />}
       {regen && <RegenerationDialogs regen={regen} bookSummary={bookSummary} />}
     <Suspense
@@ -321,7 +346,7 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
         onReadChapter={onReadChapter}
         onDownloadAllMarkdown={onDownloadAllMarkdown}
         totalChapters={totalChapters}
-        chapterExtras={regenExtras}
+        chapterExtras={readingExtras}
         connectionsStale={stale.connections}
       />
     </Suspense>
@@ -364,7 +389,6 @@ export function ReaderWorkspace(props: ReaderWorkspaceProps) {
       setCompanionOpen={setCompanionOpen}
       setCompanionWidth={setCompanionWidth}
       focusMode={focusMode}
-      toggleFocusMode={toggleFocusMode}
     />
   )
 }

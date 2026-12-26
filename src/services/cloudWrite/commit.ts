@@ -6,9 +6,10 @@ import { parseUnifiedMarkdown } from '../metadataFormatter'
 import { buildChapterHashes, type SummaryData } from './hashes'
 import { strong, type WritebackIO, type ReadResult, type WriteResult } from './io'
 import { packet, encode, partsOf, pathOf, kinds, type Packet, type Parts } from './parts'
+import { isUsableText } from '@/utils/resultStatus'
 
 export type { WritebackIO } from './io'
-export async function prepareSummary(md: string, summary: SummaryData, config = summary.configFp): Promise<Packet> {
+export async function prepareSummary(md: string, summary: SummaryData & { stopReason?: string }, config = summary.configFp): Promise<Packet> {
   const data: Parts = {}
   const chapters = summary.chapters.map(c => c.provenance && summary.model && c.provenance.model !== summary.model ? { ...c, excludeFromResume: true } : c)
   const hashes = config ? await buildChapterHashes(chapters, config, md) : null
@@ -16,7 +17,9 @@ export async function prepareSummary(md: string, summary: SummaryData, config = 
   const meta = buildMetaSidecar(chapters, summary.stepsFp, summary.stepModels)
   if (meta) data.meta = encode(meta)
   if (summary.charts && typeof summary.charts === 'object') data.charts = encode(summary.charts)
-  return packet(md, data)
+  const p = await packet(md, data)
+  if (summary.stopReason || chapters.some(c => c.processed === false || !isUsableText(c.summary))) p.incomplete = true
+  return p
 }
 
 export type Outcome = WriteResult | 'pending' | 'superseded' | 'part-conflict'
@@ -48,7 +51,7 @@ export async function sendParts(io: WritebackIO, path: string, p: Packet, report
         break
       }
       const tag = current.status === 'ok' && strong(current.etag) ? current.etag : undefined
-      if (current.status === 'ok' && !tag && p.partial) return 'pending'
+      if (current.status === 'ok' && !tag) return 'pending'
       const r = await io.write(side, text, current.status === 'missing' ? 'missing' : { etag: tag })
       if (r === 'saved') {
         if (report) report.files[kind] = 'saved'
@@ -74,7 +77,7 @@ export async function commitSummary(io: WritebackIO, path: string, p: Packet, ba
     if (latest.status !== 'ok' || await sha256Hex(latest.text) !== await sha256Hex(base.text)) return 'conflict'
     etag = strong(latest.etag) ? latest.etag : undefined
   }
-  const r = await io.write(path, p.md, base.status === 'missing' ? 'missing' : { etag })
+  const r = await io.write(path, p.md, base.status !== 'ok' ? 'missing' : etag ? { etag } : { previousText: base.text })
   if (r !== 'saved') return r
   // MD 已经生效。落盘失败也要争取在本次会话内补齐登记的字节。
   let storageError: PendingStorageError | undefined

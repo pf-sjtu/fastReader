@@ -70,6 +70,7 @@ function sanitizeEntry(raw: unknown): LibraryEntry | null {
     coverKey: typeof r.coverKey === 'string' ? r.coverKey : undefined,
     status: STATUSES.includes(r.status as BookStatus) ? (r.status as BookStatus) : 'unprocessed',
     summaryFile: typeof r.summaryFile === 'string' ? r.summaryFile : undefined,
+    resultVerified: r.resultVerified === true,
     // 空串当「没有」：空指纹没法做比对，留着只会让人误以为算过
     studyFp: typeof r.studyFp === 'string' && r.studyFp ? r.studyFp : undefined,
     reviewSummary: readReviewSummary(r.reviewSummary),
@@ -191,8 +192,9 @@ export function applyScan(index: LibraryIndex, files: ScannedFile[], opts: ScanO
       ...prev,
       size: f.size,
       mtime: f.mtime,
-      etag: f.etag ?? prev.etag,
+      etag: f.etag,
       status,
+      resultVerified: hasSummary && !isChanged && prev.summaryFile === summary && prev.resultVerified === true,
       summaryFile,
       stale: prev.stale || isChanged,
       missingScans: 0,
@@ -236,7 +238,7 @@ export function setStatus(
   summaryFile: string | undefined,
   now: number
 ): LibraryIndex {
-  return patchEntry(index, path, { status, summaryFile: status === 'unprocessed' ? undefined : summaryFile }, now)
+  return patchEntry(index, path, { status, resultVerified: status !== 'unprocessed', summaryFile: status === 'unprocessed' ? undefined : summaryFile }, now)
 }
 
 /** 序列化后超过上限时，淘汰"最近没打开、也没更新"的条目，直到放得下（至少保留一条） */

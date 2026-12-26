@@ -5,6 +5,8 @@ import { reasons } from '@/services/failure/describe'
 import { toast } from 'sonner'
 import i18n from '../../i18n'
 import { useBatchQueueStore, type BatchProcessingConfig, type BatchQueueItem } from '../../stores/batchQueueStore'
+import { activeLease, type BatchProcessingState } from '../../stores/batchQueueState'
+import { sameExecution, trackBatchAttempt } from '../../stores/batchQueueRunner'
 import { useConfigStore } from '../../stores/configStore'
 import { batchProcessingEngine, type BatchProcessingResult } from '../../services/batchProcessingEngine'
 import { cloudCacheService } from '../../services/cloudCacheService'
@@ -137,6 +139,11 @@ function stopQueueOnFatal(reason: string) {
   toast.error(i18n.t('batch.toast.stoppedFatal'), { description: reason })
 }
 
+/** 同一页停止再开始时，旧请求也可能晚于新租约返回。 */
+function holdsLease(initial: BatchProcessingState, current = useBatchQueueStore.getState()) {
+  return sameExecution(initial, current) && activeLease(current.runner)
+}
+
 /**
  * 处理队列中下一个 pending 项。全部通过 store.getState() 读写，不依赖组件闭包（避免读到旧 stats）。
  * @returns false 表示应停止循环（无待处理项或遇到致命错误）
@@ -152,7 +159,7 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef, approv
   }
 
   // 共享队列的执行租约：租约已被他人接管时本机必须停手，避免两边同时写结果
-  if (store.runner && store.runner.clientId !== store.clientId) {
+  if (!holdsLease(store)) {
     batchProcessingEngine.stop()
     store.stopProcessing()
     toast.error(i18n.t('batch.runnerTakenOver'))
@@ -175,7 +182,7 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef, approv
   if (!nextPending.uploadOnly && batchConfig.skipProcessed && batchConfig.processingMode === 'summary' && !cachedNames.current) {
     const status = await cloudCacheService.fetchCacheFileNamesStatus()
     const latest = useBatchQueueStore.getState()
-    if (!latest.isProcessing || latest.isPaused || latest.runner?.clientId !== latest.clientId) return false
+    if (!latest.isProcessing || latest.isPaused || !holdsLease(store, latest)) return false
     const next = latest.getNextPendingItem()
     if (!next || next.id !== nextPending.id) return true
     if (!checkPendingConfig(next)) return false
@@ -193,17 +200,36 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef, approv
 
   store.updateItem(nextPending.id, { status: 'processing', progress: 0 })
 
+  const finishAttempt = trackBatchAttempt(store, nextPending.id)
+  const unsubscribe = useBatchQueueStore.subscribe((current, previous) => {
+    if (previous.isProcessing && sameExecution(store, previous) && !holdsLease(store, current)) batchProcessingEngine.stop()
+  })
   try {
     // 只有设了上限才传「已花费」，未设上限时调用形态与之前完全一致
     const current = useBatchQueueStore.getState()
+    if (!holdsLease(store, current)) return false
     const spentArg = hasLimit(batchConfig.costLimit) ? [spentThisRound(current)] : []
     const result = approvals?.size
       ? await batchProcessingEngine.processItem(nextPending, batchConfig, cachedNames.current ?? undefined, spentArg[0], approvals)
       : await batchProcessingEngine.processItem(nextPending, batchConfig, cachedNames.current ?? undefined, ...spentArg)
-    const { markItemCompleted, markItemFailed, markItemSkipped } = useBatchQueueStore.getState()
+    if (!holdsLease(store)) return false
+    const latest = useBatchQueueStore.getState()
+    const { markItemCompleted, markItemFailed, markItemSkipped } = latest
+    if (!latest.isProcessing && !result.success) {
+      recordFailedSpend(nextPending.id, result.spentOnFailure)
+      if (result.uploadOnly) latest.updateItem(nextPending.id, { uploadOnly: true })
+      return false
+    }
+    if (result.libraryPause) {
+      recordFailedSpend(nextPending.id, result.spentOnFailure)
+      latest.updateItem(nextPending.id, { status: 'pending', progress: 0, error: result.libraryPause })
+      latest.pauseProcessing()
+      notifyBatch('paused')
+      toast.warning(result.libraryPause)
+      return false
+    }
 
     if (result.fatal && result.error === BATCH_CONFIG_MISMATCH) {
-      const latest = useBatchQueueStore.getState()
       latest.updateItem(nextPending.id, { status: 'pending', progress: 0 })
       if (latest.isProcessing && checkPendingConfig(nextPending)) pauseForSourceChange(nextPending)
       return false
@@ -285,8 +311,12 @@ export async function processNextPendingItem(cachedNames: CachedNamesRef, approv
       failOrRetry(nextPending.id, failReason, nextPending.fileName)
     }
   } catch (error) {
+    if (!holdsLease(store) || !useBatchQueueStore.getState().isProcessing) return false
     const message = error instanceof Error ? error.message : i18n.t('common.unknownError')
     failOrRetry(nextPending.id, message, nextPending.fileName)
+  } finally {
+    unsubscribe()
+    finishAttempt(useBatchQueueStore.getState())
   }
 
   // 失败书若已计费也可能把累计推过上限：同样在开始下一本之前暂停
@@ -316,8 +346,7 @@ export async function runBatchQueue(cachedNames: CachedNamesRef): Promise<void> 
   const pending = initial.queue.filter(item => item.status === 'pending')
   const current = () => {
     const s = useBatchQueueStore.getState()
-    return s.isProcessing && !s.isPaused && s.runner?.clientId === s.clientId &&
-      s.runner?.startedAt === initial.runner?.startedAt && checkPendingConfig(pending[0])
+    return s.isProcessing && !s.isPaused && holdsLease(initial, s) && checkPendingConfig(pending[0])
   }
   let approvals: LegacyApprovals | null = null
   if (pending.length && current() && pending.every(checkPendingConfig)) {
@@ -341,12 +370,13 @@ export async function runBatchQueue(cachedNames: CachedNamesRef): Promise<void> 
   }
   for (;;) {
     const state = useBatchQueueStore.getState()
-    if (!state.isProcessing || state.isPaused) return
+    if (!state.isProcessing || state.isPaused || !holdsLease(initial, state)) return
     if (!hasPending()) {
       finishQueue()
       return
     }
     if (!(await processNextPendingItem(cachedNames, approvals ?? undefined))) return
+    if (!holdsLease(initial)) return
     // store.nextItem() 在最后一项后会自动置 isProcessing=false，这里补上完成提示
     if (!hasPending()) {
       finishQueue()

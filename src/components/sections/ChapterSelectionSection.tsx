@@ -19,6 +19,8 @@ import { RunBudgetInput, RunEstimateNote } from './RunEstimateNote'
 import { parseRunLimit, type RunLimitDraft } from '@/services/runBudget'
 import { getRunLimitDraft, prepareRunSetup } from '@/stores/runBudgetStore'
 import { ConnectedReadingPurposePicker } from './ReadingPurposePicker'
+import { ExtractionDepthPanel } from './ExtractionDepthPanel'
+import { useDepthSelection } from './useDepthSelection'
 import { ChapterSelectionControls } from './ChapterSelectionControls'
 
 // 格式化字符数为 k 单位（一位小数）
@@ -92,8 +94,9 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
 
   // 书级上下文快照开启时：预估单列快照增量；对已有结果的书开跑前确认会重新计费
   const [rebillOpen, setRebillOpen] = useState(false)
-  const { estimate, bookContextOn, detailed, pricingKnown, pending, failed, retry, config } = useBookContextEstimate({
-    extractedChapters, selectedChapters, bookData, customPrompt, file, getBookId,
+  const depthSelection = useDepthSelection(extractedChapters, selectedChapters, file)
+  const { estimate, baseline, bookContextOn, detailed, pricingKnown, pending, failed, retry, config } = useBookContextEstimate({
+    extractedChapters, selectedChapters, bookData, customPrompt, file, getBookId, depths: depthSelection.depths,
   })
   const [input, setInput] = useState<{ file: File; draft: RunLimitDraft }>()
   const draft = input?.file === file ? input?.draft : file ? getRunLimitDraft(file) : undefined
@@ -102,7 +105,7 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
     extractedChapters.length === 0 || processing || extractingChapters || selectedChapters.size === 0
   // 等待本机历史探测期间选择或配置已改变时，不能沿用旧预估启动。
   const active = useRef<object | null>(null)
-  const setup = useMemo(() => ({ file, draft, estimate }), [file, draft, estimate])
+  const setup = useMemo(() => ({ file, draft, estimate, config }), [file, draft, estimate, config])
   useLayoutEffect(() => {
     active.current = disabled ? null : setup
     return () => { active.current = null }
@@ -218,6 +221,10 @@ export const ChapterSelectionSection = memo(function ChapterSelectionSection({
           })}
         </div>
 
+        {config.processingOptions.processingMode === 'summary' &&
+          <ExtractionDepthPanel {...depthSelection} selected={selectedChapters} chapters={extractedChapters}
+            book={JSON.stringify([bookData?.title, bookData?.author, file?.name, file?.size])} zh={zh}
+            disabled={processing || extractingChapters} detailed={detailed} baseline={baseline} />}
         <details className="space-y-3 rounded-lg border p-3">
           <summary className="cursor-pointer text-sm font-medium">
             {zh ? '提炼偏好' : 'Preferences'}

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, type ComponentProps, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import type { TFunction } from 'i18next'
-import { ChevronsLeft, ChevronUp, Layers, List, Minimize2, PanelRightOpen, Undo2 } from 'lucide-react'
+import { ChevronsLeft, ChevronUp, Layers, List, PanelRightOpen, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { ChapterSummaryNavigation } from '@/components/ChapterSummaryNavigation'
@@ -52,7 +52,6 @@ interface Props extends Pick<ReaderWorkspaceProps, 'processing' | 'totalChapters
   setCompanionOpen: (open: boolean) => void
   setCompanionWidth: (width: number) => void
   focusMode: boolean
-  toggleFocusMode: () => void
 }
 
 export function WorkspaceLayout({
@@ -61,7 +60,7 @@ export function WorkspaceLayout({
   currentViewingChapter, viewingIndex, processedCount, showTop, navOpen, setNavOpen,
   dockSheetOpen, setDockSheetOpen, navWidth, navCollapsed, setNavWidth, setNavCollapsed,
   companionTab, companionOpen, companionWidth, setCompanionTab, setCompanionOpen,
-  setCompanionWidth, focusMode, toggleFocusMode,
+  setCompanionWidth, focusMode,
 }: Props) {
   // "返回上一位置"：跳转会打断阅读，这里给一条随时可回的退路
   const backChip = link.canBack ? (
@@ -122,7 +121,7 @@ export function WorkspaceLayout({
   if (compact) {
     return (
       <div className="flex h-full min-h-0 flex-col gap-2">
-        <div className="flex shrink-0 items-center gap-2">
+        {!focusMode && <div className="flex shrink-0 items-center gap-2">
           <Button variant="outline" size="sm" className="min-h-10 flex-1 gap-2" onClick={() => setNavOpen(true)}>
             <List className="h-4 w-4" />
             {t('mobile.chapters')}
@@ -131,8 +130,8 @@ export function WorkspaceLayout({
             <Layers className="h-4 w-4" />
             {t('workspace.mobile.dock')}
           </Button>
-        </div>
-        <main ref={setBodyEl} data-click-delegate="workspace-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain" {...link.bodyHandlers}>
+        </div>}
+        <main ref={setBodyEl} data-reading-focus={focusMode || undefined} data-click-delegate="workspace-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain" {...link.bodyHandlers}>
           {body}
         </main>
         {link.floating}
@@ -237,22 +236,12 @@ export function WorkspaceLayout({
 
       <main
         ref={setBodyEl}
+        data-reading-focus={focusMode || undefined}
         data-click-delegate="workspace-body"
         className="relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
         {...link.bodyHandlers}
       >
         {body}
-        {focusMode && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="fixed right-4 top-4 z-20 gap-1.5 bg-background/90 backdrop-blur"
-            onClick={toggleFocusMode}
-          >
-            <Minimize2 className="h-3.5 w-3.5" />
-            {t('workspace.focus.exit')}
-          </Button>
-        )}
       </main>
 
       {/* 对照栏：收起时保持挂载（只是隐藏），图谱不必重新布局 */}
@@ -292,7 +281,7 @@ export function WorkspaceLayout({
         </div>
       )}
 
-      {showTop && (
+      {!focusMode && showTop && (
         <Button
           size="icon"
           className="fixed bottom-6 left-6 z-30 size-11 rounded-full shadow-lg"

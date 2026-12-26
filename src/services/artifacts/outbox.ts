@@ -3,6 +3,7 @@ import { logger } from '@/lib/logger'
 import { artifactTarget } from './io'
 import { acknowledge } from '../localData/status'
 import { protectedWrite } from '../localData/storage'
+import { DAV_CAPABILITY_EVENT } from '../webdav/capabilities'
 
 export interface Entry<T> {
   id: string
@@ -81,7 +82,10 @@ export function createArtifactOutbox<T>(
     }, delay)
   }
 
-  if (typeof window !== 'undefined') window.addEventListener('online', schedule)
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', schedule)
+    window.addEventListener(DAV_CAPABILITY_EVENT, schedule)
+  }
   return {
     enqueue(key: string, value: T, id: string = crypto.randomUUID()) {
       const scope = target()

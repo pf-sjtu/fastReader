@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next'
 import type { GroupBy, RecommendReason } from '@/services/library/libraryOrganize'
+import { stages, type Stage } from '@/services/library/dashboard'
 
 /** 书的体积：书卡、悬浮卡、详情用同一个格式（≥1MB 一位小数，否则 KB） */
 export const formatBookSize = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
@@ -77,6 +78,7 @@ export function categoryTone(name: string): CategoryTone {
 
 /** i18n 要求静态 key：分组键 → 文案（作者/目录名/出版社直接显示原文）。by 用来区分「未知」是未知作者还是未标注 */
 export function groupLabel(t: TFunction, key: string, by?: GroupBy): string {
+  if (by === 'status' && !['partial', 'done', 'unprocessed'].includes(key) && Object.hasOwn(stages, key)) return stages[key as Stage]
   if (key.startsWith('a:') || key.startsWith('d:') || key.startsWith('p:') || key.startsWith('y:')) return key.slice(2)
   if (key.startsWith('c:')) return categoryLabel(t, key.slice(2))
   switch (key) {

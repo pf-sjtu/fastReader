@@ -14,7 +14,7 @@ import { showSyncFailure } from '@/services/failure/syncNotice'
 import { PendingStorageError } from '@/services/cloudWrite/pending'
 import { saveWhole } from '../services/cloudWrite/upload'
 import { metadataFormatter } from '../services/metadataFormatter'
-import { chaptersComplete, missingBookStep } from '@/utils/chapterResults'
+import { runComplete } from '@/services/regeneration/completion'
 import { getActiveExtractionVersion } from '../services/extraction/version'
 import { toast } from 'sonner'
 import type { BookSummary } from '../hooks/useBookProcessing'
@@ -74,7 +74,7 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
       epubTocDepth: processingOptions.epubTocDepth,
       selectedChapters: selectedChapters,
       chapterCount: bookSummary.chapters.length,
-      ...(bookSummary.stopReason || !chaptersComplete(bookSummary.chapters) || missingBookStep(bookSummary)
+      ...(bookSummary.stopReason || !runComplete(bookSummary)
         ? { isPartial: true } : {}),
       originalCharCount: originalCharCount,
       processedCharCount: processedCharCount,
@@ -128,7 +128,7 @@ export const UploadToWebDAVButton: React.FC<UploadToWebDAVButtonProps> = ({
 
     const report = summaryReport()
     try {
-      const start = await startSummary(file.name)
+      const start = await startSummary(file.name, fixedIO(undefined, true))
       const fileName = generateFileName()
       const p = await prepareSummary(generateMarkdownContent(await sourceDigest(file)), bookSummary)
       let verifyUpload = () => start.io.read(start.path)

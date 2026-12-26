@@ -8,7 +8,8 @@ import type { ChapterData } from '@/services/epubProcessor'
 import { matchesDefaultUnselectTitle } from '@/services/constants'
 import { useConfigStore } from '@/stores/configStore'
 import { detectBookFormat, isPlainTextBook } from '@/utils/file'
-import { plainBookTitle, readPlainText, splitPlainText } from '@/services/pipeline/plainText'
+import { plainBookTitle } from '@/services/pipeline/plainText'
+import { extractPlainBook } from '@/services/pipeline/extractPlainBook'
 import type { GenerationCounter } from '@/utils/runGuard'
 import { logger } from '@/lib/logger'
 import { bookIdentity, canHash } from '@/services/pipeline/cacheKeys'
@@ -186,6 +187,7 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
       }
       let processor: BookProcessor | null = null
       let pdfReport: PdfReadReport | undefined
+      let plainReport: PreflightReport | null | undefined
 
       setExtractingChapters(true)
       setPreflight(null)
@@ -221,14 +223,14 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
             applyExtractionVersion(epub, version)
             return epub.extractBookData(targetFile, ...extractionArgs(processingOptions))
           }
-          // .txt / .md：没有解析器，正文就是文件本身（批量处理一直是这么做的）
-          const text = await readPlainText(targetFile)
-          if (!text.trim()) throw new Error(t('upload.emptyFile', { name: targetFile.name }))
+          const { chapters, report } = await extractPlainBook(targetFile, controller.signal)
+          if (!chapters.length) throw new Error(t('upload.emptyFile', { name: targetFile.name }))
+          plainReport = report
           return {
             title: plainBookTitle(targetFile.name),
             author: '',
             plain: true,
-            chapters: splitPlainText(text, plainBookTitle(targetFile.name)),
+            chapters,
           }
         }
         // 有处理记录的书沿用记录的提取版本（缺记录按版本 1），新书用当前版本；
@@ -279,7 +281,8 @@ export function useBookFile(generationRef: MutableRefObject<GenerationCounter>) 
         setActiveExtractionVersion(version, decided?.reason !== 'cloud-unknown')
         setBookData({ title: result.title, author: result.author })
         // 提取预检：只判断不改文本；空章与乱码章默认不勾选，预检本身失败不挡路
-        const report = safeRunPreflight({
+        // null 表示已经执行但失败，不能在主线程再跑一次。
+        const report = plainReport !== undefined ? plainReport : safeRunPreflight({
           chapters: result.chapters,
           format: format ?? 'text',
           pdf: pdfReport && {

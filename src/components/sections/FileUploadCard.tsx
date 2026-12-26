@@ -94,6 +94,9 @@ export function FileUploadCard({
 
   return (
     <Card>
+      <span role="status" className={compact && extractingChapters ? 't-caption px-2.5 sm:px-4' : 'sr-only'}>
+        {extractingChapters && !pdfImport && t('progress.extractingChapters')}
+      </span>
       {file && selectionReady && (
         <div className="flex min-w-0 items-center gap-2 px-2.5 sm:px-4">
           <span className="min-w-0 flex-1 truncate text-sm font-medium" title={file.name}>{file.name}</span>

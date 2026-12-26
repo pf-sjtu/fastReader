@@ -1,0 +1,18 @@
+[
+  {"id":"重复段不同间隔","rule":"duplicate","summary":"汽轮机的出力受到蒸汽温度的影响。\n\n关于机械效率。\n\n汽轮机的出力受到蒸汽温度的影响。","source":"汽轮机。","expect":"review"},
+  {"id":"数字标点有意义","rule":"duplicate","summary":"年内全部门店的收入增长率为12.5%。\n\n年内全部门店的收入增长率为125%。","source":"门店。","expect":"clear"},
+  {"id":"万和千分位","rule":"number","summary":"展览期间累计到访2.5万人。","source":"展览期间累计到访25,000人。\n展览延期。","expect":"clear","block":0},
+  {"id":"不同百分数","rule":"number","summary":"预算中的原料占比为40%。","source":"预算中的原料占比为百分之六十。","expect":"review","block":0},
+  {"id":"同数不同量纲","rule":"number","summary":"车间产量是120公斤。","source":"车间产量是120吨。","expect":"unavailable"},
+  {"id":"跨语种汉字数字","rule":"number","summary":"工人数量超过三十人。","source":"There were more than thirty workers.","expect":"unavailable"},
+  {"id":"跨语种阿拉伯数字","rule":"number","summary":"学校始建于1998年。","source":"The school was founded in 1998.","expect":"clear","block":0},
+  {"id":"引文全角标点","rule":"quote","summary":"> 潮水退去，旧桥的石墩浮出了水面。","source":"潮水退去,旧桥的石墩浮出了水面。","expect":"clear","block":0},
+  {"id":"引文缺失","rule":"quote","summary":"> 星光照亮了蜿蜒的山路。","source":"在配电箱上安装一个开关。","expect":"review"},
+  {"id":"原文为空","rule":"quote","summary":"> 按照图纸剪裁。","source":"  ","expect":"unavailable"},
+  {"id":"同义标题","rule":"title","title":"冰川融化速度","summary":"冰层消融得越来越快。","source":"冰川融化速度。","expect":"review"},
+  {"id":"短标题","rule":"title","title":"第三章","summary":"秋天的故事。","source":"秋天。","expect":"clear"},
+  {"id":"旁路要点缺失","rule":"meta","summary":"方法。\n<!--juhua:meta-->\n{\"oneLine\":\"方法论\"}","source":"方法。","expect":"error"},
+  {"id":"旧版未带旁路","rule":"meta","summary":"没有附加信息的旧结果。","source":"旧结果。","expect":"unavailable"},
+  {"id":"跨语种无对应原名","rule":"entity","summary":"艾琳是这里的主人。","source":"The owner arrived.","name":"艾琳","expect":"unavailable"},
+  {"id":"跨语种原名映射","rule":"entity","summary":"贝尔正在解题。","source":"Bell is solving a problem.","name":"贝尔","alias":"Bell","expect":"clear"}
+]

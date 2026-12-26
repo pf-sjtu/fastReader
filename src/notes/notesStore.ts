@@ -11,6 +11,7 @@ import { create } from 'zustand'
 import { createStore, get, set } from 'idb-keyval'
 import { artifactPath, artifactTarget, buildEnvelope, loadArtifactResult, syncContextFor, writeArtifact, type ArtifactIO, type ArtifactLoad, type SyncContext } from '@/services/artifacts'
 import { webdavTargetToken } from '@/services/webdavProxyUtils'
+import { isStrongTag, readDavCapabilities } from '@/services/webdav/capabilities'
 import { createArtifactOutbox } from '@/services/artifacts/outbox'
 import { protectEdit } from '@/services/localData/status'
 import { readPendingNotes } from '@/services/localData/pending'
@@ -91,16 +92,6 @@ export function createNotesArtifacts(opts?: NotesArtifactsOptions): NotesArtifac
         ? { io: opts.io, syncPath: opts.syncPath ?? DEFAULT_SYNC_PATH, bookKey }
         : null
 
-  const writeText: PlainWriter =
-    opts?.writeText ??
-    (async (path, text, target) => {
-      try {
-        return (await webdavService.putFileContents(path, text, true, undefined, target)).success
-      } catch {
-        return false
-      }
-    })
-
   // 记住读到过的信封：版本更高 / 读不懂 / 这一轮没读成时，saveArtifact 会拒绝覆盖
   const knownByBook = new Map<string, ArtifactLoad<unknown>>()
 
@@ -147,17 +138,41 @@ export function createNotesArtifacts(opts?: NotesArtifactsOptions): NotesArtifac
         const merged = remoteNotes ? mergeNotes(file.notes, remoteNotes, notesDeps.now()) : file.notes
         // 含原文笔记（含墓碑）才升到 v3：旧客户端读到会只读，不会把原文笔记抹成总结笔记
         const data: NotesFile = notesFileOf(merged)
-        if (remoteNotes && notesEqual(merged, remoteNotes)) return data
-        const result = await writeArtifact(envelope(data), ctx, known)
+        const copyPath = `${ctx.syncPath.replace(/\/+$/, '')}/${notesCopyName(title, author)}`
+        const text = JSON.stringify(notesFileOf(visibleNotes(merged)))
+        const equal = !!remoteNotes && notesEqual(merged, remoteNotes)
+        let writeCopy = () => opts?.writeText?.(copyPath, text) ?? Promise.resolve(false)
+        if (target) {
+          const caps = readDavCapabilities(target)
+          if (known?.status === 'ok' ? !isStrongTag(known.etag) || caps.replace !== 'verified'
+            : known?.status !== 'missing' || caps.create !== 'verified') return false
+          // 先取得副本版本，再提交信封，防止较旧的信封作者覆盖较新的副本。
+          const token = await webdavTargetToken(target)
+          const prior = await webdavService.getFileContents(copyPath, 'text', { versioned: true, target: token })
+          if (artifactTarget() !== target) return false
+          const missing = prior.status === 404
+          if (prior.success && prior.data === text) {
+            if (equal) return data
+            writeCopy = async () => true
+          } else {
+            if (missing ? caps.create !== 'verified' : !prior.success || !isStrongTag(prior.etag) || caps.replace !== 'verified') return false
+            if (equal) {
+              const latest = await loadArtifactResult<NotesFile>('notes', ctx)
+              if (latest.status !== 'ok' || known?.status !== 'ok' || latest.etag !== known.etag) continue
+            }
+            writeCopy = async () => artifactTarget() === target &&
+              (await webdavService.putFileContents(copyPath, text, !missing, prior.etag, token)).success
+          }
+        } else if (equal) return data
+        const result = equal ? 'saved' : await writeArtifact(envelope(data), ctx, known)
         if (result === 'conflict') continue
         if (result !== 'saved') {
           logger.warn('[notes] 云端信封写入失败', artifactPath(ctx.syncPath, bookKey, 'notes'))
           return false
         }
-        const copyPath = `${ctx.syncPath.replace(/\/+$/, '')}/${notesCopyName(title, author)}`
-        const ok = await writeText(copyPath, JSON.stringify(notesFileOf(visibleNotes(merged))),
-          target ? await webdavTargetToken(target) : undefined)
+        const ok = await writeCopy()
         if (!ok) logger.warn('[notes] 人可读副本写入失败', copyPath)
+        if (!ok && target) return false
         return ctx.io.readVersion ? data : true
       }
       return false

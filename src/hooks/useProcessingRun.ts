@@ -14,7 +14,9 @@ import { useTranslation } from 'react-i18next'
 import { RunSetupError, takeRunSetup } from '@/stores/runBudgetStore'
 import { runSinglePipeline, withSingleRun, singleRunCache, singleRunAI } from '@/services/singleRun'
 import { captureRunConfig } from '@/services/runConfig'
-import { clearRun } from '@/services/runRecovery/store'
+import { syncFeedback, endFeedback } from '@/services/processingFeedback'
+import { getRunDepths } from '@/services/extractionDepth'
+import { finishRun as finishRecovery, readRun } from '@/services/runRecovery/store'
 import type { RecoverySource, ResumeBookInput } from '@/services/runRecovery/execution'
 import { toast } from 'sonner'
 import type { ChapterData } from '@/services/epubProcessor'
@@ -26,14 +28,14 @@ import { isAbortError, waitForSettled, type GenerationCounter } from '@/utils/ru
 import { formatCount } from '@/services/runEstimate'
 import { logger } from '@/lib/logger'
 import { useReadingPurposeStore } from '@/stores/readingPurposeStore'
-import { type PipelinePhase, type PipelineWarning } from '@/services/pipeline/bookPipeline'
+import { PHASE_STEP_KEY, WARNING_KEY } from './processingLabels'
 import {
   recordHistory,
   syncMindMapResult,
   syncSummaryResult,
 } from '@/services/pipeline/persistence'
 import { withCloudResume } from '@/services/pipeline/cloudResume'
-import { summaryPromptFp } from '@/services/regeneration/regenerate'
+import { runPromptFingerprints } from '@/services/regeneration/regenerate'
 import { stampRunResult } from '@/services/regeneration/runStamp'
 import { beginBookRun, beginBookRunWith, endBookRun } from '@/services/usage/recorder'
 import { getPersistableExtractionVersion } from '@/services/extraction/version'
@@ -44,20 +46,6 @@ import { currentIndexScope } from '@/services/crossBook/updateLocal'
 const RESTART_WAIT_MS = 5000
 /** 主动中止会同时触发 cancel 回调与 AbortError 分支：固定 id 去重 */
 const CANCELLED_TOAST_ID = 'processing-cancelled'
-
-const PHASE_STEP_KEY: Record<Exclude<PipelinePhase, 'chapters'>, string> = {
-  connections: 'progress.analyzingConnections',
-  overall: 'progress.generatingOverallSummary',
-  charts: 'progress.generatingKeyCharts',
-  combined: 'progress.generatingCombinedMindMap',
-}
-
-const WARNING_KEY: Partial<Record<PipelineWarning, string>> = {
-  connections: 'progress.postPhaseConnectionsFailed',
-  overall: 'progress.postPhaseOverallFailed',
-  charts: 'progress.postPhaseChartsFailed',
-  combined: 'progress.postPhaseCombinedFailed',
-}
 
 export interface ProcessingRunDeps {
   recoverySource?: RecoverySource
@@ -116,7 +104,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
     // 阅读目的是会话级选择：开跑时读一次并记为当前结果的目的（元数据 / 标题栏读 activePurpose）
     const readingPurpose = resume?.record.purpose ?? useReadingPurposeStore.getState().purpose
     const state = useConfigStore.getState()
-    const config = resume?.config ?? captureRunConfig(state, { customPrompt, readingPurpose })
+    const config = resume?.config ?? captureRunConfig(state, { customPrompt, readingPurpose, depths: getRunDepths(file) })
     const { processingOptions, aiConfig, promptConfig } = config
     const mode = processingOptions.processingMode
     const title = bookData?.title || ''
@@ -151,7 +139,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
       // 云端状态不明下的临时判断不写（返回 null），免得把临时状态固化成本机证据
       if (extractionVersion) await writeLocalMark(bookId || null, extractionVersion)
       const { checkCost, localCache, cloudResume, context, runPins } = await singleRunCache(session, author, bookId, start)
-      if (!resume && checkCost && !await checkResumeCost(file.name, chapters, context, aiConfig.model, localCache, cloudResume)) return
+      if (!resume && checkCost && !await checkResumeCost(file.name, chapters, context, aiConfig.model, localCache, cloudResume, config.depths)) return
       if (!isCurrentRun()) return
       const cache = withCloudResume(localCache, cloudResume, bookId)
 
@@ -178,6 +166,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         const chapterPosition = new Map(chapters.map((c, i) => [c.id, i]))
 
         const result = await runSinglePipeline({
+          depths: config.depths,
           chapters,
           mode,
           ai,
@@ -233,28 +222,34 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
 
         const davOn = dav.enabled
         if (mode === 'summary') {
-          const promptFp = await summaryPromptFp({
+          const promptFps = await runPromptFingerprints({
             promptConfig,
             bookType: processingOptions.bookType,
             readingPurpose,
             customPrompt,
-          }).catch(() => '')
+          }, config.depths)
           // 逐章来源 + 生成模型 + 书级产物的章节指纹（下游过期判断用）
+          // 额度或网络停派也可能留下尚未并入整章的分段断点。
+          const saved = record && await readRun().catch(() => null)
+          if (!isCurrentRun()) return
+          const retained = saved && saved.id === record?.id && saved.segmentChapters?.length
           const summary: BookSummary = stampRunResult({
             title,
             author,
             chapters: result.chapters,
+            selectedChapterIds: chapters.map(ch => ch.id),
             stopReason: result.stopReason,
-            runRecordId: result.stopReason === 'login' ? record?.id : undefined,
+            runRecordId: result.stopReason === 'login' || retained ? record?.id : undefined,
             endedWithLimit: !!(record?.budget || limit),
             connections: result.connections,
             overallSummary: result.overall,
             charts: result.charts ?? null,
             chartsError: result.chartsError ?? null,
-          }, { model: aiConfig.model, promptFp, now: Date.now(), hits: runPins?.hits })
+          }, { model: aiConfig.model, ...promptFps, now: Date.now(), hits: runPins?.hits })
           summary.configFp = localCache?.configFp
           setBookSummary(summary)
           if (summary.charts) cloudCacheKeyRef.current = file.name
+          if (davOn && dav.autoSync && start && result.stats.usable > 0) syncFeedback(signal)
           const sync = await syncSummaryResult(summary, file.name, processingOptions.chapterNamingMode, {
             runMetadata: {
               source,
@@ -292,6 +287,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
             isPartial: result.isPartial,
           }
           if (result.stats.usable > 0 && mapTarget) {
+            syncFeedback(signal)
             const failed = await syncMindMapResult(mindMap, file.name, manifest, mapTarget, maps)
             if (failed && isCurrentRun()) {
               if (failed === true || await retryUpload(failed, true) === 'failed') toast.warning(t('progress.syncFailed'))
@@ -301,7 +297,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         if (!isCurrentRun()) return
 
         if (record && result.stopReason !== 'login') {
-          await clearRun(record.id).catch(() => toast.warning('未能清除本机任务记录。'))
+          await finishRecovery(record.id).catch(() => toast.warning('未能清除本机任务记录。'))
         }
         if (result.stopReason) {
           const message = result.stopReason === 'budget' ? '本轮已结束，已保留完成的章节。' : reasons[result.stopReason]
@@ -351,6 +347,7 @@ export function useProcessingRun(deps: ProcessingRunDeps) {
         if (processingOptions.enableNotification) await notificationService.sendErrorNotification(msg)
       }
     } finally {
+      endFeedback(signal)
       // 中止 / 失败时也要把已花的用量提交（成功路径已结束，这里是空操作）
       if (generationRef.current.isCurrent(generation)) endBookRun(usageRunKey)
       if (generationRef.current.isCurrent(generation)) {

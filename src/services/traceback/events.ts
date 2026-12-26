@@ -14,3 +14,6 @@ export interface TraceFindDetail {
 export function dispatchFindSummary(sourceChapterId: string, text: string): void {
   window.dispatchEvent(new CustomEvent<TraceFindDetail>(TRACE_FIND_EVENT, { detail: { sourceChapterId, text } }))
 }
+
+/** 原文渲染完毕后，问书返回可取消旧的定位并接管滚动恢复。 */
+export const SOURCE_VIEWPORT_EVENT = 'juhua:source-viewport'

@@ -6,6 +6,9 @@ import { useBookTextIndex } from '@/hooks/useBookTextIndex'
 import { applyDepth } from '@/study/depth'
 import { studyKeyOf } from '@/study/persistence'
 import { useStudyStore } from '@/study/studyStore'
+import { StudyConsent } from '@/components/study/StudyConsent'
+import { useConfigStore } from '@/stores/configStore'
+import { webdavTargetKey } from '@/services/webdavProxyUtils'
 import { useBookReview } from '@/study/review/useBookReview'
 import { useWorkspaceLinking } from './useWorkspaceLinking'
 import { useSummaryTraceback } from './useSummaryTraceback'
@@ -44,22 +47,28 @@ export function useWorkspaceContent({
 }: Options) {
   // 学习数据按书的内容指纹绑定；处理中章节还在变，等结果稳定再绑定
   const studyKey = studyKeyOf(bookSummary)
+  const bookKey = bookKeyOf(bookSummary)
+  const studyTarget = useConfigStore(s => s.webdavConfig.enabled ? webdavTargetKey(s.webdavConfig) : '')
   // 原文块词法索引（问书检索原文；书内 / 跨书搜索复用）：跟随原文三态，只在本机构建
-  const textIndex = useBookTextIndex(bookKeyOf(bookSummary), trace?.sourceState, trace?.sources)
+  const textIndex = useBookTextIndex(bookKey, trace?.sourceState, trace?.sources)
   const studyAuto = useStudyStore((s) => s.auto)
   useEffect(() => {
     if (processing) return
-    // 先等本地缓存加载完再自动补齐：否则 IndexedDB 里已有的速读 / 自测会被重复生成
+    // 切书、恢复只读、关闭开关或离开工作台，都要让旧回调和后续批次失效。
+    const scope = new AbortController()
     const { bind, autoGenerate } = useStudyStore.getState()
-    void bind(bookSummary).then(() => { if (!skipAutoStudy) return autoGenerate(bookSummary) })
+    void bind(bookSummary).then(() => {
+      if (!scope.signal.aborted && studyAuto && !skipAutoStudy) return autoGenerate(bookSummary, { signal: scope.signal })
+    })
     // 顺手把这本书「当前各章总结指纹」记进书库索引：书库索引本身不存章节总结，
     // 而「清理过时产物」要靠它判断信封里的速读 / 自测是不是按旧总结生成的
-    useLibraryStore.getState().touchStudyFp(bookKeyOf(bookSummary), studyKey)
-    // 只在指纹变化 / 开关变化时重新绑定
+    useLibraryStore.getState().touchStudyFp(bookKey, studyKey)
+    return () => scope.abort()
+    // 书身份与内容指纹相同时，工作台重绘不打断在途生成。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studyKey, processing, studyAuto, skipAutoStudy])
-  useBookReview(bookKeyOf(bookSummary), !processing)
-  const kit = useStudyStore((s) => s.data.kit)
+  }, [bookKey, studyKey, studyTarget, processing, studyAuto, skipAutoStudy])
+  useBookReview(bookKey, !processing)
+  const kit = useStudyStore((s) => s.artifactBookKey === bookKey && s.bookKey === studyKey ? s.data.kit : null)
   const depth = useStudyStore((s) => s.depth)
   // 阅读深度只改"显示用"的章节总结；实体索引/缓存/导出仍用全文
   const displaySummary = useMemo(
@@ -108,7 +117,7 @@ export function useWorkspaceContent({
   // 同一实体被图表拆成两个节点（KKR / Kohlberg Kravis Roberts）时按各章旁路合并后再给图表和联动用
   const mergedCharts = useMemo(() => mergeAliasedEntities(bookSummary.charts, bookSummary.chapters.map((c) => c.meta)), [bookSummary.charts, bookSummary.chapters])
   const linkSummary = useMemo(() => (mergedCharts === bookSummary.charts ? bookSummary : { ...bookSummary, charts: mergedCharts }), [bookSummary, mergedCharts])
-  const link = useWorkspaceLinking({
+  const linking = useWorkspaceLinking({
     bookSummary: linkSummary,
     processing,
     bodyEl,
@@ -116,6 +125,12 @@ export function useWorkspaceContent({
     navigateChapter: handleNavClick,
     expandChapter,
   })
+  const link = {
+    ...linking,
+    floating: <>{linking.floating}{!processing && !skipAutoStudy && (
+      <StudyConsent key={JSON.stringify([bookKey, studyKey, studyTarget])} book={bookSummary} fp={studyKey} />
+    )}</>,
+  }
   // 总结溯源：在联动插件之后追加「看原文」入口与章节卡上的核验计数
   const chapterExtras = useSummaryTraceback({
     chapters: bookSummary.chapters,

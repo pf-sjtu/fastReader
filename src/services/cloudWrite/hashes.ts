@@ -1,9 +1,17 @@
+import { depthFingerprint } from '../extractionDepth'
 import { sha256Hex } from '../pipeline/cacheKeys'
 import { parseUnifiedMarkdown } from '../metadataFormatter'
 import { writtenChapter, isUsableText } from '@/utils/resultStatus'
 import type { Chapter, BookStepsFp } from '@/types/book'
 
 export const CHAPTER_HASH_VERSION = 2
+export const MIXED_HASH_VERSION = 3
+export function versionedEntries(chapters: HashEntry[]) {
+  // 明示标准档，丢字段的混合旁路不能被认作旧版标准结果。
+  return chapters.some(c => c.depthFp && c.depthFp !== 'standard')
+    ? { version: MIXED_HASH_VERSION, chapters: chapters.map(c => ({ ...c, depthFp: c.depthFp ?? 'standard' })) }
+    : { version: CHAPTER_HASH_VERSION, chapters: chapters.map(({ depthFp: _depth, ...entry }) => entry) }
+}
 export interface HashEntry {
   index: number
   title: string
@@ -12,6 +20,7 @@ export interface HashEntry {
   sourceId?: string
   ctx?: string
   legacy?: boolean
+  depthFp?: string
 }
 export interface ChapterHashFile {
   version: number
@@ -38,6 +47,8 @@ export async function buildChapterHashes(chapters: readonly Input[], config: str
   for (const [index, ch] of written.entries()) {
     if (!ch.content || (ch.summary !== undefined && !isUsableText(ch.summary)) || ch.provenance?.instruction || ch.excludeFromResume) continue
     const entry: HashEntry = { index, title: ch.title, hash: await chapterContentHash(ch.title, ch.content) }
+    const fp = depthFingerprint(ch.extractionDepth)
+    if (fp) entry.depthFp = fp
     if (parsed) {
       const summary = parsed[index]?.summary
       if (!summary || !isUsableText(summary) || !ch.summary || await resultHash(summary) !== await resultHash(ch.summary)) continue
@@ -47,17 +58,22 @@ export async function buildChapterHashes(chapters: readonly Input[], config: str
     }
     entries.push(entry)
   }
-  return entries.length || parsed ? { version: CHAPTER_HASH_VERSION, config, count: written.length, chapters: entries, ...(parsed ? { v2: true as const } : {}) } : null
+  return entries.length || parsed ? { ...versionedEntries(entries), config, count: written.length, ...(parsed ? { v2: true as const } : {}) } : null
 }
 
 export function parseChapterHashes(text: string | null | undefined): ChapterHashFile | null {
   if (!text) return null
   try {
     const raw = JSON.parse(text)
-    if (raw?.version !== CHAPTER_HASH_VERSION || typeof raw.config !== 'string' || !raw.config ||
+    const mixed = raw?.version === MIXED_HASH_VERSION
+    if ((!mixed && raw?.version !== CHAPTER_HASH_VERSION) || typeof raw.config !== 'string' || !raw.config ||
       !Number.isInteger(raw.count) || raw.count < 0 || !Array.isArray(raw.chapters)) return null
     const chapters = raw.chapters.filter((c: HashEntry) => Number.isInteger(c?.index) && c.index >= 0 &&
       typeof c.hash === 'string' && typeof c.title === 'string')
+    if (mixed ? chapters.length !== raw.chapters.length ||
+      chapters.some((c: HashEntry) => c.depthFp !== 'standard' &&
+        (typeof c.depthFp !== 'string' || !/^depth:v\d+:(deep|brief):[0-9a-f]{28}$/.test(c.depthFp)))
+      : chapters.some((c: HashEntry) => 'depthFp' in c)) return null
     if ('v2' in raw && (raw.v2 !== true || chapters.length !== raw.chapters.length ||
       chapters.some((c: HashEntry) => ![c.hash, c.result, ...(c.ctx === undefined ? [] : [c.ctx])].every(v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v))
         || (c.sourceId !== undefined && typeof c.sourceId !== 'string')))) return null

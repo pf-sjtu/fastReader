@@ -14,6 +14,7 @@ import { useBatchFileSelection } from './batch/useBatchFileSelection'
 import { useBatchQueueControls } from './batch/useBatchQueueControls'
 import { BatchFileTab, type BatchOptions } from './batch/BatchFileTab'
 import { BatchQueueTab } from './batch/BatchQueueTab'
+import { observingBatch } from '@/stores/batchQueueState'
 
 interface BatchProcessingDialogProps {
   children?: React.ReactNode
@@ -34,6 +35,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
   const processingOptions = useProcessingOptions()
   const controls = useBatchQueueControls()
   const canClear = useCanClearQueue()
+  const readOnly = useBatchQueueStore(observingBatch)
 
   const [isOpen, setIsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'config' | 'queue'>('config')
@@ -43,6 +45,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
   const selectedCount = options.maxFiles > 0 ? Math.min(options.maxFiles, selectedFiles.length) : selectedFiles.length
 
   const handleStartBatch = async () => {
+    if (observingBatch(useBatchQueueStore.getState())) return
     if (selectedFiles.length === 0) {
       toast.error(t('batch.selectFilesTitle'), { description: t('batch.selectFilesDesc') })
       return
@@ -51,6 +54,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
 
     addToQueue(selectedFiles.map((file) => ({
       fileName: file.basename, filePath: file.filename, fileSize: file.size, sourceTarget: selection.sourceTarget,
+      sourceVersion: file.etag,
     })), {
       sourcePath: currentPath,
       maxFiles: options.maxFiles,
@@ -134,14 +138,14 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
               <Button variant="outline" onClick={() => setIsOpen(false)}>
                 {t('common.cancel')}
               </Button>
-              <Button onClick={() => void handleStartBatch()} disabled={selectedFiles.length === 0 || isProcessing || controls.starting} aria-busy={controls.starting}>
+              <Button onClick={() => void handleStartBatch()} disabled={readOnly || selectedFiles.length === 0 || isProcessing || controls.starting} aria-busy={controls.starting}>
                 <Play className="h-4 w-4 mr-2" />
                 {t('batch.startBatch', { count: selectedCount })}
               </Button>
             </>
           ) : (
             <>
-              <Button variant="outline" onClick={controls.clear} disabled={!canClear}>
+              <Button variant="outline" onClick={controls.clear} disabled={!canClear || readOnly}>
                 <Trash2 className="h-4 w-4 mr-2" />
                 {t('batch.clearQueue')}
               </Button>
@@ -157,7 +161,7 @@ export function BatchProcessingDialog({ children, triggerVariant = 'outline', tr
                   </Button>
                 </>
               ) : (
-                <Button onClick={() => void controls.start()} disabled={!hasPending || controls.starting} aria-busy={controls.starting}>
+                <Button onClick={() => void controls.start()} disabled={readOnly || !hasPending || controls.starting} aria-busy={controls.starting}>
                   <Play className="h-4 w-4 mr-2" />
                   {t(controls.starting ? 'batch.confirmingRunner' : 'batch.startProcessing')}
                 </Button>
